@@ -547,6 +547,8 @@ function value(w: Word, st: State): { v: string; shown: string; open: boolean } 
     if (p.k === "text") {
       v += p.s;
       shown += p.raw;
+      // $'' escapes spell letters the text doesn't show
+      open ||= p.raw.startsWith("$'") && p.raw.includes("\\");
     } else if (p.k === "var") {
       const known = p.name === "" ? undefined : st.vars.get(p.name);
       v += known?.shown ?? p.raw;
@@ -609,8 +611,7 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   // escapes it turns into blanks are read; one that spells another letter
   // (by its code) makes what it prints unreadable
   const escapes = head === "printf" || words.some((x) => /^-[nE]*e/.test(x.v));
-  const ansi = words.some((x) => x.w.raw.includes("$'") && x.w.raw.includes("\\"));
-  const echoed = ansi || (head === "printf" && raw.includes("%")) ? null : !escapes ? raw : /\\([0-7xuUc%]|$)/.test(raw) ? null : raw.replace(/\\([ntr\\"'])/g, (_, e: string) => ({ n: "\n", t: "\t", r: "" })[e] ?? e);
+  const echoed = head === "printf" && raw.includes("%") ? null : !escapes ? raw : /\\([0-7xuUc%]|$)/.test(raw) ? null : raw.replace(/\\([ntr\\"'])/g, (_, e: string) => ({ n: "\n", t: "\t", r: "" })[e] ?? e);
   const prints = open ? null : head === "cat" && words.length === 1 && typeof body === "string" ? body + "\n" : (head === "echo" || head === "printf") && echoed !== null ? echoed + "\n" : null;
   const wrote = written(c.redirs, st, out, words[0]?.shown ?? "", prints);
   const line = wrote === out.command ? wrote : [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
