@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
 import { ASK, Rules } from "../../Rules.ts";
-import { CALLS, SCRATCH as HOME_SCRATCH } from "./calls.ts";
-
-const SCRATCH = "/home/sam/.montroop/scratch/a1";
+import { CALLS, SCRATCH } from "./calls.ts";
 
 function asks(tool: string, args: Record<string, unknown>): string | null {
   return Rules.match(ASK, tool, args, SCRATCH)?.what ?? null;
@@ -10,13 +8,13 @@ function asks(tool: string, args: Record<string, unknown>): string | null {
 
 for (const c of CALLS) {
   test("the default rules " + (c.asks === null ? "let it run" : "ask (" + c.asks.toLowerCase() + ")") + ": " + c.why, () => {
-    expect(Rules.match(ASK, c.tool, c.args, HOME_SCRATCH)?.what ?? null).toBe(c.asks);
+    expect(asks(c.tool, c.args)).toBe(c.asks);
   });
 }
 
 test("deleting inside the scratch folder, also named from ~, asks no one", () => {
   expect(asks("shell", { command: "rm -rf " + SCRATCH + "/build" })).toBeNull();
-  expect(asks("shell", { command: "rm -rf ~/.montroop/scratch/a1/build" })).toBeNull();
+  expect(asks("shell", { command: "rm -rf ~/.montroop/scratch/build" })).toBeNull();
 });
 
 test("a path that only starts like the scratch folder, or climbs out of it, isn't in it", () => {
@@ -50,6 +48,16 @@ test("rules written to read the whole arguments still ask before the acts, and n
   expect(run("ab click @e5; ab snapshot -i | grep -i enviar")).toBeNull();
 });
 
+test("a rule that reads matches all of a call's own arguments, reads too", () => {
+  const rules = [
+    { what: "Read secrets", tools: "shell", args: String.raw`\.ssh/`, reads: true as const },
+    { what: "Bank", tools: "*__browser_navigate", args: String.raw`bank\.example`, reads: true as const },
+  ];
+  expect(Rules.match(rules, "shell", { command: "cat ~/.ssh/id_ed25519 | head -1" }, null)?.what).toBe("Read secrets");
+  expect(Rules.match(rules, "mcp__playwright__browser_navigate", { url: "https://bank.example/login" }, null)?.what).toBe("Bank");
+  expect(Rules.match(rules.map(({ reads: _, ...r }) => r), "shell", { command: "cat ~/.ssh/id_ed25519 | head -1" }, null)).toBeNull();
+});
+
 test("a rule's tools are globs, matched whole and in any case, and ! leaves some out", () => {
   const rules = [{ what: "Touch prod", tools: "*deploy*, !*__deploy_preview", args: "" }];
   expect(Rules.match(rules, "mcp__ci__DEPLOY", {}, null)?.what).toBe("Touch prod");
@@ -66,6 +74,8 @@ test("a rule's arguments match each string or number argument, nested too, on it
 test("the rules a config gives are read, or say what's wrong with them", () => {
   expect(Rules.read(undefined)).toEqual(ASK);
   expect(Rules.read([{ what: " Deploy ", tools: "deploy", args: " " }])).toEqual([{ what: "Deploy", tools: "deploy", args: "" }]);
+  expect(Rules.read([{ what: "a", tools: "x", args: "y", reads: true }, { what: "b", tools: "x", args: "y", reads: false }])).toEqual([{ what: "a", tools: "x", args: "y", reads: true }, { what: "b", tools: "x", args: "y" }]);
+  expect(Rules.read([{ what: "x", tools: "y", reads: "yes" }])).toBe("Rule 1's reads is true or false");
   expect(Rules.read({})).toBe("Give a list of up to 50 rules");
   expect(Rules.read([{ what: "x", tools: " , ! " }])).toBe("Rule 1 needs what it is, the tools it's for, and the arguments, if any, on one line each");
   expect(Rules.read([{ what: "x", tools: "y", args: "(" }])).toStartWith("Rule 1's arguments are no regular expression: ");

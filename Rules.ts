@@ -2,13 +2,14 @@
 // =====
 // Which tool calls ask the owner first (Gate): a rule names tools by glob
 // and, if any, a regular expression that what the call does must match:
-// its acts, not what it only reads (Acts). Free of the server's modules,
-// so Settings in the browser reads them too.
+// its acts, not what it only reads (Acts), or, for a rule that reads, all
+// its arguments. Free of the server's modules, so Settings in the browser
+// reads them too.
 
 import { Acts } from "./Acts.ts";
 import { rec } from "./Json.ts";
 
-export type Rule = { what: string; tools: string; args: string };
+export type Rule = { what: string; tools: string; args: string; reads?: true };
 
 export const SCRATCH = "<scratch>";
 
@@ -56,16 +57,19 @@ export namespace Rules {
     }
     const out: Rule[] = [];
     for (const [k, r] of x.entries()) {
-      const [what, tools, args] = rec(r) ? [r.what, r.tools, r.args ?? ""] : [];
+      const [what, tools, args, reads] = rec(r) ? [r.what, r.tools, r.args ?? "", r.reads ?? false] : [];
       const line = (t: unknown): t is string => typeof t === "string" && t.length <= TEXT && !/[\x00-\x1f\x7f]/.test(t);
       if (!line(what) || what.trim() === "" || !line(tools) || globs(tools).length === 0 || !line(args)) {
         return "Rule " + (k + 1) + " needs what it is, the tools it's for, and the arguments, if any, on one line each";
+      }
+      if (typeof reads !== "boolean") {
+        return "Rule " + (k + 1) + "'s reads is true or false";
       }
       const why = bad(args);
       if (why !== null) {
         return "Rule " + (k + 1) + "'s arguments are no regular expression: " + why;
       }
-      out.push({ what: what.trim(), tools: tools.trim(), args: args.trim() });
+      out.push({ what: what.trim(), tools: tools.trim(), args: args.trim(), ...(reads ? { reads: true as const } : {}) });
     }
     return out;
   }
@@ -108,11 +112,13 @@ export namespace Rules {
   }
 
   // the first rule that names the call's tool, or one an act of it stands
-  // for, and, if it has arguments, an act of that tool they match
+  // for, and, if it has arguments, an act of that tool they match (a rule
+  // that reads: the call's own arguments, all of them)
   export function match(rules: Rule[], tool: string, args: Record<string, unknown>, scratch: string | null): Rule | null {
     const acts = Acts.of(tool, args).map((a) => ({ tool: a.tool, text: seen(a.text, scratch) }));
+    const all = [{ tool, text: seen(Acts.all(args), scratch) }];
     const tools = [tool, ...acts.map((a) => a.tool)];
-    return rules.find((r) => (r.args === "" ? tools.some((t) => named(r.tools, t)) : acts.some((a) => named(r.tools, a.tool) && new RegExp(r.args, "i").test(a.text)))) ?? null;
+    return rules.find((r) => (r.args === "" ? tools.some((t) => named(r.tools, t)) : (r.reads === true ? all : acts).some((a) => named(r.tools, a.tool) && new RegExp(r.args, "i").test(a.text)))) ?? null;
   }
 
   // the rule a call of Montroop's tools matches, its arguments read with the

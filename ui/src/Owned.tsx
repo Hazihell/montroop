@@ -359,12 +359,12 @@ function Ask(): ReactNode {
   const s = useSet();
   const rules = rules_of(s);
   const put = (next: Rule[], now: boolean) => change({ rules: next }, "ask", now);
-  const field = (i: number, key: keyof Rule, label: string, hint: string) => (
+  const field = (i: number, key: "what" | "tools" | "args", label: string, hint: string) => (
     <input className={"field" + (key === "what" ? "" : " font-mono text-[0.8125rem]")} value={rules[i][key]} aria-label={label} placeholder={hint} maxLength={2000} spellCheck={false} autoCapitalize="off" onChange={(ev) => put(rules.map((r, k) => (k === i ? { ...r, [key]: ev.target.value } : r)), false)} onBlur={soon} />
   );
   return (
     <div className="set">
-      <span><small>Your mons wait for your yes before a tool call that matches a rule: a card in the chat, and a notification on devices with notifications on. A rule names tools (<code>*</code> for any characters, <code>!</code> to leave one out; device MCP tools are named <code>device_server__tool</code>) and, if any, a regular expression its arguments must match, in which <code>{SCRATCH}</code> is the device's scratch folder. Only what a call does counts, not what it reads: of a shell command, the commands that can change something, one per line; a browser command among them (agent-browser) also counts as the tool <code>shell__browser_&lt;command&gt;</code>, its target and values as the arguments.</small></span>
+      <span><small>Your mons wait for your yes before a tool call that matches a rule: a card in the chat, and a notification on devices with notifications on. A rule names tools (<code>*</code> for any characters, <code>!</code> to leave one out; device MCP tools are named <code>device_server__tool</code>) and, if any, a regular expression its arguments must match, in which <code>{SCRATCH}</code> is the device's scratch folder. Only what a call does counts, not what it reads: of a shell command, the commands that can change something, one per line; a browser command among them (agent-browser) also counts as the tool <code>shell__browser_&lt;command&gt;</code>, its target and values as the arguments. A rule that also counts reads matches all of a call's arguments.</small></span>
       {rules.map((_, i) => (
         <div key={i} className="prof">
           <div className="flex gap-2">
@@ -373,6 +373,7 @@ function Ask(): ReactNode {
           </div>
           {field(i, "tools", "Tools", "Tools: shell, *__*send*, !*draft*")}
           {field(i, "args", "Arguments", "Arguments match (empty: any)")}
+          {rules[i].args.trim() === "" ? null : <label className="opt"><input type="checkbox" checked={rules[i].reads === true} onChange={(ev) => put(rules.map((r, k) => (k !== i ? r : ev.target.checked ? { ...r, reads: true as const } : { what: r.what, tools: r.tools, args: r.args })), true)} /> Also when the call only reads</label>}
         </div>
       ))}
       <div className="flex flex-wrap gap-2">
