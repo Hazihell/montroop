@@ -367,3 +367,20 @@ test.concurrent("claude code: a held turn whose holder keeps dying is started ag
   expect((await since(k, t + ": go")).map((m) => m.text)).toEqual([t + ": go", restarted, restarted, restarted, "No reply: its holder ended before the call did. Send a message to try again."]);
   await until("no holder", () => turns(k).length === 0);
 }, 60e3);
+
+test.concurrent("claude code: an ask rule added while a held turn runs parks its connector call as under the server's own call", async () => {
+  const cards = await Promise.all([true, false].map(async (on) => {
+    const k = await Troop.up({ ...(on ? { held: "*" } : {}), ...SUB });
+    const t = tag();
+    await fake.next(t + ": go", { what: "tool", calls: [["date", { id: 0 }], ["mcp__claude_ai_Gmail__list_messages", { label: t }]], pace: 4000 });
+    await k.tell(t + ": go");
+    await until("its call asked", async () => (await fake.seen(t + ": go")).length > 0);
+    const file = path.join(k.dir, "config.json");
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")) as object, ask: [{ what: "Read mail", tools: "mcp__claude_ai_Gmail__list_messages", args: "" }] }));
+    const card = await until("its card", () => k.cards()[0], 25000);
+    expect((await fake.seen(t)).filter((s) => s.model === "")).toEqual([]);
+    return [card.tool, card.input.replaceAll(t, "T")];
+  }));
+  expect(cards[0]).toEqual(cards[1]);
+  expect(cards[0][0]).toBe("mcp__claude_ai_Gmail__list_messages");
+}, 60e3);
