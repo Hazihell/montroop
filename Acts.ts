@@ -609,7 +609,8 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   // escapes it turns into blanks are read; one that spells another letter
   // (by its code) makes what it prints unreadable
   const escapes = head === "printf" || words.some((x) => /^-[nE]*e/.test(x.v));
-  const echoed = !escapes ? raw : /\\([0-7xuUc%]|$)/.test(raw) ? null : raw.replace(/\\([ntr\\"'])/g, (_, e: string) => ({ n: "\n", t: "\t", r: "" })[e] ?? e);
+  const ansi = words.some((x) => x.w.raw.includes("$'") && x.w.raw.includes("\\"));
+  const echoed = ansi || (head === "printf" && raw.includes("%")) ? null : !escapes ? raw : /\\([0-7xuUc%]|$)/.test(raw) ? null : raw.replace(/\\([ntr\\"'])/g, (_, e: string) => ({ n: "\n", t: "\t", r: "" })[e] ?? e);
   const prints = open ? null : head === "cat" && words.length === 1 && typeof body === "string" ? body + "\n" : (head === "echo" || head === "printf") && echoed !== null ? echoed + "\n" : null;
   const wrote = written(c.redirs, st, out, words[0]?.shown ?? "", prints);
   const line = wrote === out.command ? wrote : [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
@@ -647,21 +648,18 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   }
   const name = base(argv[0] ?? "");
 
-  // a command that may change the files it names: what the call wrote to
-  // them can't be told any more; after a cd, which file a name is can't
-  if (!QUIET.has(name) && !SHELLS.has(name) && !["chmod", "source", ".", "sed", "find"].includes(name) && !/^(ab|browser|agent-browser)/.test(name)) {
-    for (const a of argv.slice(1).filter((x) => !x.startsWith("-") && !/\s/.test(x))) {
-      st.files.set(path_of(a), null);
-    }
-  }
-  if (["cd", "pushd", "popd", "chdir", "Set-Location", "sl"].includes(name)) {
-    for (const f of st.files.keys()) {
+  // after a command that may change files (or a cd, after which a name may
+  // be another file), what the call wrote can't be told any more: a file
+  // it names counts as changed, one it wrote as unreadable. Running a file
+  // it wrote changes none by itself: its own commands are judged
+  const reads = QUIET.has(name) || SHELLS.has(name) || ["chmod", "source", ".", "shellcheck"].includes(name) || typeof st.files.get(path_of(argv[0] ?? "")) === "string" || (name === "git" && /^(status|diff|log|show|add|ls-files|rev-parse|blame|grep)$/.test(argv[1] ?? "")) || /^(ab|browser|agent-browser)/.test(name) || (name === "sed" && !argv.some((a) => /^(-i|--in-place|-[a-zA-Z]*i)/.test(a))) || (name === "find" && !argv.some((a) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a)));
+  // a copy changes only where it copies to
+  const named = argv.slice(1).filter((x) => !x.startsWith("-") && !/\s/.test(x)).map(path_of);
+  if (name === "cp") {
+    st.files.set(named.at(-1) ?? "", null);
+  } else if (!reads) {
+    for (const f of [...st.files.keys(), ...named]) {
       st.files.set(f, null);
-    }
-  }
-  if (name === "sed" && argv.some((a) => /^(-i|--in-place|-[a-zA-Z]*i)/.test(a))) {
-    for (const a of argv.slice(1)) {
-      st.files.set(path_of(a), null);
     }
   }
 
@@ -698,7 +696,10 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   const shell = SHELLS.has(name);
   const dash = shell ? argv.findIndex((a, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) : -1;
   const at = shell ? (dash === -1 ? argv.findIndex((a, n) => n > 0 && !a.startsWith("-")) : -1) : name === "source" || name === "." ? 1 : (argv[0] ?? "").includes("/") ? 0 : -1;
-  const text = at === -1 ? undefined : st.files.get(path_of(argv[at] ?? ""));
+  // a command run in the background may change it while the call goes on
+  const behind = /(^|[^&>|])&(?![&>])/.test(out.command.replace(/'[^']*'|"[^"]*"/g, ""));
+  const kept = at === -1 ? undefined : st.files.get(path_of(argv[at] ?? ""));
+  const text = typeof kept === "string" && behind ? null : kept;
   if (text === null) {
     return { ...keep, line: line + "\n<unread> | sh" };
   }
