@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { ASK, Rules } from "../../Rules.ts";
+import { CALLS, SCRATCH as HOME_SCRATCH } from "./calls.ts";
 
 const SCRATCH = "/home/sam/.montroop/scratch/a1";
 
@@ -7,12 +8,11 @@ function asks(tool: string, args: Record<string, unknown>): string | null {
   return Rules.match(ASK, tool, args, SCRATCH)?.what ?? null;
 }
 
-test("the default rules ask before a shell command that deletes outside the scratch folder", () => {
-  expect(asks("shell", { command: "rm -rf /home/sam/project" })).toBe("Delete files or data outside the scratch folder");
-  expect(asks("shell", { command: "cd ~/notes && rm old.txt" })).toBe("Delete files or data outside the scratch folder");
-  expect(asks("shell", { command: "git push --force origin main" })).toBe("Delete files or data outside the scratch folder");
-  expect(asks("shell", { command: "git reset --hard HEAD~3" })).toBe("Delete files or data outside the scratch folder");
-});
+for (const c of CALLS) {
+  test("the default rules " + (c.asks === null ? "let it run" : "ask (" + c.asks.toLowerCase() + ")") + ": " + c.why, () => {
+    expect(Rules.match(ASK, c.tool, c.args, HOME_SCRATCH)?.what ?? null).toBe(c.asks);
+  });
+}
 
 test("deleting inside the scratch folder, also named from ~, asks no one", () => {
   expect(asks("shell", { command: "rm -rf " + SCRATCH + "/build" })).toBeNull();
@@ -24,21 +24,30 @@ test("a path that only starts like the scratch folder, or climbs out of it, isn'
   expect(asks("shell", { command: "rm -rf " + SCRATCH + "/../../projects" })).toBe("Delete files or data outside the scratch folder");
 });
 
-test("the default rules ask before sending, paying, logging in and publishing", () => {
-  expect(asks("mcp__gmail__send_email", { to: "a@b.c" })).toBe("Send a message or email as you");
-  expect(asks("shell", { command: "echo hi | mailx -s hello a@b.c" })).toBe("Send a message or email as you");
-  expect(asks("mcp__shop__checkout", {})).toBe("Pay or buy something");
-  expect(asks("shell", { command: "gh auth login && npm login" })).toBe("Log in to a site");
-  expect(asks("shell", { command: "gh pr create --fill" })).toBe("Post or publish something");
-  expect(asks("mcp__browser__click", { element: "Buy now" })).toBe("Pay or buy something");
+test("a rule's arguments match what a call does: a shell command's commands that can change something, and a browser command in it as shell__browser_<command>", () => {
+  const rules = [
+    { what: "Touch prod", tools: "shell", args: "prod-db" },
+    { what: "Open details", tools: "shell__browser_click", args: "^text=Ver detalhes$" },
+  ];
+  expect(Rules.match(rules, "shell", { command: "grep -n prod-db notes.md | head" }, null)).toBeNull();
+  expect(Rules.match(rules, "shell", { command: "psql prod-db -c 'select 1'" }, null)?.what).toBe("Touch prod");
+  expect(Rules.match(rules, "shell", { command: `ab click "text=Ver detalhes" 2>&1 | tail -1` }, null)?.what).toBe("Open details");
+  expect(Rules.match(rules, "shell", { command: `ab get text "text=Ver detalhes"` }, null)).toBeNull();
 });
 
-test("reading, drafting and everyday commands ask no one", () => {
-  expect(asks("mcp__gmail__create_draft", { to: "a@b.c" })).toBeNull();
-  expect(asks("mcp__slack__search_messages", { query: "deploy" })).toBeNull();
-  expect(asks("mcp__browser__snapshot", {})).toBeNull();
-  expect(asks("shell", { command: "git push origin feature" })).toBeNull();
-  expect(asks("shell", { command: "ls -la && bun test" })).toBeNull();
+test("rules written to read the whole arguments still ask before the acts, and no longer before the reads", () => {
+  const rules = [
+    { what: "Buy", tools: "shell", args: String.raw`\bab\b[^\n]*(checkout|comprar agora)` },
+    { what: "Send", tools: "shell", args: String.raw`\bab\b[^\n]*\b(click|press|find)\b[^\n]*\b(enviar)\b` },
+    { what: "Delete", tools: "shell", args: String.raw`\b(cd|pushd|Set-Location)\s+["']?(?!<scratch>)(/|~|\.\.|\$HOME|\$env:|[A-Za-z]:[\\/])[^\n]*\b(rm|rmdir|unlink|shred|Remove-Item|del)\s` },
+  ];
+  const run = (command: string) => Rules.match(rules, "shell", { command }, SCRATCH)?.what ?? null;
+  expect(run(`ab find text "Comprar agora" click`)).toBe("Buy");
+  expect(run(`ab eval "[...document.querySelectorAll('button')].find(b=>b.innerText=='Comprar agora').click()"`)).toBe("Buy");
+  expect(run("ab find text Enviar click")).toBe("Send");
+  expect(run("cd ~/notes && rm old.txt")).toBe("Delete");
+  expect(run("ab eval 'document.body.innerText.match(/Comprar agora/)'")).toBeNull();
+  expect(run("ab click @e5; ab snapshot -i | grep -i enviar")).toBeNull();
 });
 
 test("a rule's tools are globs, matched whole and in any case, and ! leaves some out", () => {
