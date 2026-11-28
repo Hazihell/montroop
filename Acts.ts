@@ -27,7 +27,7 @@ type Seq = (Cmd | Group)[][];
 // command itself, not left to the shell to fill in
 type Var = { shown: string; known: boolean };
 
-type State = { vars: Map<string, Var>; cd: string[]; back: string[] };
+type State = { vars: Map<string, Var>; cd: string[]; back: string[]; files: Map<string, string> };
 
 // what one command in a pipeline does: line, as it's judged; does: it can
 // change something; out, lines of the commands it runs in turn (bash -c,
@@ -473,7 +473,7 @@ function shell(tool: string, command: string): Act[] {
   }
   const lines: string[] = [];
   const acts: Act[] = [];
-  run(seq, { vars: new Map(), cd: [], back: [] }, { tool, command, lines, acts });
+  run(seq, { vars: new Map(), cd: [], back: [], files: new Map() }, { tool, command, lines, acts });
   return [...(lines.length === 0 ? [] : [{ tool, text: lines.join("\n") }]), ...acts];
 }
 
@@ -496,29 +496,39 @@ function run(seq: Seq, st: State, out: Out): void {
 
 function group(g: Group, st: State, out: Out): Done {
   const inner: Out = { ...out, lines: [], acts: [] };
-  run(g.seq, { vars: new Map(st.vars), cd: [...st.cd], back: [...st.back] }, inner);
+  run(g.seq, { ...st, vars: new Map(st.vars), cd: [...st.cd], back: [...st.back] }, inner);
   const runs = inner.lines.length > 0 || inner.acts.some((a) => a.read !== true);
-  const w = written(g.redirs, st, out, null);
-  const line = w === null ? g.raw : w.runs ? out.command : "( ) " + w.where;
+  const w = written(g.redirs, st, out, "( )", null);
+  const line = w ?? g.raw;
   return { line: line === "" ? null : line, does: w !== null, runs, out: inner.lines, acts: inner.acts };
 }
 
-// the files a command or group writes, as where it writes them, and
-// whether what it writes runs: by the file's kind, as a script with #!,
-// or run by name in the call; null: it writes none. Writing changes the
-// file, so it acts, judged by where, and, when that runs, by the whole
-// call, as what it writes may come from anywhere in it
-function written(redirs: Redir[], st: State, out: Out, input: string | null): { where: string; runs: boolean } | null {
+// the line a command or group that writes files is judged by; null: it
+// writes none. Writing changes a file, so it acts, judged by where it
+// writes, and, when the file runs (by its kind, as a script with #!, or
+// run by name in the call), by what it writes: the text the command gives
+// (kept for a later command of the call that runs it), else the whole
+// call, as that may come from anywhere in it
+function written(redirs: Redir[], st: State, out: Out, head: string, given: string | null): string | null {
   const files = redirs.flatMap((r) => {
     const to = value(r.to, st).v;
-    return /^(>|>>|>\||&>|&>>|<>)$/.test(r.op) || (r.op === ">&" && !/^(\d+|-)$/.test(to)) ? [to] : [];
-  }).filter((f) => f !== "" && !/^\/dev\/(null|stdout|stderr|tty)$/.test(f));
+    return /^(>|>>|>\||&>|&>>|<>)$/.test(r.op) || (r.op === ">&" && !/^(\d+|-)$/.test(to)) ? [{ to, adds: r.op.endsWith(">>") }] : [];
+  }).filter((f) => f.to !== "" && !/^\/dev\/(null|stdout|stderr|tty)$/.test(f.to));
   if (files.length === 0) {
     return null;
   }
+  for (const f of files) {
+    const before = f.adds ? st.files.get(path_of(f.to)) : "";
+    before === undefined || given === null ? st.files.delete(path_of(f.to)) : st.files.set(path_of(f.to), before + given);
+  }
   const ran = (f: string) => new RegExp(String.raw`(^|[;&|(]\s*|\n\s*|\b(bash|sh|zsh|dash|ksh|source|exec|python3?|node|bun|deno|perl|ruby|php)\s+(-\S+\s+)*|\.\s+)\S*` + base(f).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + String.raw`(\s|$|[;&|)])`).test(out.command);
-  const runs = files.some((f) => RUNNABLE.test(f) || ran(f)) || (input ?? "").startsWith("#!");
-  return { where: redirs.filter((r) => r.body === null).map((r) => r.op + value(r.to, st).shown).join(" "), runs };
+  const runs = files.some((f) => RUNNABLE.test(f.to) || ran(f.to)) || (given ?? "").startsWith("#!");
+  const where = [head, ...redirs.filter((r) => r.body === null).map((r) => r.op + value(r.to, st).shown)].join(" ");
+  return !runs ? where : given !== null ? where + "\n" + given : out.command;
+}
+
+function path_of(file: string): string {
+  return file.replace(/^(\.\/)+/, "");
 }
 
 function give(st: State, x: { v: string; open: boolean }): void {
@@ -588,11 +598,14 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   }
   const body = c.redirs.find((r) => r.body !== null)?.body ?? c.redirs.find((r) => r.op === "<<<")?.to;
   const input = typeof body === "string" ? body : body === undefined ? null : value(body, st).v;
-  const w = written(c.redirs, st, out, input);
-  const line = w?.runs === true ? out.command : [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
   const open = words.some((x) => x.open);
+  // what it prints, when the command gives it: a cat of a heredoc, an echo
+  const head = base(words[0]?.v ?? "");
+  const prints = open ? null : head === "cat" && words.length === 1 && typeof body === "string" ? body + "\n" : head === "echo" || head === "printf" ? words.slice(1).filter((x) => !/^-[neE]+$/.test(x.v)).map((x) => x.v).join(" ") + "\n" : null;
+  const wrote = written(c.redirs, st, out, words[0]?.shown ?? "", prints);
+  const line = wrote === out.command ? wrote : [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
   const keep: Done = { line, does: true, runs: false, out: [], acts: [] };
-  const quiet: Done = w === null ? { ...keep, does: false } : w.runs ? keep : { ...keep, line: (words[0]?.shown ?? "") + " " + w.where };
+  const quiet: Done = wrote === null ? { ...keep, does: false } : { ...keep, line: wrote };
 
   // the command a wrapper runs
   let argv = words.map((x) => x.v);
@@ -652,7 +665,9 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
 
   // a script run by a shell: judged by its own commands
   const fedin = input ?? (k > 0 ? piped(stages, k, st) : null);
-  const script = SHELLS.has(name) ? shell_script(argv, fedin) : name === "eval" ? argv.slice(1).join(" ") : name === "ssh" ? remote(argv, fedin) : null;
+  const known = (f: string | undefined) => (f === undefined ? null : st.files.get(path_of(f)) ?? null);
+  // eval of what the shell fills in runs code nobody can read: judged as is
+  const script = SHELLS.has(name) ? shell_script(argv, fedin, known) : name === "eval" ? (open ? null : argv.slice(1).join(" ")) : name === "ssh" ? remote(argv, fedin) : name === "source" || name === "." ? known(argv[1]) : (argv[0] ?? "").includes("/") ? known(argv[0]) : null;
   if (script !== null) {
     // a comment beside the command counts for the commands of its script
     const inner = parsed(c.note === "" ? script : "# " + c.note + "\n" + script.trimEnd() + " # " + c.note) ?? parsed(script);
@@ -660,7 +675,7 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
       return keep;
     }
     // what's piped in counts with its commands, unless it is their script
-    const g = group({ k: "group", seq: inner, raw: "", redirs: [] }, { vars: new Map(), cd: name === "ssh" ? [] : st.cd, back: [] }, out);
+    const g = group({ k: "group", seq: inner, raw: "", redirs: [] }, { vars: new Map(), cd: name === "ssh" ? [] : st.cd, back: [], files: name === "ssh" ? new Map<string, string>() : st.files }, out);
     return { ...g, line, runs: g.runs && script !== fedin };
   }
 
@@ -686,13 +701,15 @@ function base(path: string): string {
   return path.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "");
 }
 
-// the script a shell runs: of -c, else a heredoc, else what's piped in
-function shell_script(argv: string[], input: string | null): string | null {
+// the script a shell runs: of -c, else a file the call wrote, else a
+// heredoc or what's piped in
+function shell_script(argv: string[], input: string | null, known: (f: string | undefined) => string | null): string | null {
   const c = argv.findIndex((a, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
   if (c !== -1) {
     return argv[c + 1] ?? null;
   }
-  return argv.slice(1).some((a) => !a.startsWith("-")) ? null : input;
+  const file = argv.slice(1).find((a) => !a.startsWith("-"));
+  return file !== undefined ? known(file) : input;
 }
 
 // the command ssh runs on the other computer: the words after the host,
@@ -707,7 +724,8 @@ function remote(argv: string[], input: string | null): string | null {
 }
 
 // what the command before this one in its pipeline prints, when the
-// command itself gives it: a cat of a heredoc, an echo or printf
+// command itself gives it: a cat of a heredoc or of a file the call
+// wrote, an echo or printf
 function piped(stages: (Cmd | Group)[], k: number, st: State): string | null {
   const before = stages[k - 1];
   if (k !== 1 || before === undefined || before.k !== "cmd") {
@@ -721,6 +739,9 @@ function piped(stages: (Cmd | Group)[], k: number, st: State): string | null {
   const body = before.redirs.find((r) => r.body !== null)?.body ?? null;
   if (head === "cat" && words.length === 1 && body !== null) {
     return body;
+  }
+  if (head === "cat" && words.length === 2) {
+    return st.files.get(path_of(words[1]?.v ?? "")) ?? null;
   }
   if (head === "echo" || head === "printf") {
     return words.slice(1).filter((w) => !/^-[neE]+$/.test(w.v)).map((w) => w.v).join(" ");

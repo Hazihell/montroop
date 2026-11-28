@@ -28,6 +28,9 @@ const SENDS = String.raw`(^|\n|["'=>])\s*((the|o)\s+)?(send|send now|send(\s+(th
 const PAYS  = String.raw`checkout|check[ _-]out\b|place[ _-](your[ _-])?order|\bbuy\b|\bpay\b|buy[ _-]now|pay[ _-]now|purchase|payment|card[ _-]?number|\bcvc\b|\bcvv\b|complete[ _-](your[ _-])?(order|purchase)|confirm[ _-](your[ _-])?(order|purchase|payment)|finalizar[ _-]((a|o)[ _-])?(compra|pedido)|\bcomprar\b|fechar[ _-]pedido|\bpagar\b|confirmar[ _-]((a|o)[ _-])?(compra|pedido|pagamento)|` + "n[uú]mero[ _-]do[ _-]cart[aã]o|c[oó]digo[ _-]de[ _-]seguran[cç]a";
 const LOGS  = String.raw`password|passwd|passcode|\bsenha\b|credential|\b(sign|log)[ _-]?in\b|\bentrar\b|fazer[ _-]login|/auth\b|oauth|\b2fa\b|one[ -]time[ -]code|verification[ -]code|` + "c[oó]digo[ _-]de[ _-](verifica[cç][aã]o|acesso)" + String.raw`|\botp\b`;
 
+// a path that starts outside the scratch folder
+const OUTSIDE = String.raw`(?!<scratch>)(/|~|\.\.|\$HOME|\$env:|[A-Za-z]:[\\/])`;
+
 export const ASK: Rule[] = [
   { what: "Send a message or email as you", tools: "*__*send*, *__*reply*, *__*forward*, *__*post_message*, !*__*create*draft*, !*__*update*draft*, !*__*browser_forward, !*__*navigate_forward, " + READS, args: "" },
   { what: "Send a message or email as you", tools: ACTS, args: SENDS },
@@ -36,7 +39,10 @@ export const ASK: Rule[] = [
   { what: "Pay or buy something", tools: ACTS, args: PAYS },
   { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`\b(rm|rmdir|unlink|shred|trash-put|Remove-Item|del)\b[^;&|\n]*[ \t]["']?(?!<scratch>)(/|~|\.\.|\$HOME|\$env:|[A-Za-z]:[\\/])` },
   { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`\b(cd|pushd|Set-Location)\s+["']?(?!<scratch>)(/|~|\.\.|\$HOME|\$env:|[A-Za-z]:[\\/])[^\n]*\b(rm|rmdir|unlink|shred|trash-put|Remove-Item|del)\b[^;&|\n]*[ \t]["']?(?!<scratch>|[-/~]|\$HOME|\$env:|[A-Za-z]:[\\/])[^\s;&|]` },
-  { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`\bfind\s+["']?(?!<scratch>)(/|~|\.\.|\$HOME)[^\n]*\s-delete\b|\bgit\s+(clean\s+-\w*f|reset\s+--hard|branch\s+-D|push\s[^\n]*(--force|\s-f\b))|\b(drop\s+(table|database|schema)|truncate\s+table|delete\s+from)\b` },
+  { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`\bfind\s+["']?(?!<scratch>)(/|~|\.\.|\$HOME)[^\n]*\s(-delete\b|-(exec|execdir|ok|okdir)\s+(rm|rmdir|unlink|shred|trash-put)\b)|\bgit\s+(clean\s+-\w*f|reset\s+--hard|branch\s+-D|push\b[^\n]*\s(--force|-[a-zA-Z]*f[a-zA-Z]*\b|\+[^\s:-]))|\b(drop\s+(table|database|schema)|truncate\s+table|delete\s+from)\b` },
+  { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`(^|\n)(?![^\n]*<scratch>)[^\n]*\bxargs\b[^\n|;&]*\b(rm|rmdir|unlink|shred|trash-put)\b|\b(unlink|unlinkSync|rmtree|rm_rf|rm_r|rmdir|rmdirSync|removedirs|remove|rmSync|rm)\s*\(?\s*(glob\s*\(\s*)?["'\x60]` + OUTSIDE },
+  { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`\brsync\b(?=[^\n;&|]*\s--delete)[^\n;&|]*\s["']?` + OUTSIDE + String.raw`[^\s;&|]*["']?(\s+\d*[<>](?!scratch>)\S*)*\s*($|\n|[;&|])|\brsync\b(?=[^\n;&|]*--remove-source-files)[^\n;&|]*\s["']?` + OUTSIDE + String.raw`|\b(truncate|mv)\b[^\n;&|]*\s["']?` + OUTSIDE + String.raw`|\bdd\b[^\n;&|]*\bof=["']?` + OUTSIDE },
+  { what: "Run code that can't be checked first", tools: "shell", args: String.raw`\|\s*((sudo|env|exec|nohup|command)\s+(-\S+\s+)*)?(bash|sh|zsh|dash|ksh|ash|fish|pwsh|powershell|python3?|perl|ruby|node|php)\b(\s+-[a-zA-Z]*)*\s*(\d*[<>]\S*\s*)*($|\n|[;&|)])|\b(bash|sh|zsh|dash|ksh|source|\.)\s+<\(|\beval\b[^\n]*(\$\(|\x60)` },
   { what: "Delete files or data outside the scratch folder", tools: "*__*delete*, *__*remove*, *__*trash*, *__*destroy*, *__*drop*, *__*purge*, *__*erase*, *__*wipe*, " + READS, args: String.raw`(^|\n)(?!<scratch>)` },
   { what: "Log in to a site", tools: "*__*login*, *__*log_in*, *__*signin*, *__*sign_in*, *__*authenticate*", args: "" },
   { what: "Log in to a site", tools: ACTS, args: LOGS },
