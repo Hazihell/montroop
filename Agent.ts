@@ -9,7 +9,8 @@ import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
 import { get } from "./Json.ts";
 
-export type Out = { text: string; fail: boolean; imgs?: Img[] };
+// data: what a script's call of a tool gets beside its text (Script)
+export type Out = { text: string; fail: boolean; imgs?: Img[]; data?: object };
 
 export type Tool = Spec;
 

@@ -6,7 +6,7 @@ import { Session } from "../../Session.ts";
 import { Sessions } from "../../Sessions.ts";
 import type { Ev } from "../../Wire.ts";
 
-const mine = Session.add({ id: "0123abcd", name: "mine", agent: "owner1", repo: "/repo", base: "main", branch: "troop/mine", worktree: "/repo-mine", provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, device: "", dir: path.join(DIR, "sessions", "0123abcd") }, "the first message");
+const mine = Session.add({ id: "0123abcd", name: "mine", agent: "owner1", repo: "/repo", base: "main", branch: "troop/mine", worktree: "/repo-mine", provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, device: "", dir: path.join(DIR, "sessions", "0123abcd"), script: "", report: "agent", ephemeral: 0 }, "the first message");
 
 test("an agent's subagent tool lists only its own subagents", () => {
   expect(Sessions.act("owner1", { action: "list" }).text.split("\n")[0]).toBe("mine: running, branch troop/mine");
@@ -33,7 +33,7 @@ test("a subagent's read shows the usage limit its run waits out", () => {
 
 // a subagent on a ChatGPT plan, its log as given, as the app lists it
 function listed(id: string, log: Ev[]): ReturnType<typeof Sessions.row> {
-  const s = Session.add({ id, name: "s-" + id, agent: "owner2", repo: "", base: "", branch: "", worktree: "/scratch/owner2/sessions/s-" + id, provider: "openai", account: "chatgpt", model: "gpt-6.2-astra", effort: "high", memory: 0, write: 1, device: "", dir: path.join(DIR, "sessions", id) }, "tally the herons");
+  const s = Session.add({ id, name: "s-" + id, agent: "owner2", repo: "", base: "", branch: "", worktree: "/scratch/owner2/sessions/s-" + id, provider: "openai", account: "chatgpt", model: "gpt-6.2-astra", effort: "high", memory: 0, write: 1, device: "", dir: path.join(DIR, "sessions", id), script: "", report: "agent", ephemeral: 0 }, "tally the herons");
   fs.mkdirSync(s.dir, { recursive: true });
   fs.writeFileSync(path.join(s.dir, "log.jsonl"), log.map((ev, k) => JSON.stringify({ seq: k + 1, at: Date.now() + k, ev }) + "\n").join(""));
   return Sessions.row(s);

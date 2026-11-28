@@ -12,9 +12,11 @@
 
 import * as fs from "node:fs";
 import { call_parse, call_text } from "./Call.ts";
+import * as config from "./Config.ts";
 import { write_whole } from "./Write.ts";
 import { rec } from "./Json.ts";
 import { QUESTION, type Answers } from "./Question.ts";
+import type { Rule } from "./Rules.ts";
 import { SUBAGENT } from "./View.ts";
 
 // a waiting call as the chat shows it: agent is the chat it shows in, who
@@ -31,10 +33,22 @@ export type Gate = { file: string; held: Held[]; waits: Map<string, (said: Said 
 
 type Decided = { held: Asked; waited: boolean };
 
+// who a call runs for: the mon, and the script whose token started it or
+// calls it ("": the mon itself, or a subagent the mon started)
+export type Runner = { agent: string; script: string };
+
 // how long a yes given while no call waited holds for the agent's next call
 const KEPT = 24 * 60 * 60 * 1000;
 
 export namespace Gate {
+
+  // the rules that make a runner's calls wait on the owner: the owner's
+  // ask rules, for every runner alike. A mon's calls, its subagents' and a
+  // script's all take theirs here, so a policy of a run's own (a token's,
+  // a brief's) goes here alone
+  export function rules(_: Runner): Rule[] {
+    return config.ASK;
+  }
 
   function key_of(x: unknown): string {
     const sorted = (y: unknown): unknown => (Array.isArray(y) ? y.map(sorted) : rec(y) ? Object.fromEntries(Object.keys(y).sort().map((k) => [k, sorted(y[k])])) : y);

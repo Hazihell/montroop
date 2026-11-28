@@ -71,9 +71,13 @@ export type SessionPage = SessionRow & {
 // who a subagent's calls are asked by, on the owner's cards
 export const SUBAGENT = "Subagent ";
 
-// who asked, as the owner reads it: a subagent is a submon, the agent ""
+// who a script's calls as its token's agent are asked by
+export const SCRIPT = "Script ";
+
+// who asked, as the owner reads it: a subagent is a submon, a script
+// itself, the agent ""
 export function asker(who: string): string {
-  return who === "" ? "" : "Submon " + who.slice(SUBAGENT.length);
+  return who.startsWith(SUBAGENT) ? "Submon " + who.slice(SUBAGENT.length) : who;
 }
 
 // a subagent's media files the app shows inline, by name
@@ -258,7 +262,7 @@ type Choice = { text: string; to: string; move: Move; here: boolean; vendor: str
 
 export const TURN = "the main turn";
 
-export const WIRE = 7;
+export const WIRE = 8;
 
 export const PING  = 10000;
 export const RETRY = 1000;

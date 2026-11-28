@@ -7,7 +7,7 @@ import * as Client from "./Client.ts";
 import { JOBS, Machine, SCRATCH, WIN, type Job } from "./Machine.ts";
 import { Mcp } from "./Mcp.ts";
 import { err_code, err_why } from "./Err.ts";
-import { get, text_of } from "./Json.ts";
+import { get, rec, text_of } from "./Json.ts";
 import * as Service from "./Service.ts";
 import { wake_text } from "./Wake.ts";
 import { FRAME, media_kind, PING, QUIT, RETRY, SLOW, TICK, WIRE, type Server } from "./View.ts";
@@ -39,7 +39,7 @@ export async function run(given: string | undefined): Promise<void> {
   console.log("troop device " + name + " on " + url + ", work dir " + work);
   const query = "?tab=" + crypto.randomUUID() + "&wire=" + WIRE + "&device=" + encodeURIComponent(name) + "&work=" + encodeURIComponent(work) + "&scratch=" + encodeURIComponent(SCRATCH) + (WIN ? "&shell=PowerShell" : "");
   const jobs = new Map<string, AbortController>();
-  const outs = new Map<string, { $: "out"; id: string; job: string; out: object } | { $: "done"; id: string; agent: string; text: string }>();
+  const outs = new Map<string, { $: "out"; id: string; job: string; out: object } | { $: "done"; id: string; agent: string; text: string; tag?: string; ok?: boolean }>();
   let ws: WebSocket | null = null;
   let quitting = false;
   let refused: boolean | null = null;
@@ -119,8 +119,8 @@ export async function run(given: string | undefined): Promise<void> {
     send(act);
   };
   JOBS.changed = () => send({ $: "running", id: crypto.randomUUID(), jobs: [...JOBS.running.values()] });
-  JOBS.ended = (job, text) => {
-    const done = { $: "done" as const, id: crypto.randomUUID(), agent: job.agent, text: wake_text("job", job.id, name + ": " + text) };
+  JOBS.ended = (job, text, ok) => {
+    const done = { $: "done" as const, id: crypto.randomUUID(), agent: job.agent, text: wake_text("job", job.id, name + ": " + text), ...(job.tag === undefined ? {} : { tag: job.tag, ok }) };
     outs.set(done.id, done);
     send(done);
   };
@@ -145,6 +145,10 @@ function run_job(job: Job, url: string, token: string, signal: AbortSignal): Pro
   }
   if (job.name === "mcp") {
     return Mcp.here(job.input, signal).catch((err: unknown) => ({ text: err_why(err), fail: true }));
+  }
+  // a run timer's command reaches the server at the address this device does
+  if (job.name === "run") {
+    return Machine.run({ ...job, input: { ...job.input, env: { ...(rec(job.input.env) ? job.input.env : {}), TROOP_URL: url } } }, signal);
   }
   return Machine.run(job, signal);
 }

@@ -4,7 +4,7 @@ import * as path from "node:path";
 import type { Out } from "./Agent.ts";
 import { CAP, clip, clip_end } from "./Clip.ts";
 import { err_code, err_why } from "./Err.ts";
-import { get, list as listed, text_of } from "./Json.ts";
+import { get, list as listed, rec, text_of } from "./Json.ts";
 import { FIT, HEAD, IMAGE, image_kind, MOVED, PIXELS } from "./View.ts";
 
 export type Job = { name: string; input: Record<string, unknown>; cwd: string };
@@ -38,11 +38,13 @@ const PS  = process.platform === "darwin" ? ["ps", "-wwE", "-U", UID, "-o", "pid
 
 const SHELLS = new Map<Bun.Subprocess, string>();
 
-export type Bg = { id: string; agent: string; command: string; since: number };
+// tag: what the server started a run timer's job with, told back as it
+// ends; none: a call's shell that outlasted it
+export type Bg = { id: string; agent: string; command: string; since: number; tag?: string };
 
 // the shells that outlasted their call, and what the device does when one
-// changes or ends (Device.ts)
-export const JOBS = { running: new Map<Bun.Subprocess, Bg>(), n: 0, changed: () => {}, ended: (_job: Bg, _text: string) => {} };
+// changes or ends (Device.ts; ok: it exited 0)
+export const JOBS = { running: new Map<Bun.Subprocess, Bg>(), n: 0, changed: () => {}, ended: (_job: Bg, _text: string, _ok: boolean) => {} };
 
 // jobs ended with their agent: nothing is left to tell
 const KILLED = new Set<Bun.Subprocess>();
@@ -122,6 +124,11 @@ export namespace Machine {
           }
           return await Machine.shell(cwd, String(input.command), secs * 1e3, signal);
         }
+        // a run timer's command: a job from its start, with its variables
+        case "run": {
+          const env = Object.fromEntries(Object.entries(rec(input.env) ? input.env : {}).map(([k, v]) => [k, String(v)]));
+          return await Machine.shell(cwd, String(input.command), 0, signal, { env, tag: text_of(input.tag) });
+        }
         case "read": {
           const kind = image_kind(Machine.head(file));
           const data = kind === null ? null : fs.readFileSync(file);
@@ -167,11 +174,13 @@ export namespace Machine {
     }
   }
 
-  export async function shell(cwd: string, command: string, ms: number, signal: AbortSignal): Promise<Out> {
+  // ms: how long the call waits for it before it moves to the background
+  // as a job (0: at once, a run timer's, run with its own variables)
+  export async function shell(cwd: string, command: string, ms: number, signal: AbortSignal, run: { env: Record<string, string>; tag: string } | null = null): Promise<Out> {
     SHELLS.forEach((_, p) => Machine.group_may_hold_job(p) || SHELLS.delete(p));
     const agent = path.basename(cwd);
     const start = performance.now();
-    const proc = Machine.spawn_in_group_marked(cwd, command, agent);
+    const proc = Machine.spawn_in_group_marked(cwd, command, agent, run?.env ?? {});
     const out = clip();
     SHELLS.set(proc, agent);
     const readers = Machine.decoded_output(proc);
@@ -203,7 +212,7 @@ export namespace Machine {
       }
     };
     const read = Machine.read_into(readers, { add }).then(() => proc.exited);
-    const ended = await Machine.within(read, ms);
+    const ended = ms === 0 ? "late" : await Machine.within(read, ms);
     signal.removeEventListener("abort", kill);
     const shown = () => {
       const text = (WIN ? out.text().replace(/\r\n/g, "\n") : out.text()).replace(/\n$/, "");
@@ -211,7 +220,7 @@ export namespace Machine {
     };
     const took = () => (performance.now() - start) / 1000;
     if (ended === "late" && !signal.aborted) {
-      const job: Bg = { id: Machine.job_id(jobs), agent, command, since: Date.now() };
+      const job: Bg = { id: Machine.job_id(jobs), agent, command, since: Date.now(), ...(run === null ? {} : { tag: run.tag }) };
       const spool = log.file;
       log.file = path.join(jobs, job.id + ".log");
       try {
@@ -228,7 +237,7 @@ export namespace Machine {
         if (KILLED.delete(proc)) {
           return;
         }
-        JOBS.ended(job, Machine.exit(proc) + " in " + Math.round(took()) + " s, " + where() + Machine.fenced(shown()));
+        JOBS.ended(job, Machine.exit(proc) + " in " + Math.round(took()) + " s, " + where() + Machine.fenced(shown()), Machine.exit(proc) === "exit 0");
       });
       return { text: shown() + MOVED + Math.round(took()) + " s as job " + job.id + ", pid " + proc.pid + ", " + where() + "; it reports back when it ends)", fail: false };
     }
@@ -263,11 +272,11 @@ export namespace Machine {
     return proc.signalCode ? "killed by " + proc.signalCode : "exit " + String(proc.exitCode);
   }
 
-  export function spawn_in_group_marked(cwd: string, command: string, agent: string): Bun.Subprocess<"ignore", "pipe", "pipe" | "ignore"> {
+  export function spawn_in_group_marked(cwd: string, command: string, agent: string, env: Record<string, string>): Bun.Subprocess<"ignore", "pipe", "pipe" | "ignore"> {
     const argv = WIN ? [SHELL, "-NoProfile", "-NonInteractive", "-Command", PWSH + command] : [SHELL, "-c", "exec 2>&1\n" + command];
     return Bun.spawn(argv, {
       cwd         : cwd,
-      env         : { ...process.env, TROOP_RUN: RUN, TROOP_AGENT: agent },
+      env         : { ...process.env, ...env, TROOP_RUN: RUN, TROOP_AGENT: agent },
       stdin       : "ignore",
       stdout      : "pipe",
       stderr      : WIN ? "pipe" : "ignore",

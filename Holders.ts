@@ -15,6 +15,7 @@ import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
 import { Hold, START, type Start } from "./Hold.ts";
 import { get, rec, str } from "./Json.ts";
+import type { Rule } from "./Rules.ts";
 import { active, command, halt, transient } from "./Service.ts";
 import { VERSION, Wire, type Ev, type Scratch, type Told, type ToHold } from "./Wire.ts";
 
@@ -28,7 +29,8 @@ export type Holder = { id: string; dir: string; unit: string; sock: string };
 // first message, with the ids of the calls the holder has parked and of
 // the questions waiting. gone: the holder ended, its log taken in. call:
 // one of Montroop's tools to run for it; took: it has the result of a call.
-// scratch: the devices' scratch folders, which its rules read
+// scratch: the devices' scratch folders, which its rules read; rules: the
+// ask rules that park its calls (Gate.rules)
 type On = {
   held    : (id: string) => { holder: Holder; ack: number } | null;
   told    : (id: string, t: Told) => () => void;
@@ -37,6 +39,7 @@ type On = {
   call    : (id: string, call: string, tool: string, input: Record<string, unknown>) => void;
   took    : (id: string, call: string) => void;
   scratch : () => Scratch;
+  rules   : (id: string) => Rule[];
 };
 
 // a link to a holder: the socket (null: none now), the tries to connect
@@ -51,7 +54,7 @@ const ENV = ["PATH", "LANG", "SHELL", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "XDG_D
 
 const LINKS = new Map<string, Link>();
 
-const ON: On = { held: () => null, told: () => () => {}, welcome: () => {}, gone: () => {}, call: () => {}, took: () => {}, scratch: () => ({}) };
+const ON: On = { held: () => null, told: () => () => {}, welcome: () => {}, gone: () => {}, call: () => {}, took: () => {}, scratch: () => ({}), rules: () => config.ASK };
 
 export namespace Holders {
 
@@ -64,7 +67,7 @@ export namespace Holders {
   // the ask rules and scratch folders as they are now, to every holder linked
   export function rules(): void {
     const scratch = ON.scratch();
-    LINKS.forEach((l) => Wire.send(l.sock, { $: "rules", rules: config.ASK, scratch }));
+    LINKS.forEach((l, id) => Wire.send(l.sock, { $: "rules", rules: ON.rules(id), scratch }));
   }
 
   // every holder linked told the usage limits were reset; how many
@@ -145,7 +148,7 @@ export namespace Holders {
     sock.setEncoding("utf8");
     sock.on("connect", () => {
       l.tries = 0;
-      Wire.send(sock, { $: "hello", v: VERSION, ack: ON.held(id)?.ack ?? 0, rules: config.ASK, scratch: ON.scratch() });
+      Wire.send(sock, { $: "hello", v: VERSION, ack: ON.held(id)?.ack ?? 0, rules: ON.rules(id), scratch: ON.scratch() });
     });
     sock.on("data", Wire.lines((msg) => {
       try {

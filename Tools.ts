@@ -2,6 +2,8 @@ import type { Block } from "./AskAI.ts";
 import type { Out } from "./Agent.ts";
 import * as config from "./Config.ts";
 import { Gate, type Asked } from "./Gate.ts";
+import { Owner } from "./Owner.ts";
+import { Push } from "./Push.ts";
 import { Rules } from "./Rules.ts";
 import { QUESTION, Question, type Answers } from "./Question.ts";
 import { Limit } from "./Limit.ts";
@@ -11,13 +13,14 @@ import { Memory } from "./Memory.ts";
 import { Search } from "./Search.ts";
 import { Holders } from "./Holders.ts";
 import { Subagents } from "./Subagents.ts";
+import { PARTS } from "./Brief.ts";
 import { MINUTES } from "./Setup.ts";
 import * as Prompts from "./Prompts.ts";
 import { Room } from "./Room.ts";
 import { Team } from "./Team.ts";
 import * as Timer from "./Timer.ts";
 import * as Pins from "./Pins.ts";
-import { PING, type BgJob } from "./View.ts";
+import { PING, SCRIPT, type BgJob } from "./View.ts";
 import { err_why } from "./Err.ts";
 import { get, list as items, rec, text_of } from "./Json.ts";
 import { wake_relayed, wake_text } from "./Wake.ts";
@@ -45,13 +48,23 @@ type Kept = { device: string; job: Job; out: Promise<Out>; end: (out: Out) => vo
 
 type Link = { send: (msg: object) => void; live: () => boolean; work: string; scratch: string | null; shell: string | null };
 
-// an agent's place at the tools: its memory, and its chat's hooks
+// a call's caller beside its agent: the name of the token whose script
+// calls as the agent (Script); null: the agent itself
+type By = string | null;
+
+// what became of a run timer's run: its command ended, exit 0 or not, or
+// it was killed with its device
+export type Ran = "ok" | "failed" | "gone";
+
+// an agent's place at the tools: its memory, and its chat's hooks; ran: a
+// job a run timer started (tag: what it started it with) ended
 export type Seat = {
   mem    : Memory;
   note   : (text: string) => void;
   report : (text: string) => void;
   timed  : () => void;
-  message: (to: string, text: string) => Promise<Out>;
+  ran    : (tag: string, ran: Ran, text: string) => void;
+  message: (to: string, text: string, by: By) => Promise<Out>;
   // the agents tool, for an agent whose Manage agents setting is on
   agents : { on: () => boolean; run: (args: Record<string, unknown>) => Out };
   // the settings tool, an agent's own
@@ -98,6 +111,12 @@ const SESSION = "mcp-session-id";
 
 const LOOK = 3000;
 
+// the most a notification says
+const NOTIFY = 1000;
+
+// the tools a script may call as its token's agent's (Script)
+const SCRIPTED = ["message", "subagent", "notify"];
+
 const OWN: Spec[] = [
   spec("zoom", "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole. A long text comes in pages from character at, saying where to go on. With agent, a line of that agent's memory, by its name.", { id: INT, n: INT, at: INT, agent: STR }, ["id"]),
   spec("search", "Search every message in this chat for a literal, case-insensitive word or phrase (1–500 characters), however old. Returns oldest first: message id, UTC date, kind and a short matching excerpt; zoom(id, 1) opens the full message. since/until are inclusive YYYY-MM-DD dates. limit defaults to 20, at most 100. after continues after a message id. No regular expressions.", { query: STR, since: STR, until: STR, limit: INT, after: INT }, ["query"]),
@@ -109,13 +128,17 @@ const COMMAND = { type: "string", description: "Setup: a shell command, such as 
 // built at each listing: the subagent tool names the models offered now,
 // which Settings change while Montroop runs
 const boss = (): Spec[] => [
-  spec("schedule", "Schedule a message to yourself: at its time it reaches you as a new message from the timer, starting \"[Timer id]\", and starts a turn as a report does, whether or not the user is online. Give `at` to send it once, or `cron` to send it again and again, and the time zone both are read in (the user's). Write the message as the task to do then, whole: by then this turn is far back in the view.", {
+  spec("schedule", "Schedule a message to yourself (action wake, the default): at its time it reaches you as a new message from the timer, starting \"[Timer id]\", and starts a turn as a report does, whether or not the user is online. Write the message as the task to do then, whole: by then this turn is far back in the view. Or a command (action run): at its time it runs on device as a background job of yours, with TROOP_TOKEN and TROOP_URL set so it can call `troop message`, `troop notify` and `troop subagent` as you, and wakes no one: the script decides whether to (its message is only a label). A run its device is offline for runs once the device is back; one still running when the next comes skips that one; you get one message when failures runs in a row failed, and another only after a run succeeds. Give `at` for once, or `cron` for again and again, and the time zone both are read in (the user's).", {
+    action  : { type: "string", enum: ["wake", "run"] },
     message : STR,
     at      : { type: "string", description: "Once: YYYY-MM-DD HH:MM, in zone." },
-    cron    : { type: "string", description: "Again and again: minute hour day month weekday, as cron, in zone (\"0 8 * * mon-fri\": weekdays at 08:00); its times at least 5 minutes apart." },
+    cron    : { type: "string", description: "Again and again: minute hour day month weekday, as cron, in zone (\"0 8 * * mon-fri\": weekdays at 08:00); a wake's times at least 5 minutes apart, a run's at least one." },
     zone    : { type: "string", description: "An IANA time zone, such as Europe/Amsterdam or UTC." },
-  }, ["message", "zone"]),
-  spec("schedules", "List the chat's schedules: id, when each comes next, its message.", {}, []),
+    device  : { type: "string", description: "Run: the device its command runs on, one listed under Devices." },
+    command : { type: "string", description: "Run: a shell command, run in your scratch folder there." },
+    failures: { type: "integer", description: "Run: how many runs in a row fail before you're told; default 3." },
+  }, ["zone"]),
+  spec("schedules", "List the chat's schedules: id, when each comes next, its message or command.", {}, []),
   spec("unschedule", "Cancel a schedule, by its id.", { id: STR }, ["id"]),
   spec("message", "Message another agent of the team, by name. Only send useful messages: no thanks, confirmations, acknowledgements. A message that needs no answer gets none. It lands in their chat as a new message from you, starting \"[your name]\", and starts a turn there; one at work gets it right after its current tool calls. No one answers by itself: the only way to answer an agent is to call message to it, and your plain reply stays in your own chat, for the user. A subagent's message is answered with the subagent tool, never with this one.", { agent: STR, text: STR }, ["agent", "text"]),
   spec("pin", "Change the pins, listed under Pinned: add one (text, from: the id of the message it came from, until: YYYY-MM-DD for a temporary one, for: who it holds for), replace one by id (only the fields given change; for moves it), unpin some by ids, or mark some used by ids.", {
@@ -128,6 +151,7 @@ const boss = (): Spec[] => [
     ids    : { type: "array", items: INT },
   }, ["action"]),
   SUBAGENT(),
+  spec("notify", "Send the user a notification now, on every device where they turned notifications on: text, and url, what a tap opens (a page of this app, such as /a/<your id>, or a web address; by default your chat). Your replies notify them already when they're away: use this only for what they asked to be told of.", { text: STR, url: STR }, ["text"]),
   spec("resume", "Wake every call on this server waiting for an AI service's usage limit (other turns, summaries), when the user says a limit was reset early. Each asks again once; one still limited waits again.", {}, []),
 ];
 // the subagent tool
@@ -145,6 +169,9 @@ const SUBAGENT = (): Spec => spec("subagent", "Subagents: workers of your own, e
     write  : { type: "boolean", description: "false: a worktree at base on no branch, its edit tools denied, removed when its run ends: for reviews and research. Default true." },
     mcp    : { type: "boolean", description: "Whether it gets the devices' MCP tools; default true." },
     browser: { type: "boolean", description: "Whether it gets a headless browser of its own (when agent-browser is on this server's computer); default true." },
+    context: { type: "array", items: { type: "string", enum: [...PARTS] }, description: "In place of memory, mcp and browser: every part of your context it starts with (view: your view and memory tools; pins; devices: the devices and their tools; skills; mcp; browser). [] for a bare worker: only its brief, how to report, and its provider's own tools. Default: as memory, mcp and browser say, the rest all." },
+    report : { type: "string", enum: ["agent", "none"], description: "none: its end and waits don't wake you, only a question does; read it for its result. Default agent." },
+    ephemeral: { type: "boolean", description: "true: archived once its run is over, its folder and transcript removed, its record kept. Default false." },
   }, required: ["task"] } },
   name    : { type: "string", description: "The subagent's name, for send, read, stop and archive." },
   text    : STR,
@@ -347,16 +374,17 @@ export namespace Tools {
     return null;
   }
 
-  // a call a rule names runs once the owner approves it
-  export async function gated(tools: Tools, who: string, name: string, args: Record<string, unknown>, device: string | null, signal: AbortSignal, run: () => Promise<Out>): Promise<Out> {
-    const rule = Rules.montroop(config.ASK, name, args, device, Tools.scratch(tools));
+  // a call a rule names runs once the owner approves it; by: a script's
+  // call as who's, its card saying so
+  export async function gated(tools: Tools, who: string, name: string, args: Record<string, unknown>, device: string | null, signal: AbortSignal, run: () => Promise<Out>, by: By = null): Promise<Out> {
+    const rule = Rules.montroop(Gate.rules({ agent: who, script: by ?? "" }), name, args, device, Tools.scratch(tools));
     if (rule === null) {
       return await run();
     }
     if (!tools.seats.has(who)) {
       return { text: "No agent " + who + ".", fail: true };
     }
-    const said = await Gate.wait(tools.gate, who, "", name, args, rule.what, signal, (a) => tools.hub.asked(a));
+    const said = await Gate.wait(tools.gate, who, by === null ? "" : SCRIPT + by, name, args, rule.what, signal, (a) => tools.hub.asked(a));
     if (said === null) {
       return { text: "Stopped.", fail: true };
     }
@@ -411,7 +439,7 @@ export namespace Tools {
   }
 
   // the same for every agent of the same settings, so one cached copy
-  // serves them all; sub: the ones a subagent is offered
+  // serves them all; sub: the ones a subagent may be offered
   export function list(sub = false, manage = false): Spec[] {
     return sub ? [...OWN, ...KIT, SKILL] : [...OWN, ...boss(), SETTINGS, ...(manage ? [AGENTS] : []), ...KIT, SKILL];
   }
@@ -431,7 +459,17 @@ export namespace Tools {
     }
   }
 
-  export async function call(tools: Tools, who: string, name: string, args: Record<string, unknown>, signal: AbortSignal, id: string): Promise<Out> {
+  // a script's call of one of its agent's tools, as the agent's own call
+  // of it: the same gate, the same tool
+  export async function scripted(tools: Tools, who: string, by: string, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<Out> {
+    if (!SCRIPTED.includes(name)) {
+      return { text: "No tool " + name + " for a script: " + SCRIPTED.join(", ") + ".", fail: true };
+    }
+    const id = crypto.randomUUID();
+    return await Tools.gated(tools, who, name, args, null, signal, () => Tools.call(tools, who, name, args, signal, id, by), by);
+  }
+
+  export async function call(tools: Tools, who: string, name: string, args: Record<string, unknown>, signal: AbortSignal, id: string, by: By = null): Promise<Out> {
     const seat = tools.seats.get(who);
     if (seat === undefined) {
       return { text: "No agent " + who + ".", fail: true };
@@ -480,7 +518,9 @@ export namespace Tools {
         }
       }
       case "schedule": {
-        return Tools.schedule(seat, Timer.timer_new(args, Date.now()));
+        const timer = Timer.timer_new(args, Date.now());
+        const device = typeof timer === "string" || timer.run === undefined || tools.devices.has(timer.run.device) ? null : "No device " + timer.run.device + " is known: one of " + ([...tools.devices.keys()].join(", ") || "none") + ".";
+        return Tools.schedule(seat, device ?? timer);
       }
       case "pin": {
         return Pins.tool(args, who);
@@ -500,10 +540,13 @@ export namespace Tools {
         return Tools.unschedule(seat, id) ? { text: "Cancelled " + id + ".", fail: false } : { text: "No schedule " + id + ".", fail: true };
       }
       case "message": {
-        return await seat.message(text_of(args.agent), text_of(args.text));
+        return await seat.message(text_of(args.agent), text_of(args.text), by);
       }
       case "subagent": {
-        return await Subagents.tool(who, args);
+        return await Subagents.tool(who, args, by);
+      }
+      case "notify": {
+        return notify(who, text_of(args.text).trim(), text_of(args.url).trim());
       }
       case "resume": {
         const n = Limit.resume();
@@ -528,13 +571,13 @@ export namespace Tools {
   }
 
   // Montroop's tools a subagent of who's is offered, as its options say:
-  // the memory tools on who's memory, the devices' tools and skills, and
-  // the devices' MCP tools as last listed, each with the device it runs
-  // on (write false: none that edits a file)
-  export function kit(tools: Tools, who: string, as: { memory: boolean; mcp: boolean; write: boolean }): Kit[] {
+  // the memory tools on who's memory, the devices' tools, the skill tool,
+  // and the devices' MCP tools as last listed, each with the device it
+  // runs on (write false: none that edits a file)
+  export function kit(tools: Tools, who: string, as: { memory: boolean; mcp: boolean; write: boolean; devices: boolean; skills: boolean }): Kit[] {
     const servers = !as.mcp ? [] : [...Tools.held(tools, who).values()].sort((a, b) => Mcp.by_name(a.conf.name, b.conf.name));
     const mcp = servers.flatMap((s) => (Mcp.kept(s) ?? []).map((t) => ({ ...t, device: s.conf.device })));
-    const own = Tools.list(true).filter((t) => (as.memory || !OWN.includes(t)) && (as.write || !EDITS.includes(t.name)));
+    const own = Tools.list(true).filter((t) => (as.memory || !OWN.includes(t)) && (as.devices || !KIT.includes(t)) && (as.skills || t !== SKILL) && (as.write || !EDITS.includes(t.name)));
     return [...own.map((t) => ({ ...t, device: null })), ...mcp.filter((t) => t.name.length <= NAME_MOST - HELD.length)];
   }
 
@@ -595,6 +638,21 @@ export namespace Tools {
 
   export function seat(tools: Tools, id: string): Seat | undefined {
     return tools.seats.get(id);
+  }
+
+  // a notification to every browser of the owner's with them on, as
+  // who's; url: what a tap opens, a path of the app or a web page ("": who's
+  // chat)
+  function notify(who: string, text: string, url: string): Out {
+    const name = Team.get(who)?.name ?? who;
+    if (text === "" || text.length > NOTIFY) {
+      return { text: "A notification's text has 1 to " + NOTIFY + " characters.", fail: true };
+    }
+    if (url !== "" && !(/^\/(?!\/)/.test(url) || /^https?:\/\/[^\s]+$/i.test(url))) {
+      return { text: "url is a path of this app (/a/…) or an http(s) address.", fail: true };
+    }
+    Push.notify(Owner.open(), text, { title: name, url: url || "/a/" + who, tag: "notify-" + who });
+    return { text: "Sent to the user's notifications.", fail: false };
   }
 
   export function schedule(seat: Seat, timer: Timer.Timer | string): Out {
@@ -689,7 +747,11 @@ export namespace Tools {
   export function jobs_gone(tools: Tools, device: string, d: Device, how: string): void {
     const said = how === "stopped" ? "killed, the device stopped" : "no word on it: the device " + how + " while it ran" + (how === "went away" ? "; its report follows if the device comes back" : "");
     for (const job of d.bg.jobs) {
-      Tools.report(tools, job.agent, wake_text("job", job.id, device + ": " + said));
+      if (job.tag === undefined) {
+        Tools.report(tools, job.agent, wake_text("job", job.id, device + ": " + said));
+      } else if (how !== "went away") {
+        tools.seats.get(job.agent)?.ran(job.tag, "gone", said);
+      }
     }
     d.bg = { term: "", jobs: [] };
   }
@@ -697,9 +759,15 @@ export namespace Tools {
   export function running(tools: Tools, device: string, term: string, jobs: unknown): void {
     const d = tools.devices.get(device);
     if (d !== undefined) {
-      d.bg = { term, jobs: items(jobs).map((j) => ({ id: text_of(get(j, "id")), agent: text_of(get(j, "agent")), command: text_of(get(j, "command")), since: Number(get(j, "since")) })) };
+      d.bg = { term, jobs: items(jobs).map((j) => ({ id: text_of(get(j, "id")), agent: text_of(get(j, "agent")), command: text_of(get(j, "command")), since: Number(get(j, "since")), ...(typeof get(j, "tag") === "string" ? { tag: String(get(j, "tag")) } : {}) })) };
       tools.hub.change();
     }
+  }
+
+  // what the run timers' jobs of who's that run on its devices now were
+  // started with
+  export function tags(tools: Tools, who: string): string[] {
+    return [...tools.devices.values()].flatMap((d) => d.bg.jobs.flatMap((j) => (j.agent === who && j.tag !== undefined ? [j.tag] : [])));
   }
 
   // the jobs of the agents mine names that run on their devices now

@@ -28,6 +28,12 @@ const GROWS = [{ text: "", mark: true }];
 
 export namespace Loop {
 
+  // the transcript of a native conversation (id sdk), in its holder's
+  // folder dir, where a later holder resumes it from
+  export function transcript(dir: string, sdk: string): string {
+    return path.join(dir, "loop-" + sdk + ".jsonl");
+  }
+
   // the call the server's own path makes for the job (AskAI.ask): one
   // that waits out what it can
   export function asked(job: Job, vendor: Vendor): Ask {
@@ -77,7 +83,7 @@ export namespace Loop {
         keep([{ $: "User", parts: [...c.blocks, ...texts.map((text) => ({ text, mark: false }))].filter((b) => b.text !== ""), imgs: c.imgs }]);
       } else {
         const id = c.resume === "" ? crypto.randomUUID() : c.resume;
-        const file = path.join(job.dir, "loop-" + id + ".jsonl");
+        const file = Loop.transcript(job.dir, id);
         items.push(...(c.resume === "" ? [] : read(file)));
         keep = (more) => {
           items.push(...more);

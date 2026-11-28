@@ -3,19 +3,22 @@
 // The subagent tool: an agent's workers, each on one task, each a session
 // of a provider, which Sessions runs, through restarts.
 // A task's options make its job: its model and effort (by default its
-// agent's) pick its provider and account; memory gives it its agent's
-// view and the memory tools on its agent's chat; repo, a worktree of its
-// own on a new branch (troop/<name> unless named), or (write false) on
-// none, its edit tools denied; without one, a folder of its own. Every
-// task is checked before any starts, and none starts while the computer
-// is nearly out of memory (Room); how many to start is the agent's call.
-// The rest of what the tool does is Sessions'.
+// agent's) pick its provider and account; context, the parts of its
+// agent's context it starts with (Brief: memory, mcp and browser pick
+// three of them one by one); repo, a worktree of its own on a new branch
+// (troop/<name> unless named), or (write false) on none, its edit tools
+// denied; without one, a folder of its own; report, whether its end wakes
+// its agent (by default it does, unless a script started it); ephemeral,
+// archived once its run is over. Every task is checked before any starts,
+// and none starts while the computer is nearly out of memory (Room); how
+// many to start is the agent's call. The rest of what the tool does is
+// Sessions'.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Out } from "./Agent.ts";
 import type { Block, Vendor } from "./AskAI.ts";
-import { Brief } from "./Brief.ts";
+import { Brief, PARTS, type Part } from "./Brief.ts";
 import { Browser, MEDIA } from "./Browser.ts";
 import * as config from "./Config.ts";
 import type { Job } from "./Driver.ts";
@@ -26,7 +29,7 @@ import { Pick } from "./Pick.ts";
 import * as Prompts from "./Prompts.ts";
 import { Room } from "./Room.ts";
 import { transients } from "./Service.ts";
-import { Session } from "./Session.ts";
+import { Session, type Report } from "./Session.ts";
 import { Setup } from "./Setup.ts";
 import { DIR, NAME, Sessions } from "./Sessions.ts";
 import { Team } from "./Team.ts";
@@ -37,9 +40,9 @@ import { Worktree } from "./Worktree.ts";
 type Role = { model: string | null; effort: string | null };
 
 // a task checked: its name, model and effort as its agent's pick makes
-// them, its account, the repo's top folder ("": none), its base and its
-// new branch ("": none)
-type Task = { task: string; name: string; role: Role; pick: Pick; account: Job["account"]; memory: boolean; repo: string; base: string; branch: string; write: boolean; mcp: boolean; browser: boolean };
+// them, its account, the parts of its context, the repo's top folder ("":
+// none), its base and its new branch ("": none)
+type Task = { task: string; name: string; role: Role; pick: Pick; account: Job["account"]; parts: Set<Part>; repo: string; base: string; branch: string; write: boolean; report: Report; ephemeral: boolean };
 
 // each vendor's account for an agent whose Claude account is claude
 const ACCOUNTS: Record<Vendor, (claude: string) => Job["account"]> = {
@@ -76,15 +79,17 @@ export namespace Subagents {
     return [...by].map(([levels, labels]) => labels.join(", ") + ": " + levels).join("; ");
   }
 
-  export async function tool(agent: string, args: Record<string, unknown>): Promise<Out> {
+  // the subagent tool, for its agent, or for the script whose token calls
+  // it as that agent's (script: the token's name)
+  export async function tool(agent: string, args: Record<string, unknown>, script: string | null): Promise<Out> {
     if (text_of(args.action, "") !== "start") {
       return Sessions.act(agent, args);
     }
-    const tasks = checked(agent, args.tasks);
+    const tasks = checked(agent, args.tasks, script);
     if (typeof tasks === "string") {
       return { text: tasks, fail: true };
     }
-    const view = tasks.some((t) => t.memory) ? await HOOKS.view(agent) : [];
+    const view = tasks.some((t) => t.parts.has("view")) ? await HOOKS.view(agent) : [];
     if (typeof view === "string") {
       return { text: view + " Nothing started.", fail: true };
     }
@@ -92,23 +97,48 @@ export namespace Subagents {
     if (no !== null) {
       return { text: no, fail: true };
     }
-    const made = tasks.map((t) => start(agent, t, t.memory ? view : []));
+    const made = tasks.map((t) => start(agent, t, t.parts.has("view") ? view : [], script ?? ""));
     const ids = made.flatMap((m) => (typeof m === "string" ? [] : [m.id]));
     Sessions.begin(ids);
     const said = made.map((m, k) => {
       const t = tasks[k];
       const s = typeof m === "string" ? null : Session.get(m.id);
-      const knobs = [t.pick.model, t.pick.effort === "" ? null : "effort " + t.pick.effort, t.memory ? "your view" : null, t.repo === "" ? null : (t.branch === "" ? "read-only" : "branch " + t.branch) + " in " + t.repo].filter((x) => x !== null);
+      const lean = t.parts.size === 0 ? "bare" : PARTS.some((p) => !t.parts.has(p) && (p !== "view" || t.repo === "")) ? "context: " + PARTS.filter((p) => t.parts.has(p)).join(", ") : null;
+      const knobs = [t.pick.model, t.pick.effort === "" ? null : "effort " + t.pick.effort, t.parts.has("view") ? "your view" : null, lean, t.repo === "" ? null : (t.branch === "" ? "read-only" : "branch " + t.branch) + " in " + t.repo, t.report === "none" ? "reports to no one" : null, t.ephemeral ? "ephemeral" : null].filter((x) => x !== null);
       return typeof m === "string" ? t.name + " not started: " + m : s?.status === "failed" ? t.name + " didn't start: " + (Session.run(m.id)?.why ?? "") : t.name + " (" + knobs.join(", ") + ")";
     });
-    const any = ids.some((id) => Session.get(id)?.status !== "failed");
-    const repos = [...new Set(made.flatMap((m) => (typeof m === "string" || m.repo === "" || Session.get(m.id)?.status === "failed" ? [] : [m.repo])))];
+    const live = made.flatMap((m) => (typeof m === "string" || Session.get(m.id)?.status === "failed" ? [] : [m]));
+    const any = live.length > 0;
+    const repos = [...new Set(live.flatMap((m) => (m.repo === "" ? [] : [m.repo])))];
     const asks = repos.filter((r) => Setup.mark_asked(agent, r)).map((repo) => "\n\n" + Prompts.prompt("subagents-setup", { repo }));
-    return { text: (any ? "Started " : "") + said.join("; ") + "." + (any ? " Each works on its own: you get one message \"[Subagent name] …\" when it's done (with its result), fails, waits on the user's approval or a usage limit, or asks you something. Don't wait for them or read them to check: go on with other work, or end your turn. This computer now: " + Room.said(Room.now(agent)) + "." : "") + asks.join(""), fail: !any };
+    const told = live.some((m) => m.report === "agent") ? " Each works on its own: you get one message \"[Subagent name] …\" when it's done (with its result), fails, waits on the user's approval or a usage limit, or asks you something. Don't wait for them or read them to check: go on with other work, or end your turn." : " Each works on its own; one that reports to no one wakes you only with a question: read it for its result.";
+    const started = live.map((m) => ({ id: m.id, name: m.name }));
+    return { text: (any ? "Started " : "") + said.join("; ") + "." + (any ? told + " This computer now: " + Room.said(Room.now(agent)) + "." : "") + asks.join(""), fail: !any, data: { started } };
+  }
+
+  // the parts of its context a task starts with: those context names (an
+  // array of them; "bare": none), else today's, which memory (its agent's
+  // view: by default only without a repo), mcp and browser pick; or why not
+  function parts_of(t: Record<string, unknown>, repo: boolean): Set<Part> | string {
+    const one = (["memory", "mcp", "browser"] as const).find((k) => t[k] !== undefined);
+    if (t.context !== undefined && one !== undefined) {
+      return "give context or " + one + ", not both: context names every part it starts with";
+    }
+    if (t.context !== undefined) {
+      const named = t.context === "bare" ? [] : Array.isArray(t.context) ? t.context.map((x) => text_of(x)) : null;
+      const bad = named?.find((p) => !(PARTS as readonly string[]).includes(p));
+      if (named === null || bad !== undefined) {
+        return (bad === undefined ? "context is a list of parts" : "no context part " + JSON.stringify(bad)) + ": of " + PARTS.join(", ") + "; [] or \"bare\" for none";
+      }
+      return new Set(named as Part[]);
+    }
+    const view = typeof t.memory === "boolean" ? t.memory : !repo;
+    const off = new Set<Part>([...(view ? [] : ["view" as const]), ...(t.mcp === false ? ["mcp" as const] : []), ...(t.browser === false ? ["browser" as const] : [])]);
+    return new Set(PARTS.filter((p) => !off.has(p)));
   }
 
   // the tasks given, each checked, or why one can't start (then none does)
-  function checked(agent: string, given: unknown): Task[] | string {
+  function checked(agent: string, given: unknown, script: string | null): Task[] | string {
     const a = Team.get(agent);
     const base = HOOKS.pick(agent);
     if (a === null || base === null) {
@@ -143,6 +173,12 @@ export namespace Subagents {
       if (bad !== null || pick === null || "why" in top) {
         return refused(k, task, bad ?? "");
       }
+      const parts = parts_of(t, top.dir !== "");
+      const report = t.report === undefined ? (script === null ? "agent" : "none") : t.report === "agent" || t.report === "none" ? t.report : null;
+      const knob = typeof parts === "string" ? parts : report === null ? "report is agent or none" : t.ephemeral !== undefined && typeof t.ephemeral !== "boolean" ? "ephemeral is true or false" : null;
+      if (knob !== null || typeof parts === "string" || report === null) {
+        return refused(k, task, knob ?? "");
+      }
       const write = t.write !== false;
       const named = text_of(t.branch, "").trim();
       const branch = top.dir !== "" && write ? named || "troop/" + name : "";
@@ -156,7 +192,7 @@ export namespace Subagents {
       }
       taken.add(name);
       branches.push({ git: top.git, branch });
-      out.push({ task, name, role, pick, account: ACCOUNTS[pick.vendor](a.claude), memory: typeof t.memory === "boolean" ? t.memory : top.dir === "", repo: top.dir, base: top.dir === "" ? "" : Worktree.named(top.dir, text_of(t.base ?? "", "").trim() || "HEAD"), branch, write, mcp: t.mcp !== false, browser: t.browser !== false });
+      out.push({ task, name, role, pick, account: ACCOUNTS[pick.vendor](a.claude), parts, repo: top.dir, base: top.dir === "" ? "" : Worktree.named(top.dir, text_of(t.base ?? "", "").trim() || "HEAD"), branch, write, report, ephemeral: t.ephemeral === true });
     }
     return out;
   }
@@ -200,7 +236,7 @@ export namespace Subagents {
 
   // a task's record and job, its folder or worktree made; its holder not
   // launched yet. A string: why it can't be
-  function start(agent: string, t: Task, view: Block[]): Session | string {
+  function start(agent: string, t: Task, view: Block[], script: string): Session | string {
     const a = Team.get(agent);
     if (a === null) {
       return "No agent " + agent + ".";
@@ -218,12 +254,13 @@ export namespace Subagents {
     if (t.repo !== "") {
       Setup.arm(agent, t.repo, folder, dir);
     }
-    const media = t.browser && Browser.make(dir, id) ? Prompts.prompt("subagent-browser", { media: path.join(dir, MEDIA) }) : "";
+    const media = t.parts.has("browser") && Browser.make(dir, id) ? Prompts.prompt("subagent-browser", { media: path.join(dir, MEDIA) }) : "";
     const own = "Your folder on this server's computer, where your own tools work: " + folder + (t.repo === "" ? "" : ", a worktree of " + t.repo + (t.branch === "" ? " at " + t.base + " on no branch; your edit tools are denied" : " on your branch " + t.branch + " from " + t.base)) + "." + (media === "" ? "" : "\n" + media);
-    const { system, first } = Brief.subagent(a, view, t.repo !== "", own, HOOKS.tools);
+    const { system, first } = Brief.subagent(a, view, t.repo !== "", own, HOOKS.tools, t.parts);
     const model = Pick.model(t.pick.vendor, t.pick.model)?.id ?? t.pick.model;
     const job: Omit<Job, "dir" | "tools"> = { account: t.account, model, effort: t.pick.effort, speed: t.pick.speed, system, own: "", context: { kind: "native", resume: "", first, brief: t.task }, cwd: folder, write: t.write, web: SEARCHES };
-    return Sessions.subagent({ id, name: t.name, agent, repo: t.repo, base: t.base, branch: t.branch, worktree: folder, provider: t.account.provider, account: t.account.id, model, effort: t.pick.effort, memory: t.memory ? 1 : 0, write: t.write ? 1 : 0, device: "", dir }, { job, mcp: t.mcp }, t.task);
+    const kit = { mcp: t.parts.has("mcp"), devices: t.parts.has("devices"), skills: t.parts.has("skills") };
+    return Sessions.subagent({ id, name: t.name, agent, repo: t.repo, base: t.base, branch: t.branch, worktree: folder, provider: t.account.provider, account: t.account.id, model, effort: t.pick.effort, memory: t.parts.has("view") ? 1 : 0, write: t.write ? 1 : 0, device: "", dir, script, report: t.report, ephemeral: t.ephemeral ? 1 : 0 }, { job, ...kit }, t.task);
   }
 
 }

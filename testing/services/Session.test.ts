@@ -14,7 +14,7 @@ let made = 0;
 // a subagent's record, as the subagent tool makes it
 function session(name = "s" + ++made): Session {
   const id = crypto.randomUUID().slice(0, 8);
-  return Session.add({ id, name, agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 1, write: 1, device: "", dir: path.join(DIR, "sessions", id) }, "the task");
+  return Session.add({ id, name, agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 1, write: 1, device: "", dir: path.join(DIR, "sessions", id), script: "", report: "agent", ephemeral: 0 }, "the task");
 }
 
 function told(s: Session, seq: number, ev: Ev): Effect[] {

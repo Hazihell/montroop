@@ -24,7 +24,10 @@ T=$TROOP_TEST_DIR
 mount -t tmpfs -o mode=700 tmpfs "$T"
 ip link set lo up
 HOSTS="api.anthropic.com claude.com platform.claude.com console.anthropic.com mcp-proxy.anthropic.com claude.ai api.openai.com auth.openai.com chatgpt.com"
-echo "127.0.0.1 localhost $HOSTS" > "$T/hosts"
+# the fake push service, on an address outside the server's networks (TEST-NET-3)
+PUSH=push.example.net
+ip addr add 203.0.113.7/32 dev lo
+printf '127.0.0.1 localhost %s\n203.0.113.7 %s\n' "$HOSTS" "$PUSH" > "$T/hosts"
 mount --bind "$T/hosts" /etc/hosts
 
 mkdir -p "$T/certs" "$T/bin" "$T/home" "$T/run" "$T/tmp"
@@ -32,7 +35,7 @@ mkdir -p "$T/certs" "$T/bin" "$T/home" "$T/run" "$T/tmp"
   cd "$T/certs"
   openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=Montroop tests" 2> /dev/null
   openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=fake" 2> /dev/null
-  echo "subjectAltName=DNS:${HOSTS// /,DNS:}" > san.ext
+  echo "subjectAltName=DNS:${HOSTS// /,DNS:},DNS:$PUSH" > san.ext
   openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile san.ext -out server.pem 2> /dev/null
 )
 ln -s "$TROOP_TEST_BUN" "$T/bin/bun"

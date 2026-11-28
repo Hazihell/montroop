@@ -8,6 +8,7 @@
 // effort the provider doesn't offer is refused before any call; Claude
 // Code takes names of its own for its models too (opus), as its default.
 
+import * as fs from "node:fs";
 import type { Vendor } from "./AskAI.ts";
 import { Anthropic } from "./Anthropic.ts";
 import { ChatGPT } from "./ChatGPT.ts";
@@ -33,7 +34,21 @@ const PROVIDERS: Record<string, Record<Kind, { vendor: Vendor; driver: (job: Job
   },
 };
 
+// a provider's session id, as a file's name holds it
+const SDK = /^[\w-]{1,100}$/;
+
 export namespace Providers {
+
+  // what a provider keeps of a native session (id sdk) once nothing will
+  // resume it, removed: Claude Code's and Codex's in the account's folder,
+  // the API loop's in the holder's folder (dir)
+  export function forget(account: Job["account"], dir: string, sdk: string): void {
+    if (!SDK.test(sdk)) {
+      return;
+    }
+    const files = account.kind === "key" ? [Loop.transcript(dir, sdk)] : account.provider === "claude" ? Code.transcripts(account.dir, sdk) : Codex.transcripts(account.dir, sdk);
+    files.forEach((f) => fs.rmSync(f, { recursive: true, force: true }));
+  }
 
   // the driver for a job, or why there's none: no such provider, or a
   // model or effort it doesn't offer (effort "": the model's default)

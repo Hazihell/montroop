@@ -1,7 +1,15 @@
 import { text_of } from "./Json.ts";
 import { wake_text } from "./Wake.ts";
 
-export type Timer = { id: string; text: string; at: string; cron: string | null; zone: string };
+// a run timer's job: its command, run on device as a background job with
+// its mon's token in its environment, waking no one; its mon is told once
+// tell runs in a row failed (failed: how many have; told: it was, since the
+// last run that didn't fail); owed: the time of a run that waits for its
+// device, offline then, or null
+type Run = { device: string; command: string; tell: number; failed: number; told: boolean; owed: string | null };
+
+// text: a wake timer's message, a run timer's label ("": its command)
+export type Timer = { id: string; text: string; at: string; cron: string | null; zone: string; run?: Run };
 
 type Cron = { sets: Array<Set<number>>; day: boolean; week: boolean };
 
@@ -16,7 +24,14 @@ const AHEAD = 8 * 366;
 
 const MINUTE = 60000;
 
-const GAP = 5;
+// the least minutes between a cron's times: a wake timer's starts a turn,
+// a run timer's only a job
+const GAP = { wake: 5, run: 1 };
+
+// how many runs in a row fail before a run timer's mon is told, unless
+// given, and the most
+const TELL = 3;
+const TELL_MOST = 100;
 
 const FIELDS: Array<[number, number, string[]]> = [
   [0, 59, []],
@@ -166,12 +181,23 @@ function at_read(text: string, zone: string): number | string {
   return ms ?? text + " doesn't exist in " + zone + ": a daylight-saving change skips it.";
 }
 
-export function timer_new(args: { message?: unknown; at?: unknown; cron?: unknown; zone?: unknown }, now: number): Timer | string {
+export function timer_new(args: { message?: unknown; at?: unknown; cron?: unknown; zone?: unknown; action?: unknown; device?: unknown; command?: unknown; failures?: unknown }, now: number): Timer | string {
   const text = text_of(args.message).trim();
   const zone = text_of(args.zone);
   const [at, cron] = [args.at, args.cron].map((x) => (x === undefined || x === null || x === "" ? null : text_of(x)));
-  if (text === "" || text.length > TEXT) {
-    return "A schedule's message has 1 to " + TEXT + " characters.";
+  const action = text_of(args.action, "wake");
+  const run = action === "run" ? run_new(args) : null;
+  if (action !== "wake" && action !== "run") {
+    return "action is wake (a message to you) or run (a command on a device).";
+  }
+  if (typeof run === "string") {
+    return run;
+  }
+  if (run === null && [args.device, args.command, args.failures].some((x) => x !== undefined && x !== null)) {
+    return "device, command and failures are a run timer's: give action run.";
+  }
+  if ((run === null && text === "") || text.length > TEXT) {
+    return run === null ? "A schedule's message has 1 to " + TEXT + " characters." : "A run timer's message, its label, has at most " + TEXT + " characters.";
   }
   if (!zone_ok(zone)) {
     return "No time zone " + JSON.stringify(zone) + ": give an IANA name, such as Europe/Amsterdam or UTC.";
@@ -183,8 +209,9 @@ export function timer_new(args: { message?: unknown; at?: unknown; cron?: unknow
   if (typeof read === "string") {
     return read;
   }
-  if (read !== null && cron_gap(read) < GAP) {
-    return "A cron's times must be at least " + GAP + " minutes apart (*/" + GAP + " is the most often).";
+  const gap = GAP[run === null ? "wake" : "run"];
+  if (read !== null && cron_gap(read) < gap) {
+    return run === null ? "A cron's times must be at least " + gap + " minutes apart (*/" + gap + " is the most often)." : "A cron's times must be at least a minute apart.";
   }
   const ms = read !== null ? cron_next(read, zone, now) : at !== null ? at_read(at, zone) : null;
   if (typeof ms === "string") {
@@ -197,7 +224,23 @@ export function timer_new(args: { message?: unknown; at?: unknown; cron?: unknow
     return wall_show(ms, zone) + " " + zone + " has passed; it is " + wall_show(now, zone) + " there now.";
   }
   const id = crypto.randomUUID().slice(0, 6);
-  return { id, text, at: new Date(ms).toISOString(), cron: cron === null ? null : cron.trim(), zone };
+  return { id, text, at: new Date(ms).toISOString(), cron: cron === null ? null : cron.trim(), zone, ...(run === null ? {} : { run }) };
+}
+
+function run_new(args: { device?: unknown; command?: unknown; failures?: unknown }): Run | string {
+  const device = text_of(args.device).trim();
+  const command = text_of(args.command).trim();
+  const tell = args.failures === undefined || args.failures === null ? TELL : Number(args.failures);
+  if (device === "") {
+    return "A run timer needs device: the device its command runs on.";
+  }
+  if (command === "" || command.length > TEXT) {
+    return "A run timer's command has 1 to " + TEXT + " characters.";
+  }
+  if (!Number.isInteger(tell) || tell < 1 || tell > TELL_MOST) {
+    return "failures is a whole number from 1 to " + TELL_MOST + ": how many runs in a row fail before you're told.";
+  }
+  return { device, command, tell, failed: 0, told: false, owed: null };
 }
 
 export function timer_after(t: Timer, now: number): Timer | null {
@@ -212,11 +255,30 @@ export function timer_say(t: Timer, now: number): string {
   return wake_text("timer", t.id, t.text + late);
 }
 
+// a run timer's run ended: ok, or failed; tell: its mon is told now, its
+// failures in a row having come to its number since it was last told
+export function timer_ran(t: Timer & { run: Run }, ok: boolean): { timer: Timer & { run: Run }; tell: boolean } {
+  const failed = ok ? 0 : t.run.failed + 1;
+  const tell = !ok && !t.run.told && failed >= t.run.tell;
+  return { timer: { ...t, run: { ...t.run, failed, told: !ok && (t.run.told || tell) } }, tell };
+}
+
+// what its mon is told of a run timer's failures: their number, the last
+// one's report, its job's (last)
+export function timer_failed(t: { id: string; cron: string | null; run: Pick<Run, "device" | "failed"> }, last: string): string {
+  const runs = t.cron === null ? "Its one run, on " + t.run.device + ", failed." : "Its command, run on " + t.run.device + ", failed " + t.run.failed + " time" + (t.run.failed === 1 ? "" : "s") + " in a row. It goes on running; you're told again only once a run succeeds and later ones fail.";
+  return wake_text("timer", t.id, runs + " The last run: " + last);
+}
+
 export function timer_when(t: Timer): string {
   const next = wall_show(Date.parse(t.at), t.zone) + " " + t.zone;
-  return t.cron === null ? "once, " + next : "cron " + t.cron + ", next " + next;
+  const owed = t.run?.owed ?? null;
+  const when = t.cron === null ? (owed !== null ? "once, due " + next : "once, " + next) : "cron " + t.cron + ", next " + next;
+  const run = t.run === undefined ? "" : ", runs on " + t.run.device + (t.run.owed !== null ? " (a run waits for it to be open)" : "") + (t.run.failed > 0 ? ", " + t.run.failed + " failed in a row" : "");
+  return when + run;
 }
 
 export function timer_line(t: Timer): string {
-  return t.id + ": " + timer_when(t) + ": " + t.text.replace(/\s+/g, " ");
+  const what = t.run === undefined ? t.text : "run " + JSON.stringify(t.run.command) + (t.text === "" ? "" : " (" + t.text + ")");
+  return t.id + ": " + timer_when(t) + ": " + what.replace(/\s+/g, " ");
 }

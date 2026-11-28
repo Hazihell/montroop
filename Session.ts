@@ -32,13 +32,19 @@ type Step = "ask" | "answered" | "ended" | "failed" | "stop" | "run";
 // resumes; ack: the last of its holder's events taken in; launches: its
 // holders so far; unit, sock: the latest one's systemd unit and socket, as
 // named at its launch; last: its latest words; seen: when the owner last
-// looked at it
+// looked at it; script: the name of the token whose script started it
+// ("": its agent); report: "agent" if its end and waits wake its agent,
+// "none" if only a question does; ephemeral: 1 if it's archived once its
+// run is over
 export type Session = {
   id: string; name: string; agent: string; repo: string; base: string; branch: string; worktree: string;
   provider: string; account: string; model: string; effort: string; memory: number; write: number; device: string;
   dir: string; status: Status; sdk: string; ack: number; launches: number;
   unit: string; sock: string; last: string; made: number; at: number; archived: number; seen: number;
+  script: string; report: Report; ephemeral: number;
 };
+
+export type Report = "agent" | "none";
 
 // report: what the session gave as the run's result
 export type Run = { session: string; n: number; prompt: string; status: Status; attempts: number; why: string; report: string; started: number; ended: number | null };
@@ -86,7 +92,7 @@ const NEXT: Record<Status, Partial<Record<Step, Status>>> = {
 // default) has the table rebuilt with this version's columns, its rows
 // copied as far as they allow. Otherwise columns a later version added stay.
 const TABLES: Record<string, string[]> = {
-  work_sessions   : ["id text primary key", "name text not null", "agent text not null", "repo text not null", "base text not null", "branch text not null", "worktree text not null", "account text not null", "model text not null", "provider text not null default ''", "effort text not null default ''", "memory integer not null default 0", "write integer not null default 1", "device text not null default ''", "dir text not null", "status text not null", "sdk text not null default ''", "ack integer not null default 0", "launches integer not null default 0", "unit text not null default ''", "sock text not null default ''", "last text not null default ''", "made integer not null", "at integer not null", "archived integer not null default 0", "seen integer not null default 0"],
+  work_sessions   : ["id text primary key", "name text not null", "agent text not null", "repo text not null", "base text not null", "branch text not null", "worktree text not null", "account text not null", "model text not null", "provider text not null default ''", "effort text not null default ''", "memory integer not null default 0", "write integer not null default 1", "device text not null default ''", "dir text not null", "status text not null", "sdk text not null default ''", "ack integer not null default 0", "launches integer not null default 0", "unit text not null default ''", "sock text not null default ''", "last text not null default ''", "made integer not null", "at integer not null", "archived integer not null default 0", "seen integer not null default 0", "script text not null default ''", "report text not null default 'agent'", "ephemeral integer not null default 0"],
   work_runs       : ["session text not null", "n integer not null", "prompt text not null", "status text not null", "attempts integer not null default 1", "why text not null default ''", "report text not null default ''", "started integer not null", "ended integer", "primary key (session, n)"],
   work_asks       : ["id text primary key", "session text not null", "tool text not null", "input text not null", "what text not null", "ok integer", "note text not null default ''", "answers text not null default '{}'", "at integer not null"],
   work_says       : ["id text primary key", "session text not null", "text text not null", "mode text not null default 'steer'", "heard integer not null default 0", "at integer not null"],
@@ -160,7 +166,7 @@ export namespace Session {
     const db = opened();
     const now = Date.now();
     db.transaction(() => {
-      db.query("insert into work_sessions (id, name, agent, repo, base, branch, worktree, account, model, provider, effort, memory, write, device, dir, status, made, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)").run(s.id, s.name, s.agent, s.repo, s.base, s.branch, s.worktree, s.account, s.model, s.provider, s.effort, s.memory, s.write, s.device, s.dir, now, now);
+      db.query("insert into work_sessions (id, name, agent, repo, base, branch, worktree, account, model, provider, effort, memory, write, device, dir, status, made, at, script, report, ephemeral) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?)").run(s.id, s.name, s.agent, s.repo, s.base, s.branch, s.worktree, s.account, s.model, s.provider, s.effort, s.memory, s.write, s.device, s.dir, now, now, s.script, s.report, s.ephemeral);
       db.query("insert into work_runs (session, n, prompt, status, started) values (?, 1, ?, 'running', ?)").run(s.id, prompt, now);
     })();
     return Session.get(s.id) as Session;
@@ -290,8 +296,12 @@ export namespace Session {
     }
   }
 
-  // a wake message kept to send, in the transaction of the step it tells
+  // a wake message kept to send, in the transaction of the step it tells;
+  // one that reports to no one wakes its agent only with a question
   function noted(db: Database, s: Session, about: string, what: string, text: string): Effect[] {
+    if (s.report === "none" && what !== "question") {
+      return [];
+    }
     const wake = { id: "session " + s.id + " " + about, agent: s.agent, text: wake_text("subagent", s.name, what + ": " + Wire.clip(text.trim())) };
     const kept = db.query("insert or ignore into work_wakes (id, agent, text, at) values (?, ?, ?, ?)").run(wake.id, wake.agent, wake.text, Date.now()).changes > 0;
     return kept ? [{ do: "wake", wake }] : [];

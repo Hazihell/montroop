@@ -1,4 +1,4 @@
-// "[Tag name] body" from a job, timer, subagent or approval, "[name]" from
+// "[Tag name] body" from a job, timer, subagent, approval or script, "[name]" from
 // another agent (or, stored before, an in-chat subagent's report or a work
 // session's message): the sender is read back from the text, so a message
 // stored before reads the same
@@ -6,11 +6,11 @@
 // one to deliver: its id makes it taken once; agent: whose chat it goes to
 export type Wake = { id: string; agent: string; text: string };
 
-type Tagged = "job" | "timer" | "subagent" | "approval";
+type Tagged = "job" | "timer" | "subagent" | "approval" | "script";
 
 type Kind = Tagged | "agent";
 
-const TAGS: Record<Tagged, string> = { job: "Job", timer: "Timer", subagent: "Subagent", approval: "Approval" };
+const TAGS: Record<Tagged, string> = { job: "Job", timer: "Timer", subagent: "Subagent", approval: "Approval", script: "Script" };
 
 const READ = /^\[([^\]\n]+)\]\s*([\s\S]*?)\s*$/;
 
