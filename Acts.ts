@@ -27,7 +27,9 @@ type Seq = (Cmd | Group)[][];
 // command itself, not left to the shell to fill in
 type Var = { shown: string; known: boolean };
 
-type State = { vars: Map<string, Var>; cd: string[]; back: string[]; files: Map<string, string> };
+// files: what the call wrote to each file, null where it changed one in a way
+// that can't be read
+type State = { vars: Map<string, Var>; cd: string[]; back: string[]; files: Map<string, string | null> };
 
 // what one command in a pipeline does: line, as it's judged; does: it can
 // change something; out, lines of the commands it runs in turn (bash -c,
@@ -519,7 +521,7 @@ function written(redirs: Redir[], st: State, out: Out, head: string, given: stri
   }
   for (const f of files) {
     const before = f.adds ? st.files.get(path_of(f.to)) : "";
-    before === undefined || given === null ? st.files.delete(path_of(f.to)) : st.files.set(path_of(f.to), before + given);
+    st.files.set(path_of(f.to), before === undefined || before === null || given === null ? null : before + given);
   }
   const ran = (f: string) => new RegExp(String.raw`(^|[;&|(]\s*|\n\s*|\b(bash|sh|zsh|dash|ksh|source|exec|python3?|node|bun|deno|perl|ruby|php)\s+(-\S+\s+)*|\.\s+)\S*` + base(f).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + String.raw`(\s|$|[;&|)])`).test(out.command);
   const runs = files.some((f) => RUNNABLE.test(f.to) || ran(f.to)) || (given ?? "").startsWith("#!");
@@ -594,14 +596,21 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     for (const g of given) {
       give(st, g);
     }
-    return none;
+    // a redirection alone empties the file it names
+    const emptied = written(c.redirs, st, out, ":", "");
+    return emptied === null ? none : { ...none, line: emptied, does: true };
   }
   const body = c.redirs.find((r) => r.body !== null)?.body ?? c.redirs.find((r) => r.op === "<<<")?.to;
   const input = typeof body === "string" ? body : body === undefined ? null : value(body, st).v;
   const open = words.some((x) => x.open);
   // what it prints, when the command gives it: a cat of a heredoc, an echo
   const head = base(words[0]?.v ?? "");
-  const prints = open ? null : head === "cat" && words.length === 1 && typeof body === "string" ? body + "\n" : head === "echo" || head === "printf" ? words.slice(1).filter((x) => !/^-[neE]+$/.test(x.v)).map((x) => x.v).join(" ") + "\n" : null;
+  const raw = words.slice(1).filter((x) => !/^-[neE]+$/.test(x.v)).map((x) => x.v).join(" ");
+  // escapes it turns into blanks are read; one that spells another letter
+  // (by its code) makes what it prints unreadable
+  const escapes = head === "printf" || words.some((x) => /^-[nE]*e/.test(x.v));
+  const echoed = !escapes ? raw : /\\([0-7xuUc%]|$)/.test(raw) ? null : raw.replace(/\\([ntr\\"'])/g, (_, e: string) => ({ n: "\n", t: "\t", r: "" })[e] ?? e);
+  const prints = open ? null : head === "cat" && words.length === 1 && typeof body === "string" ? body + "\n" : (head === "echo" || head === "printf") && echoed !== null ? echoed + "\n" : null;
   const wrote = written(c.redirs, st, out, words[0]?.shown ?? "", prints);
   const line = wrote === out.command ? wrote : [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
   const keep: Done = { line, does: true, runs: false, out: [], acts: [] };
@@ -638,6 +647,24 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   }
   const name = base(argv[0] ?? "");
 
+  // a command that may change the files it names: what the call wrote to
+  // them can't be told any more; after a cd, which file a name is can't
+  if (!QUIET.has(name) && !SHELLS.has(name) && !["chmod", "source", ".", "sed", "find"].includes(name) && !/^(ab|browser|agent-browser)/.test(name)) {
+    for (const a of argv.slice(1).filter((x) => !x.startsWith("-") && !/\s/.test(x))) {
+      st.files.set(path_of(a), null);
+    }
+  }
+  if (["cd", "pushd", "popd", "chdir", "Set-Location", "sl"].includes(name)) {
+    for (const f of st.files.keys()) {
+      st.files.set(f, null);
+    }
+  }
+  if (name === "sed" && argv.some((a) => /^(-i|--in-place|-[a-zA-Z]*i)/.test(a))) {
+    for (const a of argv.slice(1)) {
+      st.files.set(path_of(a), null);
+    }
+  }
+
   if (["cd", "pushd", "chdir", "Set-Location", "sl"].includes(name)) {
     const to = argv.slice(1).find((a) => !a.startsWith("-") || a === "-") ?? "~";
     const shown = words.find((x) => x.v === to)?.shown ?? to;
@@ -663,19 +690,30 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     return none;
   }
 
-  // a script run by a shell: judged by its own commands
+  // a script run by a shell: judged by its own commands, given the words
+  // it's run with. One the call wrote is read as it wrote it; one the call
+  // changed some other way, or that the shell fills in (eval or -c of a
+  // substitution), can't be read, and counts as code piped into a shell
   const fedin = input ?? (k > 0 ? piped(stages, k, st) : null);
-  const known = (f: string | undefined) => (f === undefined ? null : st.files.get(path_of(f)) ?? null);
-  // eval of what the shell fills in runs code nobody can read: judged as is
-  const script = SHELLS.has(name) ? shell_script(argv, fedin, known) : name === "eval" ? (open ? null : argv.slice(1).join(" ")) : name === "ssh" ? remote(argv, fedin) : name === "source" || name === "." ? known(argv[1]) : (argv[0] ?? "").includes("/") ? known(argv[0]) : null;
+  const shell = SHELLS.has(name);
+  const dash = shell ? argv.findIndex((a, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) : -1;
+  const at = shell ? (dash === -1 ? argv.findIndex((a, n) => n > 0 && !a.startsWith("-")) : -1) : name === "source" || name === "." ? 1 : (argv[0] ?? "").includes("/") ? 0 : -1;
+  const text = at === -1 ? undefined : st.files.get(path_of(argv[at] ?? ""));
+  if (text === null) {
+    return { ...keep, line: line + "\n<unread> | sh" };
+  }
+  const opened = words.slice(words.length - argv.length);
+  const script = dash !== -1 ? ((opened[dash + 1]?.open ?? false) ? null : argv[dash + 1] ?? null) : at !== -1 ? text ?? null : shell ? fedin : name === "eval" ? (open ? null : argv.slice(1).join(" ")) : name === "ssh" ? remote(argv, fedin) : null;
   if (script !== null) {
     // a comment beside the command counts for the commands of its script
     const inner = parsed(c.note === "" ? script : "# " + c.note + "\n" + script.trimEnd() + " # " + c.note) ?? parsed(script);
     if (inner === null) {
       return keep;
     }
+    const args = argv.slice(dash !== -1 ? dash + 3 : at !== -1 ? at + 1 : argv.length);
+    const vars = new Map<string, Var>([["@", { shown: args.join(" "), known: true }], ["*", { shown: args.join(" "), known: true }], ...args.map((a, n): [string, Var] => [String(n + 1), { shown: a, known: true }])]);
     // what's piped in counts with its commands, unless it is their script
-    const g = group({ k: "group", seq: inner, raw: "", redirs: [] }, { vars: new Map(), cd: name === "ssh" ? [] : st.cd, back: [], files: name === "ssh" ? new Map<string, string>() : st.files }, out);
+    const g = group({ k: "group", seq: inner, raw: "", redirs: [] }, { vars, cd: name === "ssh" ? [] : st.cd, back: [], files: name === "ssh" ? new Map<string, string | null>() : st.files }, out);
     return { ...g, line, runs: g.runs && script !== fedin };
   }
 
@@ -699,17 +737,6 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
 
 function base(path: string): string {
   return path.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "");
-}
-
-// the script a shell runs: of -c, else a file the call wrote, else a
-// heredoc or what's piped in
-function shell_script(argv: string[], input: string | null, known: (f: string | undefined) => string | null): string | null {
-  const c = argv.findIndex((a, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
-  if (c !== -1) {
-    return argv[c + 1] ?? null;
-  }
-  const file = argv.slice(1).find((a) => !a.startsWith("-"));
-  return file !== undefined ? known(file) : input;
 }
 
 // the command ssh runs on the other computer: the words after the host,
