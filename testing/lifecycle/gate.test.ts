@@ -36,7 +36,7 @@ test.concurrent("a connector's call the owner denies never runs, and the model i
   const card = await until("its card", () => k.cards()[0]);
 
   expect((await k.api("POST", "/api/approve", { id: card.id, ok: false, note: "not " + t })).status).toBe(200);
-  await until("the model told it was denied", () => told("The user denied this (send a message or email as you): “not " + t + "”"));
+  await until("the model told it was denied", () => told("The user denied this (send a message, email or post as you): “not " + t + "”"));
   expect(await ran(t)).toEqual([]);
 });
 
