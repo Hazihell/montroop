@@ -28,34 +28,49 @@ const SENDS = String.raw`(^|\n|["'=>])\s*((the|o)\s+)?(send|send now|send(\s+(th
 const PAYS  = String.raw`checkout|check[ _-]out\b|place[ _-](your[ _-])?order|\bbuy\b|\bpay\b|buy[ _-]now|pay[ _-]now|purchase|payment|card[ _-]?number|\bcvc\b|\bcvv\b|complete[ _-](your[ _-])?(order|purchase)|confirm[ _-](your[ _-])?(order|purchase|payment)|finalizar[ _-]((a|o)[ _-])?(compra|pedido)|\bcomprar\b|fechar[ _-]pedido|\bpagar\b|confirmar[ _-]((a|o)[ _-])?(compra|pedido|pagamento)|` + "n[uú]mero[ _-]do[ _-]cart[aã]o|c[oó]digo[ _-]de[ _-]seguran[cç]a";
 const LOGS  = String.raw`password|passwd|passcode|\bsenha\b|credential|\b(sign|log)[ _-]?in\b|\bentrar\b|fazer[ _-]login|/auth\b|oauth|\b2fa\b|one[ -]time[ -]code|verification[ -]code|` + "c[oó]digo[ _-]de[ _-](verifica[cç][aã]o|acesso)" + String.raw`|\botp\b`;
 
-// a path that starts outside the scratch folder; where a command's name
-// stands: a line's start, after a pipe, a wrapper (and its options) or
-// find's -exec; a shell, alone or behind a wrapper; what eval or source
-// runs comes from a download, a decoding or a file's text (a tool's own
-// shell setup doesn't)
-const OUTSIDE = String.raw`(?!<scratch>)(/|~|\.\.|\$HOME|\$env:|[A-Za-z]:[\\/])`;
+// a path that starts outside the scratch folder and /tmp; a cd into a
+// project: two folders or more under home (three in a hidden one), not in
+// a folder of credentials or settings, nor climbing out of it; where a command's name stands: a
+// line's start, after a pipe, a wrapper (and its options) or find's -exec
+const OUTSIDE = String.raw`(?!<scratch>|/dev/(null|stdout|stderr)\b|/tmp(?=$|[\s/"';&|)])(?![^\s;&|]*/\.\.))(/|~|\.\.|\$HOME|\$\{HOME\}|\$env:|[A-Za-z]:[\\/])`;
+const PROJECT = String.raw`(?![^\s;&|]*\.\.)(~|\$HOME|\$\{HOME\}|/home/[^/\s"']+|/Users/[^/\s"']+|/root)/((?!\.)[^/\s"';&|]+|(?!\.(ssh|gnupg|aws|config|local|montroop)(?=$|[/\s"']))\.[^/\s"';&|]+/[^/\s"';&|]+)/[^/\s"';&|]`;
 const CMD     = String.raw`(^|\n|[;|]\s*|\b(sudo|doas|env|nohup|time|exec|command|nice|ionice|timeout|stdbuf|watch|strace|xargs|parallel)\b[^\n;&|]*?\s|\s-(exec|execdir|ok|okdir)\s+)(\S*/)?`;
-const SHELL   = String.raw`((sudo|doas|env|exec|nohup|command|timeout|nice|ionice|stdbuf)\b[^\n|;&]*?\s)?(\S*/)?`;
-const TEXT_IN = String.raw`(?=[^\n]*(\b(curl|wget|fetch|http|base64|xxd|openssl|cat|head|tail|tac|python3?|perl|ruby|node|php|sed|awk|printf|echo)\b|https?://))`;
+const DELETES = String.raw`(rm|rmdir|unlink|shred|trash-put|Remove-Item|del)`;
+
+// a database's client, and what in it deletes data; a test or scratch
+// database: in the scratch folder or /tmp, in memory, a file of the
+// project, or named for tests
+const DB      = String.raw`\b(psql|pgcli|sqlite3?|mysql|mariadb|duckdb|mongosh|mongo|redis-cli|clickhouse(-client)?|sqlcmd|cockroach)\b`;
+const WIPES   = String.raw`\b(drop\s+(table|database|schema|collection)|truncate(\s+table)?\s+["'\x60]?\w+|delete\s+from|flushall|flushdb|dropDatabase)\b|\.drop\s*\(\s*\)`;
+const TEST_DB = String.raw`<scratch>|\s["']?/tmp/|:memory:|\w_test\b|\btest_\w|\bsqlite3?\s+(-\S+\s+)*["']?(?![/~$-]|\.\.)[\w.]`;
+
+// a download or a decoding, and a shell or an interpreter that runs what's
+// piped into it
+const FETCH   = String.raw`\b(curl|wget|fetch|aria2c|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b|\bbase(64|32)\s+(-\w*d|--decode)\b|\bxxd\s+-\w*r\b|\bopenssl\s+(enc|base64)\b[^\n|]*\s-d\b`;
+const RUNNER  = String.raw`((sudo|doas|env|exec|nohup|command|timeout|nice|ionice|stdbuf)\b[^\n|;&]*?\s)?(\S*/)?(bash|sh|zsh|dash|ksh|ash|fish|pwsh|powershell|python[\d.]*|perl|ruby|node|php|bun|deno|iex|Invoke-Expression)\b`;
+const STDIN   = String.raw`(\s+-[a-zA-Z]+)*(\s+(-s|-|--|/dev/stdin)(\s[^\n|;&]*)?)?\s*(\d*[<>&]+\S*\s*)*($|\n|[;&|)])`;
 
 export const ASK: Rule[] = [
-  { what: "Send a message or email as you", tools: "*__*send*, *__*reply*, *__*forward*, *__*post_message*, !*__*create*draft*, !*__*update*draft*, !*__*browser_forward, !*__*navigate_forward, " + READS, args: "" },
+  { what: "Send a message or email as you", tools: "*__*send*, *__*reply*, *__*forward*, *__*post_message*, !*__*create*draft*, !*__*update*draft*, !*__*browser_forward, !*__*navigate_forward, !*__t3_*, " + READS, args: "" },
   { what: "Send a message or email as you", tools: ACTS, args: SENDS },
   { what: "Send a message or email as you", tools: "shell", args: String.raw`\b(sendmail|mutt|msmtp|swaks|mailx?\s+-s)\b` },
-  { what: "Pay or buy something", tools: "*__pay*, *__*_pay*, *__*payment*, *__*purchase*, *__*checkout*, *__buy*, *__*_buy*, *__order*, *__*_order*, *__*charge*, *__*transfer*, " + READS, args: "" },
+  { what: "Pay or buy something", tools: "*__pay*, *__*_pay*, *__*payment*, *__*purchase*, *__*checkout*, *__buy*, *__*_buy*, *__order*, *__*_order*, *__*charge*, *__*transfer*, !*__t3_*, " + READS, args: "" },
   { what: "Pay or buy something", tools: ACTS, args: PAYS },
-  { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`(?<![-\w])(rm|rmdir|unlink|shred|trash-put|Remove-Item|del)\b[^;&|\n]*[ \t]["']?(?!<scratch>)(/|~|\.\.|\$HOME|\$env:|[A-Za-z]:[\\/])` },
-  { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`\b(cd|pushd|Set-Location)\s+["']?(?!<scratch>)(/|~|\.\.|\$HOME|\$env:|[A-Za-z]:[\\/])[^\n]*\b(rm|rmdir|unlink|shred|trash-put|Remove-Item|del)\b[^;&|\n]*[ \t]["']?(?!<scratch>|[-/~]|\$HOME|\$env:|[A-Za-z]:[\\/])[^\s;&|]` },
-  { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`\bfind\s+["']?(?!<scratch>)(/|~|\.\.|\$HOME)[^\n]*\s(-delete\b|-(exec|execdir|ok|okdir)\s+((\S*/)?(rm|rmdir|unlink|shred|trash-put)\b|(\S*/)?(ba|z|da|k)?sh\s+-c\s+["'][^"'\n]*\b(rm|rmdir|unlink|shred)\b))|\bgit\s+(-[Cc]\s+\S+\s+)*(clean\s+-\w*f|reset\s+--hard|branch\s+-D|push\b[^\n|;&]*\s(--force|--mirror|--delete|-[a-zA-Z]*[fd][a-zA-Z]*\b|\+[^\s:-]|:[^\s:]))|\b(drop\s+(table|database|schema)|truncate\s+table|delete\s+from)\b` },
-  { what: "Delete files or data outside the scratch folder", tools: "shell", args: String.raw`(^|\n)(?![^\n]*<scratch>)[^\n]*\bxargs\b[^\n|;&]*\b(rm|rmdir|unlink|shred|trash-put)\b|\b(unlink|rmtree|rm_rf)\s*\(?\s*(glob\s*\(\s*|[\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\b(unlinkSync|rmdir|rmdirSync|removedirs|os\.remove|rmSync|rm|rm_r)\s*\(\s*([\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\bPath(\.home\(\)|\s*\(\s*["']` + OUTSIDE + String.raw`)[^\n]*?\.\s*(unlink|rmdir)\s*\(` },
-  { what: "Delete files or data outside the scratch folder", tools: "shell", args: CMD + String.raw`rsync\b(?=[^\n;&|]*\s--del(ete[\w-]*)?\b)[^\n;&|]*\s["']?(` + OUTSIDE + String.raw`|[\w.-]+(@[\w.-]+)?:)[^\s;&|]*["']?(\s+-\S+)*(\s+\d*[<>](?!scratch>)\S*)*\s*($|\n|[;&|])|` + CMD + String.raw`rsync\b(?=[^\n;&|]*--remove-source-files)[^\n;&|]*\s["']?` + OUTSIDE + "|" + CMD + String.raw`(truncate|mv)\b[^\n;&|]*\s["']?` + OUTSIDE + "|" + CMD + String.raw`dd\b[^\n;&|]*\bof=["']?` + OUTSIDE + "|" + CMD + String.raw`cp\b[^\n;&|]*\s/dev/null\s+["']?` + OUTSIDE + "|" + CMD + String.raw`(:|true)\s*>>?\s*["']?` + OUTSIDE + "|" + CMD + String.raw`(cp|ln)\b(?=[^\n;&|]*\s(-[a-zA-Z]*f|--force))[^\n;&|]*\s["']?` + OUTSIDE + String.raw`[^\s;&|]*["']?\s*($|\n|[;&|])` },
-  { what: "Run code that can't be checked first", tools: "shell", args: String.raw`\|\s*` + SHELL + String.raw`((bash|sh|zsh|dash|ksh|ash|fish|pwsh|powershell)\b((\s+-[a-zA-Z]*)*(\s+/dev/stdin)?\s*(\d*[<>]\S*\s*)*($|\n|[;&|)])|(\s+-[a-zA-Z]+)*\s+(-[a-zA-Z]*s[a-zA-Z]*|--?|/dev/stdin)(\s|$))|(python3?|perl|ruby|node|php)\b((\s+-[a-zA-Z]*)*\s*(\d*[<>]\S*\s*)*($|\n|[;&|)])|(\s+-[a-zA-Z]+)*\s+-(\s|$)))|\b(bash|sh|zsh|dash|ksh)\b[^\n|;&]*<\s*<\(|(^|[\s;&|(])(bash|sh|zsh|dash|ksh)\s+<\(|(^|[\s;&|(])(source|\.)\s+<\(` + TEXT_IN + String.raw`|\b(bash|sh|zsh|dash|ksh)(\s+-\S+)*\s+["']?(\$\(|\x60)|\beval\b[^\n$\x60]*(\$\(|\x60)` + TEXT_IN + String.raw`|(^|\n|[;|&]\s*)((sudo|doas|env|exec|nohup|command|time|nice|timeout)\b[^\n;&|$\x60]*?\s)?([A-Za-z_]\w*=\S*\s+)*(\$\(|\x60)|\bxargs\b[^\n|;&]*\b(bash|sh|zsh|dash|ksh|eval)\b(\s+-[a-zA-Z]*c[a-zA-Z]*)?\s*($|\n|[;&|)])` },
-  { what: "Delete files or data outside the scratch folder", tools: "*__*delete*, *__*remove*, *__*trash*, *__*destroy*, *__*drop*, *__*purge*, *__*erase*, *__*wipe*, " + READS, args: String.raw`(^|\n)(?!<scratch>)` },
-  { what: "Log in to a site", tools: "*__*login*, *__*log_in*, *__*signin*, *__*sign_in*, *__*authenticate*", args: "" },
-  { what: "Log in to a site", tools: ACTS, args: LOGS },
-  { what: "Log in to a site", tools: "shell", args: String.raw`\b(gh|npm|yarn|pnpm|docker|podman|gcloud|az|aws|firebase|vercel|netlify|heroku|wrangler|flyctl|fly|supabase|doctl)\b[^;&|\n]*\b(login|signin)\b` },
-  { what: "Post or publish something", tools: "*__*post*, *__*publish*, *__*tweet*, *__*comment*, *__*share*, *__*release*, *__*deploy*, *__*upload*, " + READS, args: "" },
-  { what: "Post or publish something", tools: "shell", args: String.raw`\bgh\s+(pr|issue|release|gist|repo)\s+(create|comment|merge|edit|close|review|delete)\b|\b(npm|pnpm|yarn)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b|\b(docker|podman)\s+push\b` },
+  { what: "Log in as you", tools: "*__*login*, *__*log_in*, *__*signin*, *__*sign_in*, *__*authenticate*", args: "" },
+  { what: "Log in as you", tools: ACTS, args: LOGS },
+  { what: "Log in as you", tools: "shell", args: String.raw`\b(gh|npm|yarn|pnpm|docker|podman|gcloud|az|aws|firebase|vercel|netlify|heroku|wrangler|flyctl|fly|supabase|doctl)\b[^;&|\n]*\b(login|signin)\b` },
+  { what: "Publish something", tools: "*__post, *__post_*, *__*_post, *__*_post_*, *__*publish*, *__*tweet*, *__*create_release*, *__*merge_pull_request*, *__*pull_request_merge*, " + READS, args: "" },
+  { what: "Publish something", tools: "shell", args: String.raw`\bgh\s+(release\s+create|pr\s+merge|repo\s+create\b[^\n;&|]*\s--public|gist\s+create\b[^\n;&|]*\s(--public|-p)|repo\s+edit\b[^\n;&|]*\s--visibility[\s=]+public)\b|\b(npm|pnpm|yarn|bun)\s+publish\b(?![^\n;&|]*--dry-run)|\bcargo\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b|\b(vsce|ovsx)\s+publish\b|\b(docker|podman)\s+push\b` },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`(?<![-\w])` + DELETES + String.raw`\b[^;&|\n]*[ \t]["']?` + OUTSIDE },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\b(cd|pushd|Set-Location)\s+["']?(?!` + PROJECT + ")" + OUTSIDE + String.raw`[^\n]*\b` + DELETES + String.raw`\b[^;&|\n]*[ \t]["']?(?!<scratch>|[-/~]|\$HOME|\$env:|[A-Za-z]:[\\/])[^\s;&|]` },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\bfind\s+["']?` + OUTSIDE + String.raw`[^\n]*\s(-delete\b|-(exec|execdir|ok|okdir)\s+((\S*/)?(rm|rmdir|unlink|shred|trash-put|mv)\b|(\S*/)?(ba|z|da|k)?sh\s+-c\s+["'][^"'\n]*\b(rm|rmdir|unlink|shred)\b))|\bgh\s+repo\s+delete\b` },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`(^|\n)(?=[^\n]*[\s"'=(]((?<!\b(cd|pushd|Set-Location)\s+["']?)|(?!` + PROJECT + "))" + OUTSIDE + String.raw`)[^\n]*\bxargs\b[^\n|;&]*\b(rm|rmdir|unlink|shred|trash-put)\b|\b(unlink|rmtree|rm_rf)\s*\(?\s*(glob\s*\(\s*|[\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\b(unlinkSync|rmdir|rmdirSync|removedirs|os\.remove|rmSync|rm|rm_r)\s*\(\s*([\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\bPath(\.home\(\)|\s*\(\s*["']` + OUTSIDE + String.raw`)[^\n]*?\.\s*(unlink|rmdir)\s*\(` },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: CMD + String.raw`rsync\b(?=[^\n;&|]*\s--del(ete[\w-]*)?\b)[^\n;&|]*\s["']?(` + OUTSIDE + String.raw`|[\w.-]+(@[\w.-]+)?:)[^\s;&|]*["']?(\s+-\S+)*(\s+\d*[<>](?!scratch>)\S*)*\s*($|\n|[;&|])|` + CMD + String.raw`rsync\b(?=[^\n;&|]*--remove-source-files)[^\n;&|]*\s["']?` + OUTSIDE + "|" + CMD + String.raw`(truncate|mv)\b[^\n;&|]*\s["']?` + OUTSIDE + "|" + CMD + String.raw`dd\b[^\n;&|]*\bof=["']?` + OUTSIDE + "|" + CMD + String.raw`cp\b[^\n;&|]*\s/dev/null\s+["']?` + OUTSIDE + "|" + CMD + String.raw`(:|true)\s*>>?\s*["']?` + OUTSIDE + "|" + CMD + String.raw`(cp|ln)\b(?=[^\n;&|]*\s(-[a-zA-Z]*f|--force))[^\n;&|]*\s["']?` + OUTSIDE + String.raw`[^\s;&|]*["']?\s*($|\n|[;&|])` },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "*__*delete*, *__*trash*, *__*destroy*, *__*drop*, *__*purge*, *__*erase*, *__*wipe*, !*__*dropdown*, !*__*delete*branch*, !*__*scheduled_task*, !*__t3_*, " + READS, args: String.raw`(^|\n)(?!<scratch>)` },
+  { what: "Delete database data", tools: "shell", args: String.raw`(^|\n)(?![^\n]*(` + TEST_DB + "))(?=[^\n]*" + DB + String.raw`)[\s\S]*?(` + WIPES + ")" },
+  { what: "Delete database data", tools: "*__*sql*, *__*query*", args: WIPES },
+  { what: "Force push to a main branch", tools: "shell", args: String.raw`\bgit\s+(-[Cc]\s+\S+\s+)*push\b(?=[^\n|;&]*\s(--force(-with-lease|-if-includes)?\b|--delete\b|-[a-zA-Z]*[fd][a-zA-Z]*\b|[+:]))(?=[^\n|;&]*[\s+:](refs/heads/)?(main|master|staging)(?=$|[\s;&|)"'\x60]))|\bgit\s+(-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s--mirror\b` },
+  { what: "Run a downloaded script", tools: "shell", args: "(" + FETCH + String.raw`)[^\n]*\|\s*(` + RUNNER + STDIN + String.raw`|xargs\b[^\n|;&]*?\s` + RUNNER + String.raw`(\s+-[a-zA-Z]*c[a-zA-Z]*)?\s*($|\n|[;&|)]))|(^|[\s;&|(])(\S*/)?(bash|sh|zsh|dash|ksh|source|\.|eval|python[\d.]*|perl|ruby|node|php|iex)(?=[\s"'(])[^\n|;&]*?(<\(|\$\(|\x60)[^)\x60\n]*?(` + FETCH + String.raw`)|(^|\n|[;&|]\s*)((sudo|doas|env|exec|nohup|command|time|nice|timeout)\b[^\n;&|$\x60]*?\s)?(\$\(|\x60)\s*(` + FETCH + String.raw`)|\biex\s*\(\s*(iwr|irm|Invoke-WebRequest|Invoke-RestMethod|New-Object\s+Net\.WebClient)\b|<downloaded> \| sh` },
 ];
 
 export namespace Rules {

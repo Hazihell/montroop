@@ -27,7 +27,7 @@ function woke(fx: Effect[]): string[] {
 
 // a call parked, its id Claude Code's tool use id, unique to it
 function push(id = crypto.randomUUID()): Ev {
-  return { k: "ask", id, tool: "shell", input: { command: "git push --force" }, what: "Delete files or data outside the scratch folder" };
+  return { k: "ask", id, tool: "shell", input: { command: "git push --force origin main" }, what: "Force push to a main branch" };
 }
 
 test("a run that ends badly fails, saying why", () => {
@@ -65,7 +65,7 @@ test("a call parked makes the session wait, shows its card and wakes its agent",
   const s = session("gate");
   const fx = told(s, 1, push());
   expect(fx.filter((f) => f.do === "card")).toHaveLength(1);
-  expect(woke(fx)).toEqual([wake_text("subagent", "gate", "waiting: the user's approval in the app, for: delete files or data outside the scratch folder (shell)")]);
+  expect(woke(fx)).toEqual([wake_text("subagent", "gate", "waiting: the user's approval in the app, for: force push to a main branch (shell)")]);
   expect(Session.get(s.id)?.status).toBe("waiting");
 });
 

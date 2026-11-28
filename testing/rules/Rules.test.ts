@@ -18,8 +18,8 @@ test("deleting inside the scratch folder, also named from ~, asks no one", () =>
 });
 
 test("a path that only starts like the scratch folder, or climbs out of it, isn't in it", () => {
-  expect(asks("shell", { command: "rm -rf " + SCRATCH + "-other" })).toBe("Delete files or data outside the scratch folder");
-  expect(asks("shell", { command: "rm -rf " + SCRATCH + "/../../projects" })).toBe("Delete files or data outside the scratch folder");
+  expect(asks("shell", { command: "rm -rf " + SCRATCH + "-other" })).toBe("Delete files or data outside a project or the scratch folder");
+  expect(asks("shell", { command: "rm -rf " + SCRATCH + "/../../projects" })).toBe("Delete files or data outside a project or the scratch folder");
 });
 
 test("a rule's arguments match what a call does: a shell command's commands that can change something, and a browser command in it as shell__browser_<command>", () => {
@@ -93,7 +93,7 @@ test("a call of Montroop's tools reads the scratch folder of the device it runs 
   const scratch = { box: "/home/sam/.montroop/scratch/a1", pc: "/home/ana/.montroop/scratch/a1" };
   const inside = { device: "box", command: "rm -rf /home/sam/.montroop/scratch/a1/tmp" };
   expect(Rules.montroop(ASK, "shell", inside, null, scratch)).toBeNull();
-  expect(Rules.montroop(ASK, "shell", inside, "pc", scratch)?.what).toBe("Delete files or data outside the scratch folder");
-  expect(Rules.montroop(ASK, "shell", { ...inside, device: "gone" }, null, scratch)?.what).toBe("Delete files or data outside the scratch folder");
+  expect(Rules.montroop(ASK, "shell", inside, "pc", scratch)?.what).toBe("Delete files or data outside a project or the scratch folder");
+  expect(Rules.montroop(ASK, "shell", { ...inside, device: "gone" }, null, scratch)?.what).toBe("Delete files or data outside a project or the scratch folder");
   expect(Rules.montroop([{ what: "Search", tools: "search", args: "" }], "search", { query: "x" }, null, scratch)).toBeNull();
 });
