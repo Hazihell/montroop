@@ -324,7 +324,7 @@ test.concurrent("a run timer's command an ask rule names waits for the owner as 
   const k = await Troop.up({ ask: [{ what: "Run a risky command", tools: "shell", args: "risky-" }] });
   const t = tag();
   await k.device("box");
-  await fake.next(t + ": schedule", { what: "tool", calls: [["schedule", { action: "run", cron: "* * * * *", zone: "UTC", device: "box", command: "echo risky-" + t }]] });
+  await fake.next(t + ": schedule", { what: "tool", calls: [["schedule", { action: "run", cron: "* * * * *", zone: "UTC", device: "box", command: "touch risky-" + t }]] });
   await k.tell(t + ": schedule");
   const card = await until("its card", () => k.cards().find((c) => c.input.includes("risky-" + t)));
   expect(card.tool).toBe("shell");
