@@ -1427,11 +1427,11 @@ export namespace Chat {
         if (sock.data.device !== null) {
           const device = sock.data.device;
           Tools.running(chat.tools, device, sock.data.tab, msg.jobs);
-          // a run started before this link that the device runs no more and
-          // never told the end of (it came back as a new process): its
+          // a run started before this link that this device runs no more
+          // and never told the end of (it came back as a new process): its
           // token revoked
-          const runs = Tools.tags(chat.tools).filter((x) => x.signin === sock.data.who).flatMap((x) => Timer.tag_read(x.tag)?.run ?? []);
-          Token.settle(sock.data.who, runs, sock.data.joined);
+          const runs = Tools.tags(chat.tools).filter((x) => x.device === device).flatMap((x) => Timer.tag_read(x.tag)?.run ?? []);
+          Token.settle({ device, signin: sock.data.who }, runs, sock.data.joined);
           // the runs owed start once a device has said what it runs, so a
           // run still running skips the next
           Main.chats.forEach((c) => timer_owed(c));
@@ -2610,7 +2610,7 @@ function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
     console.log("troop: timer " + t.id + "'s last run still runs: this one skipped");
     return true;
   }
-  const { token, secret } = Token.make(chat.id, "timer " + t.id, "run", signin);
+  const { token, secret } = Token.make(chat.id, "timer " + t.id, "run", { device: run.device, signin });
   const tag: Timer.Tag = { timer: t.id, run: token.id, once: t.cron === null, device: run.device };
   const job = { name: "run", input: { command: run.command, env: { TROOP_TOKEN: secret }, tag: JSON.stringify(tag) }, cwd: chat.who };
   void Tools.job(chat.tools, run.device, job, new AbortController().signal, crypto.randomUUID()).then((out) => out.fail && console.error("troop: timer " + t.id + "'s run: " + out.text));
@@ -2619,7 +2619,8 @@ function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
 
 // a run timer's run ended: its token revoked; one that failed counted,
 // its mon told once they come to the timer's number (Timer.timer_ran);
-// the one run of a once timer that failed told at once
+// the one run of a once timer that failed told at once. Told as a wake of
+// the run's, so a restart neither loses nor repeats it
 function timer_ran(chat: Chat, text_tag: string, ran: Ran, text: string): void {
   const tag = Timer.tag_read(text_tag);
   if (tag === null) {
@@ -2627,21 +2628,22 @@ function timer_ran(chat: Chat, text_tag: string, ran: Ran, text: string): void {
   }
   Token.revoke(tag.run);
   const t = chat.mem.timers.find((x) => x.id === tag.timer);
+  const tell = (said: string) => void Chat.wake(chat, { id: "timer " + tag.timer + " run " + tag.run, agent: chat.who, text: said });
   if (ran === "gone") {
     return;
   }
   if (t?.run === undefined) {
     if (ran === "failed" && tag.once) {
-      Chat.report(chat, Timer.timer_failed({ id: tag.timer, cron: null, run: { device: tag.device, failed: 1 } }, text), true);
+      tell(Timer.timer_failed({ id: tag.timer, cron: null, run: { device: tag.device, failed: 1 } }, text));
     }
     return;
   }
-  const { timer, tell } = Timer.timer_ran({ ...t, run: t.run }, ran === "ok");
+  const { timer, tell: told } = Timer.timer_ran({ ...t, run: t.run }, ran === "ok");
   chat.mem.timers = chat.mem.timers.map((x) => (x === t ? timer : x));
   Memory.save(chat.mem);
   Chat.change(chat);
-  if (tell) {
-    Chat.report(chat, Timer.timer_failed(timer, text), true);
+  if (told) {
+    tell(Timer.timer_failed(timer, text));
   }
 }
 
