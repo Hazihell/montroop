@@ -243,6 +243,19 @@ test.concurrent("claude-code, native: Claude Code's tools that act past its hold
   expect(told.find((e) => e.k === "result")).toMatchObject({ error: true });
 });
 
+test.concurrent.each([
+  ["on PATH", "", "Claude Code isn't here: install it (curl -fsSL https://claude.ai/install.sh | bash), or set claude in config.json to its path."],
+  ["where config.json points", "/nowhere/claude", "Claude Code isn't at /nowhere/claude, where claude in config.json points: install it there, or point claude at it."],
+])("claude-code, native: with no Claude Code %s, the run ends saying what to install and what to set", async (_, claude, text) => {
+  const t = tag();
+  const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "bin-"));
+  fs.symlinkSync(process.execPath, path.join(bin, "bun"));
+
+  const told = evs(await hold(home, DRIVERS["claude-code, native"](home, ""), t + ": work", undefined, undefined, { PATH: bin, TROOP_CLAUDE: claude }));
+  expect(told.at(-1)).toEqual({ k: "end", ok: false, text });
+});
+
 // a job no driver can run is refused before any call
 test.concurrent.each([
   ["a model without the effort", { ...DRIVERS["openai api"](DIR, ""), effort: "turbo" }, "gpt-6-luna has no effort turbo; one of none, low, medium, high, xhigh, max."],

@@ -313,10 +313,10 @@ export namespace Machine {
   export function group_may_hold_job(proc: Bun.Subprocess): boolean {
     const ended = proc.exitCode !== null || proc.signalCode !== null;
     // Windows has no groups, and an ended shell's id may be reused
-    return !ended || (!WIN && !Machine.alive(proc.pid) && Machine.alive(-proc.pid));
+    return !ended || (!WIN && !alive(proc.pid) && alive(-proc.pid));
   }
 
-  export function alive(pid: number): boolean {
+  function alive(pid: number): boolean {
     try {
       process.kill(pid, 0);
       return true;

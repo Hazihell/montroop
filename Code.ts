@@ -123,7 +123,7 @@ export namespace Code {
       cwd                        : job.cwd,
       model                      : job.model === "" ? undefined : job.model,
       effort                     : job.effort === "" ? undefined : job.effort as Options["effort"],
-      pathToClaudeCodeExecutable : await ClaudeSub.bin_on_disk(),
+      pathToClaudeCodeExecutable : ClaudeSub.bin(),
       env                        : { ...env, ...ENV, ...ttl, CLAUDE_CONFIG_DIR: dir, PATH: [path.join(job.dir, BIN), env.PATH].filter((p) => p !== undefined).join(path.delimiter) },
       systemPrompt               : { type: "preset", preset: "claude_code", append: [job.system, job.own].filter((s) => s !== "").join("\n\n") },
       tools                      : { type: "preset", preset: "claude_code" },
@@ -177,7 +177,7 @@ export namespace Code {
       throw new Error("Claude Code runs a given turn on given blocks.");
     }
     const sdk = await ClaudeSub.sdk();
-    const bin = await ClaudeSub.bin_on_disk();
+    const bin = ClaudeSub.bin();
     const dir = signed_in(job);
     instructions(dir);
     const ask = Loop.asked(job, "claude-sub");

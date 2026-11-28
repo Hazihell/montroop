@@ -276,7 +276,7 @@ function gate(dir: string, src: () => string): number {
   }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "troop-gate-"));
   try {
-    const env = { ...process.env, TROOP_DIR: tmp, TROOP_CLAUDE_SUB: config.CLAUDE_SUB, TROOP_CLAUDE: "", TROOP_GATE: d };
+    const env = { ...process.env, TROOP_DIR: tmp, TROOP_CLAUDE_SUB: config.CLAUDE_SUB, TROOP_CLAUDE: config.CLAUDE, TROOP_GATE: d };
     const compiled = /^(\/\$bunfs|B:\\~BUN)/.test(Bun.main);
     const bun = compiled ? Bun.which("bun") : process.execPath;
     if (bun === null) {

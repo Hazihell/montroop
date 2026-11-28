@@ -98,13 +98,15 @@ export const PERSONAL = "personal";
 // another Claude account's name, its sign-in in DIR/claude-<name>: a
 // letter in it, so Claude Code's own claude-<uid> under DIR is none
 const ACCOUNT = /^(?!sub$)(?=[a-z0-9-]*[a-z])[a-z0-9][a-z0-9-]{0,23}$/;
+
+// the Claude Code claude-sub runs ("": the one on PATH)
 export const CLAUDE     = config_path(config_get("claude", ""));
 
 // Codex's home for the ChatGPT sign-in's work (CODEX_HOME): its own
 // config, instructions and threads; the sign-in stays CHATGPT
 export const CODEX_HOME = config_path(config_get("codex_home", DIR + "/codex"));
 
-// the codex Codex runs ("": the one Montroop carries, else the one on PATH)
+// the codex Codex runs ("": the one on PATH)
 export const CODEX      = config_path(config_get("codex", ""));
 
 // the agent-browser a subagent's browser runs ("": the one on PATH)

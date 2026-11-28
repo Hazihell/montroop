@@ -1,13 +1,11 @@
 import * as child from "node:child_process";
 import * as fs from "node:fs";
-import * as path from "node:path";
 import type { HookInput, Options, Query, SDKMessage, SDKRateLimitInfo, SDKUserMessage, SpawnOptions, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import * as Prompts from "./Prompts.ts";
 import { AskAI, type Ask, type End, type Event, type Img, type Try } from "./AskAI.ts";
 import { Agent, BUSY, TOO_LONG, type Emit } from "./Agent.ts";
 import { Anthropic } from "./Anthropic.ts";
 import { LIMIT, Limit, type Off } from "./Limit.ts";
-import { Machine } from "./Machine.ts";
 import { live_push, type Live } from "./View.ts";
 import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
@@ -16,8 +14,6 @@ import { get, rec, text_of } from "./Json.ts";
 import { HELD, MCP } from "./Wire.ts";
 
 export const SUMS = 4;
-
-const FRESH = 60e3;
 
 // not WebFetch: except on a few docs sites, it hands Claude a second
 // model's answer about the page (fetched by this computer), not the page
@@ -66,7 +62,7 @@ const OFF = ["server_error", "overloaded", "billing_error", "account_on_hold", "
 
 const BUSY_ERRORS = ["server_error", "overloaded"];
 
-const NO_BIN = "claude-sub needs Claude Code: `bun install` in Montroop's folder, or set `claude` to a Claude Code executable";
+const NO_BIN = "Claude Code isn't here: install it (curl -fsSL https://claude.ai/install.sh | bash), or set claude in config.json to its path.";
 
 const DIED = "Claude Code ended early";
 
@@ -98,88 +94,20 @@ type Wait = { imp: boolean; n: number; go: () => void };
 
 class Died extends Error {}
 
-const LOADED = { bin: null as Promise<string> | null, sdk: null as Promise<Sdk> | null };
+const LOADED = { sdk: null as Promise<Sdk> | null };
 
 const SLOTS = { busy: 0, waits: [] as Wait[], n: 0 };
 
 export namespace ClaudeSub {
 
-  export function bin(): Promise<string> {
-    LOADED.bin ??= ClaudeSub.find().catch((err: unknown) => {
-      LOADED.bin = null;
-      throw err;
-    });
-    return LOADED.bin;
-  }
-
-  export async function find(): Promise<string> {
-    return config.CLAUDE || (await ClaudeSub.carried()) || ClaudeSub.installed();
-  }
-
-  export async function carried(): Promise<string | null> {
-    const inside = Bun.embeddedFiles.map((f) => (f as Blob & { name: string }).name).find((name) => /^claude(-|\.|$)/.test(name));
-    return inside === undefined ? null : ClaudeSub.extract_under_data_dir((process.platform === "win32" ? "B:\\~BUN\\root\\" : "/$bunfs/root/") + inside);
-  }
-
-  export function installed(): string {
-    try {
-      return Bun.fileURLToPath(import.meta.resolve("@anthropic-ai/claude-agent-sdk-" + platform() + (process.platform === "win32" ? "/claude.exe" : "/claude")));
-    } catch {
-      throw new Error(NO_BIN);
+  // the Claude Code it runs: config.json's, else the one installed on this
+  // computer's PATH (Montroop carries none of its own)
+  export function bin(): string {
+    const found = Bun.which(config.CLAUDE || "claude");
+    if (found === null) {
+      throw new Error(config.CLAUDE === "" ? NO_BIN : "Claude Code isn't at " + config.CLAUDE + ", where claude in config.json points: install it there, or point claude at it.");
     }
-  }
-
-  function platform(): string {
-    const musl = process.platform === "linux" && fs.existsSync("/lib") && fs.readdirSync("/lib").some((f) => f.startsWith("ld-musl-"));
-    return process.platform + "-" + process.arch + (musl ? "-musl" : "");
-  }
-
-  export async function extract_under_data_dir(inside: string): Promise<string> {
-    const { extractFromBunfs } = await import("@anthropic-ai/claude-agent-sdk/extract");
-    const out = ClaudeSub.with_tmpdir(config.DIR, () => extractFromBunfs(inside));
-    ClaudeSub.claim(path.dirname(out));
-    ClaudeSub.prune(path.dirname(path.dirname(out)), path.basename(path.dirname(out)));
-    return out;
-  }
-
-  export function with_tmpdir<T>(dir: string, run: () => T): T {
-    const was = process.env.CLAUDE_CODE_TMPDIR;
-    process.env.CLAUDE_CODE_TMPDIR = dir;
-    try {
-      return run();
-    } finally {
-      if (was === undefined) {
-        delete process.env.CLAUDE_CODE_TMPDIR;
-      } else {
-        process.env.CLAUDE_CODE_TMPDIR = was;
-      }
-    }
-  }
-
-  export function claim(dir: string): void {
-    const mine = path.join(dir, "users", String(process.pid));
-    fs.mkdirSync(path.dirname(mine), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(mine, "");
-    process.once("exit", () => fs.rmSync(mine, { force: true }));
-  }
-
-  export function prune(home: string, keep: string): void {
-    for (const old of fs.readdirSync(home)) {
-      const dir = path.join(home, old);
-      if (old.startsWith("claude-agent-sdk-") && old !== keep && !ClaudeSub.used(dir)) {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  }
-
-  export function used(dir: string): boolean {
-    const users = path.join(dir, "users");
-    const times = [dir, users].map((p) => fs.statSync(p, { throwIfNoEntry: false })?.mtimeMs ?? 0);
-    if (Date.now() - Math.max(...times) < FRESH) {
-      return true;
-    }
-    const pids = fs.existsSync(users) ? fs.readdirSync(users).map(Number) : [];
-    return pids.some((pid) => pid > 0 && Machine.alive(pid));
+    return found;
   }
 
   export function sdk(): Promise<Sdk> {
@@ -222,7 +150,7 @@ export namespace ClaudeSub {
     const account = args[1] ?? config.PERSONAL;
     const dir = config.claude_dir(account);
     if (args[0] === "status") {
-      const run = Bun.spawn([await ClaudeSub.bin(), "auth", "status"], { env: ClaudeSub.env(dir), stdio: ["ignore", "pipe", "inherit"] });
+      const run = Bun.spawn([ClaudeSub.bin(), "auth", "status"], { env: ClaudeSub.env(dir), stdio: ["ignore", "pipe", "inherit"] });
       const out = await new Response(run.stdout).text();
       await run.exited;
       let st: unknown = null;
@@ -241,7 +169,7 @@ export namespace ClaudeSub {
       return;
     }
     const cmd = args[0] === "logout" ? ["logout"] : ["login", "--claudeai"];
-    const run = Bun.spawn([await ClaudeSub.bin(), "auth", ...cmd], { env: ClaudeSub.env(dir), stdio: ["inherit", "inherit", "inherit"] });
+    const run = Bun.spawn([ClaudeSub.bin(), "auth", ...cmd], { env: ClaudeSub.env(dir), stdio: ["inherit", "inherit", "inherit"] });
     process.exitCode = await run.exited;
   }
 
@@ -418,7 +346,7 @@ export namespace ClaudeSub {
   }
 
   export async function run(ask: Ask, on: (ev: Event) => void, signal: AbortSignal, limit: Limit): Promise<Partial<End>> {
-    const bin = await ClaudeSub.bin_on_disk();
+    const bin = ClaudeSub.bin();
     const sdk = await ClaudeSub.sdk();
     let seen: Live[] = [];
     let said = false;
@@ -503,15 +431,6 @@ export namespace ClaudeSub {
         Agent.fail("stopped", seen).entries.forEach((e) => on({ $: "Entry", ...e }));
       }
     }
-  }
-
-  export async function bin_on_disk(): Promise<string> {
-    const bin = await ClaudeSub.bin();
-    if (fs.existsSync(bin)) {
-      return bin;
-    }
-    LOADED.bin = null;
-    return ClaudeSub.bin();
   }
 
   // a new Claude Code's message: the call's blocks and every message steered

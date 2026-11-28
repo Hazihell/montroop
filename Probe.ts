@@ -41,7 +41,7 @@ export async function gate_turns(dir: string): Promise<number> {
   const salt = Date.now().toString(36);
   const system = `You are a cache test (${salt}). Reply with the single word ok.\n` + "Rules: be brief. ".repeat(200);
   const { AskAI } = (await import(path.join(dir, "AskAI.ts"))) as { AskAI: { ask: (ask: Ask, on: () => void) => Asked } };
-  const { ClaudeSub } = (await import(path.join(dir, "ClaudeSub.ts"))) as { ClaudeSub: { installed: () => string; find: () => Promise<string>; bin: () => Promise<string> } };
+  const { ClaudeSub } = (await import(path.join(dir, "ClaudeSub.ts"))) as { ClaudeSub: { bin: () => string } };
   const used: Used[] = [];
   let lines: Used[] = [];
   const log = console.error.bind(console);
@@ -54,12 +54,8 @@ export async function gate_turns(dir: string): Promise<number> {
     }
   };
   try {
-    const bundled = ClaudeSub.installed();
-    ClaudeSub.find = () => Promise.resolve(bundled);
-    if ((await ClaudeSub.bin()) !== bundled) {
-      throw new Error("the candidate would run " + (await ClaudeSub.bin()) + ", not its bundled " + bundled);
-    }
-    console.log("Claude Code " + Bun.spawnSync([bundled, "--version"]).stdout.toString().trim() + " at " + bundled);
+    const bin = ClaudeSub.bin();
+    console.log("Claude Code " + Bun.spawnSync([bin, "--version"]).stdout.toString().trim() + " at " + bin);
     for (const size of SIZES) {
       lines = [];
       const end = await AskAI.ask({ vendor: "claude-sub", model: MODEL, effort: "low", speed: "slow", system, searches: 0, server: "", blocks: blocks(salt, size) }, () => {}).done;
@@ -110,7 +106,7 @@ export async function smoke(bin: string): Promise<void> {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "troop-smoke-"));
   const site = "http://127.0.0.1:" + (await free_port());
   const pick = "claude-sub:haiku-5.5:low:slow";
-  const env = { ...process.env, TROOP_DIR: tmp, TROOP_SERVICE: "serve", TROOP_SITE: site, TROOP_VENDORS: "claude-sub", TROOP_PICK: pick, TROOP_COMPACTOR: pick, TROOP_CLAUDE_SUB: config.CLAUDE_SUB, TROOP_CLAUDE: "" };
+  const env = { ...process.env, TROOP_DIR: tmp, TROOP_SERVICE: "serve", TROOP_SITE: site, TROOP_VENDORS: "claude-sub", TROOP_PICK: pick, TROOP_COMPACTOR: pick, TROOP_CLAUDE_SUB: config.CLAUDE_SUB, TROOP_CLAUDE: config.CLAUDE };
   const server = Bun.spawn([bin, "serve", site.replace(/.*:/, "")], { env, stdout: Bun.file(tmp + "/out.log"), stderr: Bun.file(tmp + "/out.log") });
   try {
     await until("server", UP, async () => ((await fetch(site)).ok ? true : null));

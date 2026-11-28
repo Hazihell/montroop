@@ -39,6 +39,9 @@ mkdir -p "$T/certs" "$T/bin" "$T/home" "$T/run" "$T/tmp"
   openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile san.ext -out server.pem 2> /dev/null
 )
 ln -s "$TROOP_TEST_BUN" "$T/bin/bun"
+# the Claude Code the pinned Agent SDK was built for, as the one installed
+ln -s "$PWD"/node_modules/@anthropic-ai/claude-agent-sdk-*/claude "$T/bin/claude"
+[ -x "$T/bin/claude" ] || { echo "No Claude Code in node_modules: run bun install." >&2; exit 1; }
 unset DBUS_SESSION_BUS_ADDRESS
 export PATH="$T/bin:$PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" XDG_CONFIG_HOME="$T/home/.config" XDG_DATA_HOME="$T/home/.local/share" XDG_CACHE_HOME="$T/home/.cache" NODE_EXTRA_CA_CERTS="$T/certs/ca.pem" TMPDIR="$T/tmp"
 

@@ -29,9 +29,7 @@ const LEGACY: Record<string, string[]> = {
     "ChatGPT.unmark", "ChatGPT.headers", "ChatGPT.read", "ChatGPT.refusal", "ChatGPT.reset",
   ],
   "ClaudeSub.ts": [
-    "SUMS", "ClaudeSub.carried", "ClaudeSub.extract_under_data_dir",
-    "ClaudeSub.with_tmpdir", "ClaudeSub.claim", "ClaudeSub.prune", "ClaudeSub.used",
-    "ClaudeSub.limit_key", "ClaudeSub.env", "ClaudeSub.cli",
+    "SUMS", "ClaudeSub.limit_key", "ClaudeSub.env", "ClaudeSub.cli",
     "ClaudeSub.mcp", "ClaudeSub.url", "ClaudeSub.slot", "ClaudeSub.grant",
     "ClaudeSub.free", "ClaudeSub.start", "ClaudeSub.close", "ClaudeSub.read", "ClaudeSub.connect",
     "ClaudeSub.note", "ClaudeSub.off", "ClaudeSub.run",
