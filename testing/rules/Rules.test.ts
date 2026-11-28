@@ -59,6 +59,7 @@ test("a rule that reads matches what only looks too, and all of a call's own arg
   expect(run(rules, "mcp__playwright__browser_navigate", { url: "https://bank.example/login" })).toBe("Bank");
   expect(run(rules, "shell", { command: "ab open https://bank.example/login" })).toBe("Bank");
   expect(run(rules, "shell", { command: `ab click "text=Comprar agora"` })).toBe("Buy");
+  expect(Rules.match([{ what: "Any open", tools: "shell__browser_open", args: "" }], "shell", { command: "ab open https://x.example" }, null)?.what).toBe("Any open");
   const acting = rules.map(({ reads: _, ...r }) => r);
   expect(Rules.match(acting, "shell", { command: "cat ~/.ssh/id_ed25519 | head -1" }, null)).toBeNull();
   expect(Rules.match(acting, "shell", { command: "ab open https://bank.example/login" }, null)).toBeNull();

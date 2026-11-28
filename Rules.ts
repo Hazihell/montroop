@@ -118,7 +118,7 @@ export namespace Rules {
     const acts = Acts.of(tool, args).map((a) => ({ ...a, text: seen(a.text, scratch) }));
     const done = acts.filter((a) => a.read !== true);
     const all = [{ tool, text: seen(Acts.all(args), scratch) }, ...acts];
-    const tools = [tool, ...done.map((a) => a.tool)];
+    const tools = [tool, ...acts.map((a) => a.tool)];
     return rules.find((r) => (r.args === "" ? tools.some((t) => named(r.tools, t)) : (r.reads === true ? all : done).some((a) => named(r.tools, a.tool) && new RegExp(r.args, "i").test(a.text)))) ?? null;
   }
 
