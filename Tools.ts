@@ -556,12 +556,13 @@ export namespace Tools {
   // Montroop's tools a main turn of who's is offered in a holder (Held),
   // each with the device it runs on, as the endpoint lists them (answer):
   // its own, then the devices' MCP tools (all of them: the holder leaves out
-  // those too long for its caller's prefix); the notes its listing gives,
-  // for prefix, and what counts those told once the holder gave them
-  export async function turn_kit(tools: Tools, who: string, prefix: string): Promise<{ kit: Kit[]; notes: string[]; count: () => void }> {
+  // those too long for its caller's prefix); for each prefix a caller may
+  // put before their names (none, or Claude Code's), the notes its listing
+  // gives and what counts those told once the holder gave them
+  export async function turn_kit(tools: Tools, who: string): Promise<{ kit: Kit[]; notes: Record<string, { notes: string[]; count: () => void }> }> {
     const held = Tools.held(tools, who);
-    const got = await listing(tools, who, prefix, true);
-    return { kit: [...Tools.listed(tools, who).map((t) => ({ ...t, device: null })), ...got.all.map((t) => ({ ...t, device: Mcp.find(held, t.name)?.conf.device ?? null }))], notes: got.notes, count: got.count };
+    const [api, code] = await Promise.all(["", HELD].map((prefix) => listing(tools, who, prefix, true)));
+    return { kit: [...Tools.listed(tools, who).map((t) => ({ ...t, device: null })), ...api.all.map((t) => ({ ...t, device: Mcp.find(held, t.name)?.conf.device ?? null }))], notes: { "": api, [HELD]: code } };
   }
 
   // each open device's scratch folder

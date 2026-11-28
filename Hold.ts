@@ -32,9 +32,9 @@ import { TOOLS, VERSION, Wire, type Ask, type Asking, type Calling, type Ev, typ
 
 // a main agent's turn (Held): the call as the server would make it (but
 // its closures and its tools' endpoint), the tools' notes for its first
-// listing, and the server's per-process state it reads (AskAI.shared,
-// Limit.shared)
-type Turn = { ask: Omit<Given, "server" | "steer" | "used" | "repick" | "cached">; notes: string[]; shared: { ai: Shared; limits: Limits } };
+// listing, by the prefix its caller puts before their names, and the
+// server's per-process state it reads (AskAI.shared, Limit.shared)
+type Turn = { ask: Omit<Given, "server" | "steer" | "used" | "repick" | "cached">; notes: Record<string, string[]>; shared: { ai: Shared; limits: Limits } };
 
 // what one holder starts with: the job its provider's driver runs and its
 // first message, or a main turn; the rules that ask the owner first and
@@ -370,16 +370,16 @@ export namespace Hold {
   // (call), and a call of Claude Code's own asked about at the holder's
   // gate (gate); notes: the first listing that asks for notes gets them,
   // and the server counts them told
-  function endpoint(h: Held, kit: Kit[], notes: string[]): { url: string; stop: () => void } {
+  function endpoint(h: Held, kit: Kit[], notes: Record<string, string[]>): { url: string; stop: () => void } {
     const key = crypto.randomUUID();
     let told = false;
-    const said = (): string[] => {
+    const said = (prefix: string): string[] => {
       if (told) {
         return [];
       }
       told = true;
-      h.emit({ k: "listed" });
-      return notes;
+      h.emit({ k: "listed", prefix });
+      return notes[prefix] ?? [];
     };
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async (req) => {
       const url = new URL(req.url);
@@ -404,14 +404,14 @@ export namespace Hold {
     return { url: "http://127.0.0.1:" + String(server.port) + "/" + key + "/", stop: () => void server.stop(true) };
   }
 
-  async function answered(h: Held, kit: Kit[], id: string, method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: () => string[]): Promise<object | null> {
+  async function answered(h: Held, kit: Kit[], id: string, method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: (prefix: string) => string[]): Promise<object | null> {
     switch (method) {
       case "initialize": {
         return { protocolVersion: params.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "montroop", version: "1" } };
       }
       case "tools/list": {
         const list = kit.filter((t) => t.name.length <= NAME_MOST - prefix.length).map(Wire.listed);
-        return params.notes === true ? { tools: list, notes: notes() } : { tools: list };
+        return params.notes === true ? { tools: list, notes: notes(prefix) } : { tools: list };
       }
       case "tools/call": {
         const name = String(params.name);

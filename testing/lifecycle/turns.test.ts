@@ -49,7 +49,7 @@ function endpoint(tools: Spec[], prefix: string, out: string): string {
 async function held(ask: Ask, tools: Spec[], out: string, meanwhile = (_dir: string) => Promise.resolve(), shared: Shared = { down: [], views: [] }): Promise<ReturnType<typeof Hold.told>> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "turn-"));
   const { server: _server, ...plain } = ask;
-  fs.writeFileSync(path.join(dir, "start.json"), JSON.stringify({ rules: [], scratch: {}, tools: tools.map((t) => ({ ...t, device: null })), sock: path.join(dir, "hold.sock"), turn: { ask: plain, notes: [NOTE], shared: { ai: shared, limits: [] } } }));
+  fs.writeFileSync(path.join(dir, "start.json"), JSON.stringify({ rules: [], scratch: {}, tools: tools.map((t) => ({ ...t, device: null })), sock: path.join(dir, "hold.sock"), turn: { ask: plain, notes: { [ask.vendor === "claude-sub" ? HELD : ""]: [NOTE] }, shared: { ai: shared, limits: [] } } }));
   const p = Bun.spawn(["bun", path.join(ROOT, "Cli.ts"), "hold", dir], { env: { ...process.env, TROOP_DIR: DIR }, stdio: ["ignore", "ignore", "ignore"] });
   let rest = "";
   await connect(dir, {

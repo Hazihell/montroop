@@ -26,7 +26,7 @@ import { parse, rec } from "./Json.ts";
 import { Limit } from "./Limit.ts";
 import { Question } from "./Question.ts";
 import { Tools } from "./Tools.ts";
-import { HELD, Wire, type Ask as Parked, type Told, type ToHold } from "./Wire.ts";
+import { Wire, type Ask as Parked, type Told, type ToHold } from "./Wire.ts";
 
 // what a chat lends its held calls: its id, name and memory folder, its
 // tools; count, its memory's messages now; begin: a call's memory messages
@@ -61,8 +61,8 @@ type Kept = { holder: Holder; ack: number; from: number; model: string; stopped:
 // their results once in (null: running here; kept from a server before:
 // started there, no result); the chain its events are taken in on; the
 // timer that halts it once stopped; when held.json was last written; what
-// counts its tools' notes told, once its holder gave them (a server before
-// this one counted them, or not)
+// counts its tools' notes told, once its holder gave them for a prefix (a
+// server before this one counted them, or not)
 type Doing = {
   port    : Port;
   rec     : Kept;
@@ -77,7 +77,7 @@ type Doing = {
   chain   : Promise<void>;
   halt    : Timer | null;
   saved   : number;
-  count   : () => void;
+  count   : (prefix: string) => void;
 };
 
 const FILE = "held.json";
@@ -211,10 +211,8 @@ export namespace Held {
 
   async function launch(t: Doing, ask: Ask): Promise<void> {
     const port = t.port;
-    const picks = AskAI.falls(ask);
-    const first = picks[AskAI.up(picks, 0, ask.account)];
-    const { kit, notes, count } = await Tools.turn_kit(port.tools, port.id, first.vendor === "claude-sub" ? HELD : "");
-    t.count = count;
+    const { kit, notes } = await Tools.turn_kit(port.tools, port.id);
+    t.count = (prefix) => notes[prefix]?.count();
     if (t.ended || t.rec.stopped) {
       finish(t, { ok: false, text: "stopped" });
       return;
@@ -225,7 +223,7 @@ export namespace Held {
     save(t);
     port.begin(t.rec.from);
     const { steer: _steer, used: _used, repick: _repick, server: _server, cached: _cached, ...plain } = ask;
-    const why = Holders.launch(holder, "Montroop turn of " + port.name, { rules: config.ASK, scratch: Tools.scratch(port.tools), tools: kit, turn: { ask: plain, notes, shared: { ai: AskAI.shared(), limits: Limit.shared() } } });
+    const why = Holders.launch(holder, "Montroop turn of " + port.name, { rules: config.ASK, scratch: Tools.scratch(port.tools), tools: kit, turn: { ask: plain, notes: Object.fromEntries(Object.entries(notes).map(([prefix, n]) => [prefix, n.notes])), shared: { ai: AskAI.shared(), limits: Limit.shared() } } });
     if (why !== null) {
       finish(t, { ok: false, text: "its holder didn't start: " + why });
       drop(t);
@@ -256,7 +254,7 @@ export namespace Held {
       AskAI.share(ev.ai, false);
       Limit.share(ev.limits, false);
     } else if (ev.k === "listed") {
-      t.count();
+      t.count(ev.prefix);
       t.count = () => {};
     } else if (ev.k === "ask") {
       arm(t, ev);

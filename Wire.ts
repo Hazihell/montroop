@@ -80,7 +80,7 @@ export type Ev =
   | { k: "setup"; ok: boolean | null; text: string }
   | { k: "event"; ev: Exclude<Event, { $: "Delta" }> }
   | { k: "shared"; ai: Shared; limits: Limits }
-  | { k: "listed" }
+  | { k: "listed"; prefix: string }
   | ({ k: "end" } & End);
 
 export type Told = { seq: number; at: number; ev: Ev };
