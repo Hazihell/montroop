@@ -2,7 +2,9 @@
 // ====
 // `troop hold <dir>`: a holder, a process of its own (a unit the server
 // starts, Holders) so the run in it outlives a server restart. Its driver
-// (Driver) does the run, until it has nothing left to do; the holder tells
+// (Driver) does the run, until it has nothing left to do, or (a main
+// agent's turn, Held) the server's own call does it (AskAI.ask), its
+// Montroop tools on an MCP endpoint of the holder's own; the holder tells
 // the server everything it does (Wire), parks each call a rule names, and
 // each question the run asks the owner, until the server sends the owner's
 // answer, has the server run Montroop's tools, and passes on the questions
@@ -14,11 +16,13 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import type { Out } from "./Agent.ts";
+import { AskAI, type Ask as Given, type End as Ended, type Img, type Said, type Shared, type Steer } from "./AskAI.ts";
 import type { Call, End, Gated, Inbox, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
-import { rec, str, text_of } from "./Json.ts";
+import { get, rec, str, text_of } from "./Json.ts";
 import { Machine, SCRATCH, spec, STR, type Spec as Tool } from "./Machine.ts";
-import { Limit } from "./Limit.ts";
+import { Limit, type Limits } from "./Limit.ts";
+import { NAME_MOST } from "./Mcp.ts";
 import { Providers } from "./Providers.ts";
 import { QUESTION, Question, type Answers } from "./Question.ts";
 import { Rules, type Rule } from "./Rules.ts";
@@ -26,11 +30,18 @@ import { reap } from "./Service.ts";
 import { Setup } from "./Setup.ts";
 import { TOOLS, VERSION, Wire, type Ask, type Asking, type Calling, type Ev, type Kit, type Outbox, type Scratch, type Told } from "./Wire.ts";
 
-// what one holder starts with: the job its provider's driver runs, its
-// first message, the rules that ask the owner first and the devices'
-// scratch folders they read, the kit of Montroop's tools it's offered, the
-// socket it listens on
-export type Start = { job: Omit<Job, "dir">; prompt: string; rules: Rule[]; scratch: Scratch; tools: Kit[]; sock: string };
+// a main agent's turn (Held): the call as the server would make it (but
+// its closures and its tools' endpoint), the tools' notes for its first
+// listing, by the prefix its caller puts before their names, and the
+// server's per-process state it reads (AskAI.shared, Limit.shared)
+type Turn = { ask: Omit<Given, "server" | "steer" | "used" | "repick" | "cached">; notes: Record<string, string[]>; shared: { ai: Shared; limits: Limits } };
+
+// what one holder starts with: the job its provider's driver runs and its
+// first message, or a main turn; the rules that ask the owner first and
+// the devices' scratch folders they read, the kit of Montroop's tools it's
+// offered, the socket it listens on
+export type Begin = { rules: Rule[]; scratch: Scratch; tools: Kit[] } & ({ job: Omit<Job, "dir">; prompt: string } | { turn: Turn });
+export type Start = Begin & { sock: string };
 
 type Parked = { ask: Ask; done: (g: Gated) => void };
 
@@ -38,8 +49,12 @@ type Sent = { calling: Calling; done: (out: Out) => void };
 
 type Waiting = { q: Asking; done: (answer: string) => void };
 
+// a message for the run, by the id the server sent it with (a main
+// turn's: who sent it, and its pictures)
+type Item = { id: string; text: string; from: string; imgs: Img[] };
+
 // the messages not yet taken, the driver's wait for the next, closed
-type Box = { queue: string[]; wake: () => void; shut: boolean };
+type Box = { queue: Item[]; wake: () => void; shut: boolean };
 
 // a holder's state: what it told and the server hasn't acked, the calls
 // parked, the calls the server runs till their results come, the
@@ -47,7 +62,8 @@ type Box = { queue: string[]; wake: () => void; shut: boolean };
 // the driver's inbox, the rules that park a call and the devices' scratch
 // folders they read, whether the linked server is from before it ran
 // Montroop's tools for holders, the connection that owns it now, how it
-// tells an event
+// tells an event; turn: it runs a main turn, which the server may stop or
+// wake
 type Held = {
   out     : Outbox;
   asks    : Map<string, Parked>;
@@ -60,6 +76,7 @@ type Held = {
   older   : boolean;
   conn    : net.Socket | null;
   emit    : Io["emit"];
+  turn    : { stop: () => void; wake: () => void } | null;
 };
 
 // Montroop's tools the holder answers itself, before those the server
@@ -176,14 +193,23 @@ export namespace Hold {
     } else if (msg.$ === "say" && typeof msg.id === "string" && typeof msg.text === "string" && !h.says.has(msg.id) && !h.box.shut) {
       h.says.add(msg.id);
       const [first] = h.waits.values();
+      if (h.turn !== null) {
+        // a main turn's message is heard when its call takes it (turn)
+        put(h.box, { id: msg.id, text: msg.text, from: str(msg.from) ?? "", imgs: Wire.out({ imgs: msg.imgs }).imgs ?? [] });
+        return;
+      }
       if (msg.answer !== true || first === undefined) {
-        put(h.box, msg.text);
+        put(h.box, { id: msg.id, text: msg.text, from: "", imgs: [] });
       } else {
         h.waits.delete(first.q.id);
         h.emit({ k: "replied", id: first.q.id });
         first.done(msg.text);
       }
       h.emit({ k: "heard", id: msg.id });
+    } else if (msg.$ === "stop") {
+      h.turn?.stop();
+    } else if (msg.$ === "wake") {
+      h.turn?.wake();
     }
   }
 
@@ -194,8 +220,8 @@ export namespace Hold {
     h.scratch = rec(msg.scratch) ? Object.fromEntries(Object.entries(msg.scratch).filter((e): e is [string, string] => typeof e[1] === "string")) : h.scratch;
   }
 
-  function put(box: Box, text: string): void {
-    box.queue.push(text);
+  function put(box: Box, item: Item): void {
+    box.queue.push(item);
     box.wake();
   }
 
@@ -206,7 +232,7 @@ export namespace Hold {
         while (box.queue.length === 0 && !box.shut) {
           await new Promise<void>((ok) => (box.wake = ok));
         }
-        return box.queue.shift() ?? null;
+        return box.queue.shift()?.text ?? null;
       },
       close   : () => {
         box.shut = true;
@@ -245,6 +271,11 @@ export namespace Hold {
     }
     h.asks.delete(id);
     h.emit({ k: "answered", id, ok });
+    if (h.turn !== null) {
+      // a main turn's words, as the server's own gate says them (Tools.gated)
+      parked.done(ok ? { ok, note: note === "" ? "" : "The user approved this with a note: “" + note + "”" } : { ok, note: "The user denied this (" + parked.ask.what.toLowerCase() + ")" + (note === "" ? "." : ": “" + note + "”") + " Don't do it another way; if it's still needed, ask them." });
+      return;
+    }
     const said = note === "" ? "." : ": “" + note + "”.";
     if (parked.ask.tool === QUESTION) {
       parked.done(ok ? { ok, note: "", answers } : { ok, note: "The user dismissed the question without answering it" + said + " Go on as best you can without the answer; if you can't, say so when you finish." });
@@ -256,9 +287,10 @@ export namespace Hold {
   // one of Montroop's tools: the holder's own answered here; the server's
   // gated as the in-server endpoint gates them (by Montroop's name, reading
   // the scratch folder of the device it runs on), then sent to the server,
-  // and again after each hello till its result comes
-  async function call(h: Held, kit: Kit[], c: Call): Promise<Out> {
-    if (c.tool === "ask") {
+  // and again after each hello till its result comes; stop: a main turn's
+  // call no longer waited for drops its card
+  async function call(h: Held, kit: Kit[], c: Call, stop = NEVER): Promise<Out> {
+    if (c.tool === "ask" && h.turn === null) {
       return { text: "The answer: " + await ask(h, text_of(c.args.question)), fail: false };
     }
     const tool = kit.find((t) => t.name === c.tool);
@@ -268,7 +300,7 @@ export namespace Hold {
     if (h.older) {
       return OLD;
     }
-    const said = await gate(h, Rules.montroop(h.rules, c.tool, c.args, tool.device, h.scratch), c, NEVER, c.tool);
+    const said = await gate(h, Rules.montroop(h.rules, c.tool, c.args, tool.device, h.scratch), c, stop, c.tool);
     if (!said.ok) {
       return { text: said.note, fail: true };
     }
@@ -294,6 +326,111 @@ export namespace Hold {
     });
   }
 
+  // a main turn (Held): the server's own call, run here on what the
+  // server gave it, its tools on the holder's endpoint; the messages that
+  // come in steer it, each heard as it takes them; its events go to the
+  // server whole, its text as it comes outside the outbox; what it changed
+  // of the per-process state goes back on a fallback and at its end
+  async function turn(h: Held, t: Turn, kit: Kit[]): Promise<Ended> {
+    AskAI.share(t.shared.ai, true);
+    Limit.share(t.shared.limits, true);
+    const mcp = endpoint(h, kit, t.notes);
+    const steer: Steer = {
+      pending : () => h.box.queue.length > 0,
+      take    : () => {
+        const got = h.box.queue.splice(0);
+        got.forEach((x) => h.emit({ k: "heard", id: x.id }));
+        return Promise.resolve(got.map((x): Said => ({ text: x.text, from: x.from, imgs: x.imgs })));
+      },
+      taken   : [],
+    };
+    const shared = () => h.emit({ k: "shared", ai: AskAI.changed(), limits: Limit.changed() });
+    const call = AskAI.ask({ ...t.ask, server: mcp.url, steer, cached: (line, tokens) => h.emit({ k: "used", tokens, line }) }, (ev) => {
+      if (ev.$ === "Delta") {
+        Wire.send(h.conn, { $: "live", ev });
+        return;
+      }
+      h.emit({ k: "event", ev });
+      if (ev.$ === "Run") {
+        shared();
+      }
+    });
+    h.turn = { stop: call.stop, wake: call.wake };
+    try {
+      const end = await call.done;
+      shared();
+      return end;
+    } finally {
+      mcp.stop();
+    }
+  }
+
+  // Montroop's tools for a main turn's call, as the server's endpoint
+  // answers them (Tools.answer) but with each call run through the holder
+  // (call), and a call of Claude Code's own asked about at the holder's
+  // gate (gate); notes: the first listing that asks for notes gets them,
+  // and the server counts them told
+  function endpoint(h: Held, kit: Kit[], notes: Record<string, string[]>): { url: string; stop: () => void } {
+    const key = crypto.randomUUID();
+    let told = false;
+    const said = (prefix: string): string[] => {
+      if (told) {
+        return [];
+      }
+      told = true;
+      h.emit({ k: "listed", prefix });
+      return notes[prefix] ?? [];
+    };
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname !== "/" + key + "/") {
+        return new Response(null, { status: 404 });
+      }
+      if (req.method !== "POST") {
+        return new Response(null, { status: 405 });
+      }
+      const msg: unknown = await req.json().catch(() => ({}));
+      const [rpc, method, params] = [get(msg, "id"), get(msg, "method"), get(msg, "params")];
+      if (rpc === undefined) {
+        return new Response(null, { status: 202 });
+      }
+      const no = { error: { code: -32601, message: "no method " + String(method) } };
+      const out = await answered(h, kit, crypto.randomUUID(), String(method), rec(params) ? params : {}, url.searchParams.get("prefix") ?? "", req.signal, said).then(
+        (result) => (result === null ? no : { result }),
+        (err: unknown) => ({ error: { code: -32603, message: err_why(err) } }),
+      );
+      return Response.json({ jsonrpc: "2.0", id: rpc, ...out });
+    } });
+    return { url: "http://127.0.0.1:" + String(server.port) + "/" + key + "/", stop: () => void server.stop(true) };
+  }
+
+  async function answered(h: Held, kit: Kit[], id: string, method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: (prefix: string) => string[]): Promise<object | null> {
+    switch (method) {
+      case "initialize": {
+        return { protocolVersion: params.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "montroop", version: "1" } };
+      }
+      case "tools/list": {
+        const list = kit.filter((t) => t.name.length <= NAME_MOST - prefix.length).map(Wire.listed);
+        return params.notes === true ? { tools: list, notes: notes(prefix) } : { tools: list };
+      }
+      case "tools/call": {
+        const name = String(params.name);
+        const args = rec(params.arguments) ? params.arguments : {};
+        return Wire.content(await call(h, kit, { id, tool: name, args, native: name, input: args }, signal));
+      }
+      case "gate": {
+        const name = String(params.name);
+        const args = rec(params.arguments) ? params.arguments : {};
+        const said = await gate(h, Rules.montroop(h.rules, name, args, null, h.scratch), { id, tool: name, args, native: name, input: args }, signal, name);
+        return { ok: said.ok, text: said.ok && said.note !== "" ? "(" + said.note + ")" : said.note };
+      }
+      case "ping": {
+        return {};
+      }
+    }
+    return null;
+  }
+
   export async function main(dir: string): Promise<void> {
     const start = JSON.parse(fs.readFileSync(path.join(dir, START), "utf8")) as Start;
     const file = path.join(dir, LOG);
@@ -303,7 +440,8 @@ export namespace Hold {
     if (size > 0 && fs.readFileSync(file).at(size - 1) !== 0x0a) {
       fs.writeSync(log, "\n");
     }
-    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), waits: new Map(), says: new Set(), box: { queue: [start.prompt], wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, older: false, conn: null, emit: () => {} };
+    const first: Item[] = "job" in start ? [{ id: "", text: start.prompt, from: "", imgs: [] }] : [];
+    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), waits: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, older: false, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null };
     h.emit = (ev) => {
       if (TAKEN.has(ev.k)) {
         Setup.taken(dir);
@@ -327,25 +465,33 @@ export namespace Hold {
     });
     await new Promise<void>((ok) => server.listen(start.sock, ok));
 
-    const failed = await Setup.run(dir, h.emit);
-    if (failed !== "") {
-      h.box.queue[0] = failed + "\n\n" + (h.box.queue[0] ?? "");
+    let end: End | Ended;
+    if ("turn" in start) {
+      try {
+        end = await turn(h, start.turn, start.tools);
+      } catch (err) {
+        end = { ok: false, text: err_why(err) };
+      }
+    } else {
+      const failed = await Setup.run(dir, h.emit);
+      if (failed !== "" && h.box.queue[0] !== undefined) {
+        h.box.queue[0].text = failed + "\n\n" + h.box.queue[0].text;
+      }
+      const job: Job = { ...start.job, dir, tools: [...HOLDS, ...start.tools] };
+      const driver = Providers.driver(job);
+      // the provider's own tools work on this computer: its scratch folder
+      // is the one the rules read their arguments with
+      const scratch = Machine.home(SCRATCH);
+      const own = (call: Call) => Rules.match(h.rules, call.tool, call.args, scratch);
+      const io: Io = { emit: h.emit, inbox: inbox(h.box), parks: (call) => own(call) !== null, gate: (call, stop) => gate(h, own(call), call, stop), ask: (call, stop) => gate(h, ASKED, call, stop), call: (c) => call(h, start.tools, c) };
+      try {
+        end = typeof driver === "string" ? { ok: false, text: driver } : await driver(job, io);
+      } catch (err) {
+        end = { ok: false, text: err_why(err) };
+      }
     }
-
-    const job: Job = { ...start.job, dir, tools: [...HOLDS, ...start.tools] };
-    const driver = Providers.driver(job);
-    // the provider's own tools work on this computer: its scratch folder
-    // is the one the rules read their arguments with
-    const scratch = Machine.home(SCRATCH);
-    const own = (call: Call) => Rules.match(h.rules, call.tool, call.args, scratch);
-    const io: Io = { emit: h.emit, inbox: inbox(h.box), parks: (call) => own(call) !== null, gate: (call, stop) => gate(h, own(call), call, stop), ask: (call, stop) => gate(h, ASKED, call, stop), call: (c) => call(h, start.tools, c) };
-    let end: End;
-    try {
-      end = typeof driver === "string" ? { ok: false, text: driver } : await driver(job, io);
-    } catch (err) {
-      end = { ok: false, text: err_why(err) };
-    }
-    io.inbox.close();
+    h.box.shut = true;
+    h.box.wake();
     h.emit({ k: "end", ...end });
     for (const at = Date.now(); h.out.kept.length > 0 && Date.now() - at < LINGER; ) {
       await Bun.sleep(200);

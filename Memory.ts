@@ -14,7 +14,9 @@ type Root = Msg & { i: number; size: number; date: string };
 
 // from: the agent whose message it is, by id; copy: a team line's
 // message there (a copy made before 41)
-export type Msg = { kind: Kind; text: string; date?: string; images?: string[]; imported?: boolean; line?: string; more?: boolean; page?: boolean; act?: string; from?: string; copy?: number } & Pair;
+// held: what a held call's event that made it is known by (Held), so a
+// replay after a restart doesn't log it twice
+export type Msg = { kind: Kind; text: string; date?: string; images?: string[]; imported?: boolean; line?: string; more?: boolean; page?: boolean; act?: string; from?: string; copy?: number; held?: string } & Pair;
 
 // result: a tool call's message holds its result too, after the newline
 // at result in its whole text (#188)
@@ -525,7 +527,11 @@ export namespace Memory {
   }
 
   export function images(mem: Memory, id: number): Img[] {
-    const names = (Memory.message(mem, id)?.images ?? []).filter((name) => Memory.image_file(mem, name) !== null);
+    return Memory.images_named(mem, Memory.message(mem, id)?.images ?? []);
+  }
+
+  export function images_named(mem: Memory, all: string[]): Img[] {
+    const names = all.filter((name) => Memory.image_file(mem, name) !== null);
     return names.map((name) => {
       const fit = fs.existsSync(mem.dir + IMAGES + name + ".jpg");
       const data = fs.readFileSync(mem.dir + IMAGES + name + (fit ? ".jpg" : "")).toString("base64");

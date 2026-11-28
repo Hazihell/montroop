@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { fake, tag, Troop, repo, until } from "../rig.ts";
+import { chat, fake, tag, Troop, repo, until } from "../rig.ts";
 
 let browser: Browser;
 
@@ -138,5 +138,24 @@ test.concurrent("the owner sees on the memory page who each pin holds for, and s
   await page.getByRole("group", { name: "Show the pins of" }).getByRole("button", { name: "Montroop" }).click();
   await page.getByText("Answer in Portuguese.").waitFor({ state: "detached" });
   expect(await page.getByText("Track the heron count.").isVisible()).toBe(true);
+  await k.kill();
+});
+
+test.concurrent("the owner watches a held turn go on through a server restart, its live text and its answer shown without a reload", async () => {
+  const k = await Troop.up({ held: "*" });
+  const t = tag();
+  await fake.next(t + ": go on", { what: "tool", calls: [["date", { id: 7 }], ["schedules", {}], ["date", { id: 8 }]], pace: 4000 });
+  const page = await phone(k, true);
+  await page.goto(k.url + "/a/" + k.agent);
+  await page.getByRole("textbox", { name: "Message Montroop" }).fill(t + ": go on");
+  await page.getByRole("button", { name: "Send" }).click();
+  await until("its call asked", async () => (await fake.seen(t + ": go on")).length > 0);
+  await k.kill();
+  await k.start();
+
+  // the call it makes after the restart, live, before any is logged
+  await page.getByText(/^schedules/).first().waitFor({ timeout: 20000 });
+  expect((await chat(k)).filter((m) => m.kind === "tool")).toEqual([]);
+  await page.getByText("Used 3 tools").waitFor({ timeout: 20000 });
   await k.kill();
 });

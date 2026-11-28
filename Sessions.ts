@@ -173,7 +173,7 @@ export namespace Sessions {
           release(id);
         }
       };
-    }, welcome, gone, call, took: (_, c) => Session.took(c), scratch: () => Tools.scratch(tools), rules: (id) => Gate.rules(runner(Session.get(id))) });
+    }, welcome, gone, call, took: (_, c) => Session.took(c), scratch: () => Tools.scratch(tools), rules: (id) => Gate.rules(runner(Session.get(id))), mine: (id) => Session.get(id) !== null });
     Session.unsent().forEach(deliver);
     for (const s of Session.list(null)) {
       if (LIVE.includes(s.status)) {

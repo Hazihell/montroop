@@ -544,9 +544,10 @@ export namespace ClaudeSub {
   }
 
   // a call Claude Code runs itself (a claude.ai connector's, a web search)
-  // asks the owner by the rules Montroop's endpoint gates its own tools by
-  // (Tools.gated); with no endpoint (a compaction), a call they name is refused.
-  // Others it refuses itself (dontAsk), or they're Montroop's, gated there
+  // asks Montroop's endpoint, which gates it by the rules it gates its own
+  // tools by (Tools.gated, a held turn's holder); with no endpoint (a
+  // compaction), a call the rules name is refused. Others it refuses itself
+  // (dontAsk), or they're Montroop's, gated there
   async function gate(ask: Ask, input: HookInput, signal: AbortSignal): Promise<SyncHookJSONOutput> {
     const deny = (why: string): SyncHookJSONOutput => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } });
     if (input.hook_event_name !== "PreToolUse") {
@@ -555,11 +556,11 @@ export namespace ClaudeSub {
     const name = input.tool_name;
     const args = rec(input.tool_input) ? input.tool_input : {};
     const runs = TOOLS.includes(name) || CONNECTORS.some((c) => name.startsWith(c + "__"));
-    if (!runs || Rules.match(config.ASK, name, args, null) === null) {
+    if (!runs) {
       return {};
     }
     if (ask.server === "") {
-      return deny(NO_OWNER);
+      return Rules.match(config.ASK, name, args, null) === null ? {} : deny(NO_OWNER);
     }
     let said: { ok: boolean; text: string };
     try {

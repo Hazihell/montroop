@@ -233,10 +233,12 @@ export class Troop {
   }
 
   // a device of this server's: troop device in a home of its own, signed in,
-  // once the server has used it
-  async device(name: string): Promise<Device> {
+  // once the server has used it; mcp: the MCP servers it runs
+  async device(name: string, mcp: Json = {}): Promise<Device> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "device-"));
     fs.mkdirSync(path.join(home, ".config", "montroop"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".montroop"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".montroop", "config.json"), JSON.stringify({ mcp }));
     fs.writeFileSync(path.join(home, ".config", "montroop", "device.json"), JSON.stringify({ name, work: path.join(home, "work") }));
     const d = new Device(home, this);
     let out = "";

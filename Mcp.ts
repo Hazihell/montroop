@@ -171,23 +171,35 @@ export namespace Mcp {
     }
   }
 
-  export function heard(servers: Servers, off: string[], who: string, viewed = false): string[] {
+  // the notes who hasn't heard yet, counted heard; viewed: only those of
+  // servers whose word shows in the chat
+  export function heard(servers: Servers, off: string[], who: string, viewed: boolean): string[] {
+    const told = Mcp.unheard(servers, off, who, viewed);
+    told.count();
+    return told.notes;
+  }
+
+  // the notes who hasn't heard yet, and what counts those heard
+  export function unheard(servers: Servers, off: string[], who: string, viewed = false): { notes: string[]; count: () => void } {
     const notes: string[] = [];
+    const counts: Array<() => void> = [];
     for (const s of servers.all.values()) {
       if (s.gone || off.includes(s.conf.name) || s.said === (s.heard.get(who) ?? null) || (viewed && !s.shown)) {
         continue;
       }
-      s.heard.set(who, s.said);
-      notes.push(s.said ?? "MCP server " + s.conf.name + " works again.");
+      const said = s.said;
+      counts.push(() => s.heard.set(who, said));
+      notes.push(said ?? "MCP server " + s.conf.name + " works again.");
     }
     for (const s of servers.all.values()) {
       if (s.gone || off.includes(s.conf.name) || s.left === (s.lefts.get(who) ?? "")) {
         continue;
       }
-      s.lefts.set(who, s.left);
-      notes.push(...(s.left === "" ? [] : [Mcp.left_note(s)]));
+      const left = s.left;
+      counts.push(() => s.lefts.set(who, left));
+      notes.push(...(left === "" ? [] : [Mcp.left_note(s)]));
     }
-    return notes;
+    return { notes, count: () => counts.forEach((c) => c()) };
   }
 
   export function left_note(s: Server): string {
