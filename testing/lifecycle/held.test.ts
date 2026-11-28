@@ -87,6 +87,7 @@ for (const [name, more] of [["api", {}], ["claude code", SUB]] as const) {
       await k.tell(t + ": next");
       await until("the next turn", async () => (await fake.seen(t + ": next")).length > 0);
       expect((await fake.last(t + ": next")).some((m) => m.text.includes("(Your last turn was stopped by the user.)"))).toBe(true);
+      await until("the next turn's reply", async () => (await since(k, t + ": next")).some((m) => m.kind === "reply"), 25000);
     });
     expect(held).toEqual(own);
   }, 60e3);

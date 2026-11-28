@@ -513,7 +513,7 @@ export namespace Tools {
       case "resume": {
         const n = Limit.resume();
         const held = Holders.poke();
-        const woke = "Woke " + n + " call" + (n === 1 ? "" : "s") + " waiting for a usage limit" + (held === 0 ? "" : ", and told " + held + " running subagent" + (held === 1 ? "" : "s") + " to ask again if one waits") + "; any still limited waits again.";
+        const woke = "Woke " + n + " call" + (n === 1 ? "" : "s") + " waiting for a usage limit" + (held === 0 ? "" : ", and told " + held + " running subagent" + (held === 1 ? " or held turn" : "s or held turns") + " to ask again if one waits") + "; any still limited waits again.";
         return { text: n + held === 0 ? "No call was waiting for a usage limit." : woke, fail: false };
       }
       default: {

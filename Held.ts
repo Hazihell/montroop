@@ -204,7 +204,8 @@ export namespace Held {
     const picks = AskAI.falls(ask);
     const first = picks[AskAI.up(picks, 0, ask.account)];
     const { kit, notes } = await Tools.turn_kit(port.tools, port.id, first.vendor === "claude-sub" ? HELD : "");
-    if (t.ended) {
+    if (t.ended || t.rec.stopped) {
+      finish(t, { ok: false, text: "stopped" });
       return;
     }
     const holder = t.rec.holder;
@@ -309,6 +310,10 @@ export namespace Held {
       return;
     }
     t.rec.stopped = true;
+    // one not launched yet ends as it would have launched (launch)
+    if (!TRIES.has(t.rec.holder.id)) {
+      return;
+    }
     save(t);
     t.calls.forEach((c) => c.stop?.abort());
     Holders.send(t.rec.holder.id, { $: "stop" });
