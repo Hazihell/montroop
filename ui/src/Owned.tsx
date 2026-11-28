@@ -360,11 +360,11 @@ function Ask(): ReactNode {
   const rules = rules_of(s);
   const put = (next: Rule[], now: boolean) => change({ rules: next }, "ask", now);
   const field = (i: number, key: "what" | "tools" | "args", label: string, hint: string) => (
-    <input className={"field" + (key === "what" ? "" : " font-mono text-[0.8125rem]")} value={rules[i][key]} aria-label={label} placeholder={hint} maxLength={2000} spellCheck={false} autoCapitalize="off" onChange={(ev) => put(rules.map((r, k) => (k === i ? { ...r, [key]: ev.target.value } : r)), false)} onBlur={soon} />
+    <input className={"field" + (key === "what" ? "" : " font-mono text-[0.8125rem]")} value={rules[i][key]} aria-label={label} placeholder={hint} maxLength={2000} spellCheck={false} autoCapitalize="off" onChange={(ev) => put(rules.map((r, k) => (k !== i ? r : key === "args" && ev.target.value.trim() === "" ? { what: r.what, tools: r.tools, args: ev.target.value } : { ...r, [key]: ev.target.value })), false)} onBlur={soon} />
   );
   return (
     <div className="set">
-      <span><small>Your mons wait for your yes before a tool call that matches a rule: a card in the chat, and a notification on devices with notifications on. A rule names tools (<code>*</code> for any characters, <code>!</code> to leave one out; device MCP tools are named <code>device_server__tool</code>) and, if any, a regular expression its arguments must match, in which <code>{SCRATCH}</code> is the device's scratch folder. Only what a call does counts, not what it reads: of a shell command, the commands that can change something, one per line; a browser command among them (agent-browser) also counts as the tool <code>shell__browser_&lt;command&gt;</code>, its target and values as the arguments. A rule that also counts reads matches all of a call's arguments.</small></span>
+      <span><small>Your mons wait for your yes before a tool call that matches a rule: a card in the chat, and a notification on devices with notifications on. A rule names tools (<code>*</code> for any characters, <code>!</code> to leave one out; device MCP tools are named <code>device_server__tool</code>) and, if any, a regular expression its arguments must match, in which <code>{SCRATCH}</code> is the device's scratch folder. Only what a call does counts, not what it reads: of a shell command, the commands that can change something, one per line; a browser command among them (agent-browser) also counts as the tool <code>shell__browser_&lt;command&gt;</code>, its target and values as the arguments. A rule that also counts reads matches what only reads too, and all of a call's arguments.</small></span>
       {rules.map((_, i) => (
         <div key={i} className="prof">
           <div className="flex gap-2">

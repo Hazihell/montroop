@@ -11,15 +11,16 @@
 
 import { rec } from "./Json.ts";
 
-type Act = { tool: string; text: string };
+// read: it only looks, so only a rule that reads judges it
+type Act = { tool: string; text: string; read?: true };
 
 // a shell command as read: words of parts, so that a variable can be told
-// from text quoted as it was written
+// from text quoted as it was written; note, a comment after it
 type Part = { k: "text"; s: string; raw: string } | { k: "var"; name: string; raw: string } | { k: "sub"; seq: Seq; raw: string };
 type Word = { parts: Part[]; raw: string };
 type Redir = { op: string; to: Word; body: string | null };
-type Cmd = { k: "cmd"; words: Word[]; redirs: Redir[] };
-type Group = { k: "group"; seq: Seq };
+type Cmd = { k: "cmd"; words: Word[]; redirs: Redir[]; note: string };
+type Group = { k: "group"; seq: Seq; raw: string };
 type Seq = (Cmd | Group)[][];
 
 // a variable's text: shown where it's used; known: written out in the
@@ -30,11 +31,11 @@ type State = { vars: Map<string, Var>; cd: string[]; back: string[] };
 
 // what one command in a pipeline does: line, as it's judged; does: it can
 // change something; out, lines of the commands it runs in turn (bash -c,
-// a subshell)
-type Done = { line: string | null; does: boolean; out: string[]; acts: Act[] };
+// a subshell), and runs: some of those can, so what's piped into it counts
+type Done = { line: string | null; does: boolean; runs: boolean; out: string[]; acts: Act[] };
 
 // words before a command that only lead into it, as a subshell may follow
-const LEAD   = /(time|!|if|then|elif|else|do|while|until|\{)(?=[ \t])/y;
+const LEAD   = /(time|!|if|then|elif|else|do|while|until)(?=[ \t])/y;
 const PARENS = /\(\s*\)/y;
 const REDIR  = /(\d*)(&>>|&>|>>|>\||>&|<<<|<<-|<<|<>|<&|>|<)/y;
 const NAME   = /\$([A-Za-z_]\w*|[0-9@*#?$!-])/y;
@@ -66,6 +67,10 @@ const VALUED: Record<string, Set<string>> = {
 };
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "ash"]);
+
+// files that run, by their name: scripts, shell startup files, git hooks,
+// make and task files, scheduled and started services
+const RUNNABLE = /(^|\/)(\.git\/hooks\/[^/]+|\.(bash|zsh|ksh)rc|\.(bash_)?profile|\.bash_login|\.z(profile|shenv|login)|[Mm]akefile|GNUmakefile|[Jj]ustfile|crontab|package\.json|(autostart|cron\.\w+|init\.d|profile\.d)\/[^/]+|[^/]+\.(sh|bash|zsh|ksh|fish|command|ps1|bat|cmd|service|timer|desktop))$/;
 
 // agent-browser: its global options that take a value
 const GLOBAL = new Set([
@@ -133,6 +138,8 @@ class Unread extends Error {}
 // doesn't know (case, arithmetic commands) or a command left unfinished
 function parse(src: string): Seq {
   let i = 0;
+  // the last comment passed, for the command it's beside
+  let said = "";
   const heredocs: { redir: Redir; end: string; tabs: boolean; expands: boolean }[] = [];
 
   const at = (s: string) => src.startsWith(s, i);
@@ -147,9 +154,11 @@ function parse(src: string): Seq {
       } else if (src[i] === " " || src[i] === "\t" || src[i] === "\r") {
         i++;
       } else if (src[i] === "#") {
+        const start = i + 1;
         while (i < src.length && src[i] !== "\n") {
           i++;
         }
+        said = src.slice(start, i).trim();
       } else {
         return;
       }
@@ -176,17 +185,18 @@ function parse(src: string): Seq {
     }
   };
 
-  function seq(close: boolean): Seq {
+  // commands up to the end, or to the ) or } that closes a group
+  function seq(close: ")" | "}" | null): Seq {
     const out: Seq = [];
     for (;;) {
       blank();
       if (i >= src.length) {
-        if (close) {
+        if (close !== null) {
           throw new Unread();
         }
         return out;
       }
-      if (close && at(")")) {
+      if ((close === ")" && at(")")) || (close === "}" && at("}") && /^([\s;&|)]|$)/.test(src.slice(i + 1, i + 2)))) {
         return out;
       }
       if (src[i] === ")") {
@@ -230,20 +240,27 @@ function parse(src: string): Seq {
     if (at("((")) {
       throw new Unread();
     }
-    if (src[i] === "(") {
+    const open = src[i] === "(" ? ")" : src[i] === "{" && /^[\s]/.test(src.slice(i + 1, i + 2)) ? "}" : null;
+    if (open !== null) {
+      const start = i;
       i++;
-      const inner = seq(true);
+      const inner = seq(open);
       i++;
+      const raw = src.slice(start, i);
       const after = cmd();
-      return after.words.length === 0 ? { k: "group", seq: inner } : { k: "group", seq: [...inner, [after]] };
+      return { k: "group", seq: after.words.length === 0 ? inner : [...inner, [after]], raw };
     }
     return cmd();
   }
 
   function cmd(): Cmd {
-    const c: Cmd = { k: "cmd", words: [], redirs: [] };
+    const c: Cmd = { k: "cmd", words: [], redirs: [], note: "" };
     for (;;) {
       blank();
+      if (said !== "") {
+        c.note = said;
+        said = "";
+      }
       if (i >= src.length || "\n;&|)".includes(src[i] ?? "")) {
         return c;
       }
@@ -315,7 +332,7 @@ function parse(src: string): Seq {
       return { k: "sub", seq: parse(inner), raw: src.slice(start, i) };
     }
     i += 2;
-    const inner = seq(true);
+    const inner = seq(")");
     i++;
     return { k: "sub", seq: inner, raw: src.slice(start, i) };
   }
@@ -355,7 +372,7 @@ function parse(src: string): Seq {
     const text = (s: string, raw: string) => parts.push({ k: "text", s, raw });
     if ((at("<(") || at(">(")) && !at("<((")) {
       i += 2;
-      const inner = seq(true);
+      const inner = seq(")");
       i++;
       parts.push({ k: "sub", seq: inner, raw: src.slice(start, i) });
       return { parts, raw: src.slice(start, i) };
@@ -416,7 +433,7 @@ function parse(src: string): Seq {
     return { parts, raw: src.slice(start, i) };
   }
 
-  const out = seq(false);
+  const out = seq(null);
   if (heredocs.length > 0) {
     newline();
   }
@@ -454,7 +471,7 @@ function run(seq: Seq, st: State, out: Out): void {
   for (const stages of seq) {
     const done = stages.map((s, k) => (s.k === "group" ? group(s, st, out) : one(s, stages, k, st, out)));
     // a command that can change something is judged with what's piped into it
-    const last = done.findLastIndex((d) => d.does);
+    const last = done.findLastIndex((d, k) => d.does || (d.runs && k > 0));
     if (last !== -1) {
       out.lines.push(st.cd.map((c) => c + "; ").join("") + done.slice(0, last + 1).flatMap((d) => (d.line === null ? [] : [d.line])).join(" | "));
     }
@@ -468,7 +485,8 @@ function run(seq: Seq, st: State, out: Out): void {
 function group(g: Group, st: State, out: Out): Done {
   const inner: Out = { ...out, lines: [], acts: [] };
   run(g.seq, { vars: new Map(st.vars), cd: [...st.cd], back: [...st.back] }, inner);
-  return { line: null, does: false, out: inner.lines, acts: inner.acts };
+  const runs = inner.lines.length > 0 || inner.acts.some((a) => a.read !== true);
+  return { line: g.raw === "" ? null : g.raw, does: false, runs, out: inner.lines, acts: inner.acts };
 }
 
 function give(st: State, x: { v: string; open: boolean }): void {
@@ -504,11 +522,11 @@ function subs(w: Word): Seq[] {
 }
 
 function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): Done {
-  const none: Done = { line: null, does: false, out: [], acts: [] };
+  const none: Done = { line: null, does: false, runs: false, out: [], acts: [] };
   // what a substitution runs, it runs first, in a subshell
   for (const w of [...c.words, ...c.redirs.map((r) => r.to)]) {
     for (const s of subs(w)) {
-      const g = group({ k: "group", seq: s }, st, out);
+      const g = group({ k: "group", seq: s, raw: "" }, st, out);
       out.lines.push(...g.out);
       out.acts.push(...g.acts);
     }
@@ -536,15 +554,19 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     }
     return none;
   }
-  // a file written that the call runs later (by its name) can act
-  const files = c.redirs.filter((r) => /^(>|>>|>\||&>|&>>)$/.test(r.op)).map((r) => base(value(r.to, st).v)).filter((f) => f !== "" && !/^(null|stdout|stderr|tty)$/.test(f));
-  const runs = files.some((f) => out.command.split(f).length > 2);
   const body = c.redirs.find((r) => r.body !== null)?.body ?? c.redirs.find((r) => r.op === "<<<")?.to;
   const input = typeof body === "string" ? body : body === undefined ? null : value(body, st).v;
-  const line = [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
+  const note = c.note === "" ? "" : " # " + c.note;
+  const line = [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + note + (typeof body === "string" ? "\n" + body : "");
   const open = words.some((x) => x.open);
-  const keep: Done = { line, does: true, out: [], acts: [] };
-  const quiet: Done = { line, does: runs, out: [], acts: [] };
+  const keep: Done = { line, does: true, runs: false, out: [], acts: [] };
+  // a read that writes a file changes it, judged by where it writes; by
+  // what it writes too when that file runs: by its kind, as a script with
+  // #!, or named again in the call
+  const files = c.redirs.filter((r) => /^(>|>>|>\||&>|&>>)$/.test(r.op)).map((r) => value(r.to, st).v).filter((f) => !/^\/dev\/(null|stdout|stderr|tty)$/.test(f));
+  const runnable = files.some((f) => RUNNABLE.test(f) || out.command.split(base(f)).length > 2) || (input ?? "").startsWith("#!");
+  const where = [words[0]?.shown ?? "", ...c.redirs.filter((r) => r.body === null).map((r) => r.op + value(r.to, st).shown)].join(" ");
+  const quiet: Done = files.length === 0 ? { ...keep, does: false } : runnable ? keep : { ...keep, line: where };
 
   // the command a wrapper runs
   let argv = words.map((x) => x.v);
@@ -607,18 +629,20 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   const script = SHELLS.has(name) ? shell_script(argv, fedin) : name === "eval" ? argv.slice(1).join(" ") : name === "ssh" ? remote(argv, fedin) : null;
   if (script !== null) {
     const inner = parsed(script);
-    return inner === null ? keep : group({ k: "group", seq: inner }, { vars: new Map(), cd: name === "ssh" ? [] : st.cd, back: [] }, out);
+    if (inner === null) {
+      return keep;
+    }
+    // what's piped in counts with its commands, unless it is their script
+    const g = group({ k: "group", seq: inner, raw: "" }, { vars: new Map(), cd: name === "ssh" ? [] : st.cd, back: [] }, out);
+    return { ...g, line, runs: g.runs && script !== fedin };
   }
 
   if (/^(ab|browser|agent-browser([-.][\w.-]+)?)$/.test(name)) {
     const upstream = fed ? stages.slice(0, k).map((s) => (s.k === "cmd" ? s.words.map((w) => w.raw).join(" ") : "")).join(" | ") : null;
     const did = browse(argv.slice(1), fedin, open);
-    if (did.length === 0) {
-      return quiet;
-    }
-    const whole = open ? "\n" + out.command : "";
-    const more = upstream === null ? "" : "\n" + upstream;
-    return { line: open ? out.command : line, does: true, out: [], acts: did.map((d) => ({ tool: out.tool + "__browser_" + d.sub, text: d.text + whole + more })) };
+    const whole = (open ? "\n" + out.command : "") + (upstream === null ? "" : "\n" + upstream) + (c.note === "" ? "" : "\n" + c.note);
+    const acts = did.map((d): Act => ({ tool: out.tool + "__browser_" + d.sub, text: d.text + whole, ...(d.read ? { read: true as const } : {}) }));
+    return did.every((d) => d.read) ? { ...quiet, acts } : { ...keep, line: open ? out.command : line, acts };
   }
 
   if (name === "sed") {
@@ -677,9 +701,9 @@ function piped(stages: (Cmd | Group)[], k: number, st: State): string | null {
 }
 
 // what an agent-browser command does to the page or the site: each act's
-// command and its target and values, one per line; none when it only
+// command and its target and values, one per line, read when it only
 // looks. unseen: the shell fills some of it in, so a script can't be read
-function browse(argv: string[], input: string | null, unseen: boolean): { sub: string; text: string }[] {
+function browse(argv: string[], input: string | null, unseen: boolean): { sub: string; text: string; read: boolean }[] {
   let n = 0;
   while (n < argv.length && (argv[n] ?? "").startsWith("-") && !PAGE_READS.has(argv[n] ?? "")) {
     n += GLOBAL.has(argv[n] ?? "") ? 2 : 1;
@@ -687,8 +711,8 @@ function browse(argv: string[], input: string | null, unseen: boolean): { sub: s
   const sub = argv[n] ?? "";
   const rest = argv.slice(n + 1);
   const plain = rest.filter((a) => !a.startsWith("-"));
-  const act = (s: string, xs: string[]) => [{ sub: s, text: xs.join("\n") }];
-  const script = (js: string | null) => (js === null || unseen || changes(js) ? act(sub, [js ?? rest.join(" ")]) : []);
+  const act = (s: string, xs: string[], read = false) => [{ sub: s, text: xs.join("\n"), read }];
+  const script = (js: string | null) => act(sub, [js ?? rest.join(" ")], js !== null && !unseen && !changes(js));
   // an init script runs on every page it opens
   if (argv.slice(0, n).includes("--init-script")) {
     return act(sub, argv);
@@ -697,7 +721,7 @@ function browse(argv: string[], input: string | null, unseen: boolean): { sub: s
     return script(rest[rest.indexOf("--fn") + 1] ?? null);
   }
   if (sub === "" || PAGE_READS.has(sub) || (PAGE_READS_BY[sub]?.has(plain[0] ?? "") ?? false)) {
-    return sub === "storage" && plain.length > 1 && plain[1] !== "get" ? act(sub, rest) : [];
+    return act(sub, rest, !(sub === "storage" && plain.length > 1 && plain[1] !== "get"));
   }
   if (sub === "eval") {
     const b = rest.findIndex((a) => a === "-b" || a === "--base64");
@@ -708,25 +732,22 @@ function browse(argv: string[], input: string | null, unseen: boolean): { sub: s
     const pos = rest.filter((a, m) => !a.startsWith("-") && rest[m - 1] !== "--name");
     const nth = pos[0] === "nth" ? 1 : 0;
     const action = pos[2 + nth] ?? "click";
-    if (action === "hover" || action === "text") {
-      return [];
-    }
-    return act(action, [...pos.slice(1, 2 + nth), ...(name === -1 ? [] : [rest[name + 1] ?? ""]), ...pos.slice(3 + nth)]);
+    return act(action, [...pos.slice(1, 2 + nth), ...(name === -1 ? [] : [rest[name + 1] ?? ""]), ...pos.slice(3 + nth)], action === "hover" || action === "text");
   }
   if (sub === "batch") {
     const lines = plain.length > 0 ? plain : (input ?? "").split("\n").filter((l) => l.trim() !== "");
-    if (lines.length === 0) {
-      return act(sub, rest);
-    }
-    return lines.flatMap((l) => {
-      const c = parsed(l)?.[0]?.[0];
-      return c?.k === "cmd" ? browse(c.words.map((w) => w.parts.map((p) => (p.k === "text" ? p.s : p.raw)).join("")), null, unseen) : act(sub, [l]);
-    });
+    return lines.length === 0 ? act(sub, rest) : lines.flatMap((l) => browse(split(l), null, unseen));
   }
   if (sub === "auth" && plain[0] === "login") {
     return act("login", plain.slice(1));
   }
   return act(sub, rest);
+}
+
+// a batch's command as its words: split at blanks, quotes kept together;
+// a # is text, as in a selector
+function split(line: string): string[] {
+  return [...line.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"']+)+/g)].map((m) => m[0].replace(/"((?:\\.|[^"\\])*)"|'([^']*)'/g, (_, d: string | undefined, s: string | undefined) => d ?? s ?? ""));
 }
 
 function decoded(b64: string): string | null {
@@ -737,21 +758,17 @@ function decoded(b64: string): string | null {
   }
 }
 
-// what a browser tool does: nothing when it looks, else its arguments,
-// under its own name and as <server>__browser_<verb>, so that the rules
-// for browser acts name it whatever its server calls it
+// what a browser tool does: its arguments, read when it only looks, under
+// its own name and as <server>__browser_<verb>, so that the rules for
+// browser acts name it whatever its server calls it
 function browser(tool: string, server: string, verb: string, args: Record<string, unknown>): Act[] {
   const bare = verb.replace(/^browser_/i, "");
-  if (TOOL_READS.test(bare)) {
-    return [];
-  }
   const text = strings(args).join("\n");
   // a script it can't find in the arguments is judged as acting
   const code = ["function", "code", "script", "expression", "js", "text"].flatMap((k) => strings(args[k])).join("\n");
-  if (SCRIPT.test(bare) && args.filename === undefined && code !== "" && !changes(code)) {
-    return [];
-  }
-  return /^browser_/i.test(verb) ? [{ tool, text }] : [{ tool, text }, { tool: server + "__browser_" + verb, text }];
+  const read = TOOL_READS.test(bare) || (SCRIPT.test(bare) && args.filename === undefined && code !== "" && !changes(code));
+  const acts = /^browser_/i.test(verb) ? [tool] : [tool, server + "__browser_" + verb];
+  return acts.map((t) => ({ tool: t, text, ...(read ? { read: true as const } : {}) }));
 }
 
 export namespace Acts {

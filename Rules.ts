@@ -24,7 +24,7 @@ const READS   = "!*__get*, !*__*_get*, !*__list*, !*__*_list*, !*__read*, !*__*_
 // a send button's whole label, as a line or a quoted value; buy and login
 // words anywhere. Bun's String.raw escapes letters past ASCII, so those
 // are in plain strings
-const SENDS = String.raw`(^|\n|["'=>])\s*((the|o)\s+)?(send|send now|send message|send email|reply|reply all|forward|enviar|enviar agora|enviar mensagem|responder|responder a todos|encaminhar)\s*(button|` + "botão|botao" + String.raw`)?\s*($|\n|["'\]<])`;
+const SENDS = String.raw`(^|\n|["'=>])\s*((the|o)\s+)?(send|send now|send(\s+(the|a|this))?\s+(message|email|reply)|reply|reply all|forward|enviar|enviar agora|enviar(\s+a)?\s+mensagem|responder|responder a todos|encaminhar)\s*(button|` + "botão|botao" + String.raw`)?\s*($|\n|["'\]<])`;
 const PAYS  = String.raw`checkout|check[ _-]out\b|place[ _-](your[ _-])?order|\bbuy\b|\bpay\b|buy[ _-]now|pay[ _-]now|purchase|payment|card[ _-]?number|\bcvc\b|\bcvv\b|complete[ _-](your[ _-])?(order|purchase)|confirm[ _-](your[ _-])?(order|purchase|payment)|finalizar[ _-]((a|o)[ _-])?(compra|pedido)|\bcomprar\b|fechar[ _-]pedido|\bpagar\b|confirmar[ _-]((a|o)[ _-])?(compra|pedido|pagamento)|` + "n[uú]mero[ _-]do[ _-]cart[aã]o|c[oó]digo[ _-]de[ _-]seguran[cç]a";
 const LOGS  = String.raw`password|passwd|passcode|\bsenha\b|credential|\b(sign|log)[ _-]?in\b|\bentrar\b|fazer[ _-]login|/auth\b|oauth|\b2fa\b|one[ -]time[ -]code|verification[ -]code|` + "c[oó]digo[ _-]de[ _-](verifica[cç][aã]o|acesso)" + String.raw`|\botp\b`;
 
@@ -57,7 +57,7 @@ export namespace Rules {
     }
     const out: Rule[] = [];
     for (const [k, r] of x.entries()) {
-      const [what, tools, args, reads] = rec(r) ? [r.what, r.tools, r.args ?? "", r.reads ?? false] : [];
+      const [what, tools, args, reads] = rec(r) ? [r.what, r.tools, r.args ?? "", r.reads === undefined ? false : r.reads] : [];
       const line = (t: unknown): t is string => typeof t === "string" && t.length <= TEXT && !/[\x00-\x1f\x7f]/.test(t);
       if (!line(what) || what.trim() === "" || !line(tools) || globs(tools).length === 0 || !line(args)) {
         return "Rule " + (k + 1) + " needs what it is, the tools it's for, and the arguments, if any, on one line each";
@@ -69,7 +69,7 @@ export namespace Rules {
       if (why !== null) {
         return "Rule " + (k + 1) + "'s arguments are no regular expression: " + why;
       }
-      out.push({ what: what.trim(), tools: tools.trim(), args: args.trim(), ...(reads ? { reads: true as const } : {}) });
+      out.push({ what: what.trim(), tools: tools.trim(), args: args.trim(), ...(reads && args.trim() !== "" ? { reads: true as const } : {}) });
     }
     return out;
   }
@@ -113,12 +113,13 @@ export namespace Rules {
 
   // the first rule that names the call's tool, or one an act of it stands
   // for, and, if it has arguments, an act of that tool they match (a rule
-  // that reads: the call's own arguments, all of them)
+  // that reads: also what only looks, and all of the call's own arguments)
   export function match(rules: Rule[], tool: string, args: Record<string, unknown>, scratch: string | null): Rule | null {
-    const acts = Acts.of(tool, args).map((a) => ({ tool: a.tool, text: seen(a.text, scratch) }));
-    const all = [{ tool, text: seen(Acts.all(args), scratch) }];
-    const tools = [tool, ...acts.map((a) => a.tool)];
-    return rules.find((r) => (r.args === "" ? tools.some((t) => named(r.tools, t)) : (r.reads === true ? all : acts).some((a) => named(r.tools, a.tool) && new RegExp(r.args, "i").test(a.text)))) ?? null;
+    const acts = Acts.of(tool, args).map((a) => ({ ...a, text: seen(a.text, scratch) }));
+    const done = acts.filter((a) => a.read !== true);
+    const all = [{ tool, text: seen(Acts.all(args), scratch) }, ...acts];
+    const tools = [tool, ...done.map((a) => a.tool)];
+    return rules.find((r) => (r.args === "" ? tools.some((t) => named(r.tools, t)) : (r.reads === true ? all : done).some((a) => named(r.tools, a.tool) && new RegExp(r.args, "i").test(a.text)))) ?? null;
   }
 
   // the rule a call of Montroop's tools matches, its arguments read with the
