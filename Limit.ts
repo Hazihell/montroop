@@ -21,6 +21,10 @@ const POLL = 300e3;
 
 const LIMITS = new Map<string, number>();
 
+// what this process changed in LIMITS since it was given them, if it
+// keeps track (a holder's; null: lifted)
+const MOVED: { on: boolean; limits: Map<string, number | null> } = { on: false, limits: new Map() };
+
 const PARKED = new Set<{ vendor: Vendor; poke: () => void }>();
 
 const USAGE: Partial<Record<Vendor, () => Promise<boolean | null>>> = { "openai-sub": () => ChatGPT.clear() };
@@ -112,6 +116,31 @@ export namespace Limit {
     } else {
       LIMITS.delete(key);
     }
+    if (MOVED.on) {
+      MOVED.limits.set(key, LIMITS.get(key) ?? null);
+    }
+  }
+
+  // the accounts known limited, till when, for a holder to start with
+  export function shared(): Array<[string, number | null]> {
+    return [...LIMITS];
+  }
+
+  // what another process knew or changed, taken in; track: this one keeps
+  // track of its own changes from now on (changed)
+  export function share(limits: Array<[string, number | null]>, track: boolean): void {
+    for (const [key, until] of limits) {
+      if (until === null) {
+        LIMITS.delete(key);
+      } else {
+        LIMITS.set(key, until);
+      }
+    }
+    MOVED.on ||= track;
+  }
+
+  export function changed(): Array<[string, number | null]> {
+    return [...MOVED.limits];
   }
 
   function under(keys: string[]): number | null {

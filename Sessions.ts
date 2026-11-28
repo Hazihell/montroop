@@ -161,7 +161,7 @@ export namespace Sessions {
           release(id);
         }
       };
-    }, welcome, gone, call, took: (_, c) => Session.took(c), scratch: () => Tools.scratch(tools) });
+    }, welcome, gone, call, took: (_, c) => Session.took(c), scratch: () => Tools.scratch(tools), mine: () => true });
     Session.unsent().forEach(deliver);
     for (const s of Session.list(null)) {
       if (LIVE.includes(s.status)) {

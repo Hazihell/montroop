@@ -25,6 +25,7 @@ type Made = {
   thinking  : boolean;
   off       : string[];
   ask       : Rule[];
+  held      : string[] | "*";
 };
 
 export type McpServer = {
@@ -131,6 +132,11 @@ export let   COMPACTOR_CONTEXT = MADE.context;
 // the MCP servers switched off in Settings, for every agent (config.json's mcp_off)
 export let   MCP_OFF    = MADE.off;
 export let   ASK        = MADE.ask;
+// temporary, while main turns move into holders one mon at a time: the
+// mons whose turns run held (Held), config.json's held, a list of mon ids
+// or "*" for all; read as each call starts, so taking a mon off rolls it
+// back from its next call. Goes once every mon runs held
+let          HELD       = MADE.held;
 
 
 export const MEDIA_MAX  = (Number(config_get("media_mb", "")) || 1024) * 2 ** 20;
@@ -369,7 +375,23 @@ export function config_make(file: Record<string, unknown>): Made {
     thinking  : config_value(file, "thinking") === "on",
     off       : items(file.mcp_off).filter((name): name is string => typeof name === "string"),
     ask       : config_ask(file.ask),
+    held      : config_held_of(file.held),
   };
+}
+
+function config_held_of(x: unknown): string[] | "*" {
+  if (x === undefined || x === "*") {
+    return x === "*" ? "*" : [];
+  }
+  if (!Array.isArray(x) || x.some((id) => typeof id !== "string")) {
+    throw new Error("config: held is \"*\" or a list of mon ids");
+  }
+  return x as string[];
+}
+
+// whether a mon's turns run held (HELD)
+export function config_held(id: string): boolean {
+  return HELD === "*" || HELD.includes(id);
 }
 
 function config_ask(x: unknown): Rule[] {
@@ -566,6 +588,7 @@ export function config_reload(): void {
   THINKING = made.thinking;
   MCP_OFF = made.off;
   ASK = made.ask;
+  HELD = made.held;
   Object.assign(KEYS, keys);
   RELOADED.forEach((f) => f());
 }

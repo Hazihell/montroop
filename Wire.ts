@@ -15,10 +15,13 @@
 // rules read; 4: a start may run a subagent, whose question tool is ask,
 // and the server pokes holders when the usage limits were reset; 5: a run
 // tells the setup of its new worktree; 6: a run asks the owner the
-// questions of its provider's own tool, and an answer gives theirs).
+// questions of its provider's own tool, and an answer gives theirs; 7: a
+// start may run a main agent's turn (Held), whose events cross whole, its
+// live text outside the outbox, and the server stops or wakes it).
 
 import type * as net from "node:net";
 import type { Out } from "./Agent.ts";
+import type { End, Event, Img, Shared } from "./AskAI.ts";
 import { get, list, rec, text_of } from "./Json.ts";
 import type { Spec } from "./Machine.ts";
 import type { Answers } from "./Question.ts";
@@ -72,13 +75,15 @@ export type Ev =
   | { k: "compacted" }
   | { k: "turn"; ok: boolean; text: string }
   | { k: "limit"; until: number }
-  | { k: "used"; tokens: number }
+  | { k: "used"; tokens: number; line?: string }
   | { k: "setup"; ok: boolean | null; text: string }
-  | { k: "end"; ok: boolean; text: string };
+  | { k: "event"; ev: Exclude<Event, { $: "Delta" }> }
+  | { k: "shared"; ai: Shared; limits: Array<[string, number | null]> }
+  | ({ k: "end" } & End);
 
 export type Told = { seq: number; at: number; ev: Ev };
 
-export const VERSION = 6;
+export const VERSION = 7;
 
 // the first version whose server runs Montroop's tools for holders
 export const TOOLS = 3;
@@ -88,25 +93,31 @@ const CLIP = 2000;
 // rules: the ask rules or the scratch folders changed; answer: the
 // owner's to a parked call (answers: to a question, by its text); say: a
 // message for the run (answer: the answer to its first question waiting,
-// if one still waits); result: what a call did, kept by the server till
-// the holder took it; poke: the owner says the usage limits were reset,
-// so a wait for one asks again
+// if one still waits; from and imgs: a main turn's, who sent it and its
+// pictures); result: what a call did, kept by the server till the holder
+// took it; poke: the owner says the usage limits were reset, so a wait for
+// one asks again; stop: a main turn is stopped; wake: a main turn's wait
+// for a busy service asks again now
 export type ToHold =
   | { $: "hello"; v: number; ack: number; rules: Rule[]; scratch: Scratch }
   | { $: "ack"; seq: number }
   | { $: "rules"; rules: Rule[]; scratch: Scratch }
   | { $: "answer"; id: string; ok: boolean; note: string; answers?: Answers }
-  | { $: "say"; id: string; text: string; answer: boolean }
+  | { $: "say"; id: string; text: string; answer: boolean; from?: string; imgs?: Img[] }
   | { $: "result"; id: string; out: Out }
-  | { $: "poke" };
+  | { $: "poke" }
+  | { $: "stop" }
+  | { $: "wake" };
 
 // call: told when made and again after each welcome till its result comes;
-// took: a result is in, the server forgets it
-type FromHold =
+// took: a result is in, the server forgets it; live: a main turn's text as
+// it comes, sent only while linked, never kept
+export type FromHold =
   | { $: "welcome"; v: number; seq: number; asks: Ask[]; questions: Asking[] }
   | ({ $: "ev" } & Told)
   | ({ $: "call" } & Calling)
-  | { $: "took"; id: string };
+  | { $: "took"; id: string }
+  | { $: "live"; ev: Extract<Event, { $: "Delta" }> };
 
 export type Outbox = { seq: number; kept: Told[] };
 

@@ -56,9 +56,11 @@ type InboxHooks<Q, M> = {
   again  : (q: Q) => boolean;
 };
 
+// asker: what makes the call (AskAI.ask, or a holder's, Held)
 type CallHooks<Q, M> = {
   pick   : () => Pick;
   ask    : (run: Run<Q, M>, take: () => M[]) => Ask | null | Promise<Ask | null>;
+  asker  : (run: Run<Q, M>) => (ask: Ask, on: (ev: Event) => void) => Call;
   ended  : (run: Run<Q, M>, end: End) => boolean | Promise<boolean>;
   on     : (run: Run<Q, M>, ev: Heard) => void;
 };
@@ -84,23 +86,39 @@ export namespace Run {
     return promise;
   }
 
-  async function loop<Q, M>(run: Run<Q, M>): Promise<void> {
+  // a run whose call a server before this one started, still running
+  // (Held): its loop goes on from that call, made by made
+  export function adopt<Q, M>(run: Run<Q, M>, made: (on: (ev: Event) => void) => Call): void {
+    if (!run.busy) {
+      run.going = loop(run, made);
+    }
+  }
+
+  async function loop<Q, M>(run: Run<Q, M>, adopted: ((on: (ev: Event) => void) => Call) | null = null): Promise<void> {
     const kind = run.kind;
     run.busy = true;
     run.halt = new AbortController();
     let again = false;
     try {
-      await logs(run);
+      if (adopted === null) {
+        await logs(run);
+      }
       kind.begin(run);
-      for (let go = true; go && run.wait.length > 0; ) {
-        const asked = kind.ask(run, () => run.wait.splice(0));
-        const ask = asked instanceof Promise ? await asked : asked;
-        if (ask === null || run.halt.signal.aborted) {
-          break;
-        }
+      for (let go = true; go && (adopted !== null || run.wait.length > 0); ) {
         let live = true;
-        const steer: Steer = { pending: () => live && run.queue.length > 0, take: () => (live ? steers(run) : Promise.resolve([])), taken: [] };
-        const call = (run.call = AskAI.ask({ ...ask, steer }, (ev) => heard(run, ev)));
+        let call: Call;
+        if (adopted !== null) {
+          call = run.call = adopted((ev) => heard(run, ev));
+          adopted = null;
+        } else {
+          const asked = kind.ask(run, () => run.wait.splice(0));
+          const ask = asked instanceof Promise ? await asked : asked;
+          if (ask === null || run.halt.signal.aborted) {
+            break;
+          }
+          const steer: Steer = { pending: () => live && run.queue.length > 0, take: () => (live ? steers(run) : Promise.resolve([])), taken: [] };
+          call = run.call = kind.asker(run)({ ...ask, steer }, (ev) => heard(run, ev));
+        }
         kind.change();
         const end = await call.done;
         live = false;
@@ -177,6 +195,19 @@ export namespace Run {
       safe(run, () => run.kind.queued(run));
     }
     return says;
+  }
+
+  // the first message queued that match picks, logged as taken by the
+  // running call: a holder's call took it (Held); whether one was
+  export async function hear<Q, M>(run: Run<Q, M>, match: (q: Q) => boolean): Promise<boolean> {
+    const k = run.queue.findIndex((x) => match(x.q));
+    if (k < 0) {
+      return false;
+    }
+    const [x] = run.queue.splice(k, 1);
+    const msg = await log(run, x, true);
+    safe(run, () => run.kind.queued(run));
+    return msg !== null;
   }
 
   async function log<Q, M>(run: Run<Q, M>, { q, done }: Queued<Q>, taken: boolean): Promise<M | null> {

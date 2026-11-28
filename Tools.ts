@@ -188,6 +188,11 @@ const KIT: Spec[] = TOOLS.map((t) => {
 });
 // the devices' tools that change a file
 const EDITS = ["write", "edit"];
+// Montroop's own tools that only read, run again after a restart cut them
+const READS = [...OWN.map((t) => t.name), "schedules"];
+// what a call a restart cut gets, when running it again could do twice
+// what it did
+const UNKNOWN: Out = { text: "The server restarted during this call, so whether it ran is unknown: check before calling it again.", fail: true };
 const SKILL: Spec = spec("skill", "Load a skill listed under Skills: its SKILL.md, with the folder its other files are in on that device (read or run them there with your other tools).", { ...DEVICE, name: STR }, ["device", "name"]);
 
 export namespace Tools {
@@ -538,6 +543,20 @@ export namespace Tools {
     return [...own.map((t) => ({ ...t, device: null })), ...mcp.filter((t) => t.name.length <= NAME_MOST - HELD.length)];
   }
 
+  // Montroop's tools a main turn of who's is offered in a holder (Held),
+  // each with the device it runs on, as the endpoint lists them (answer):
+  // its own, then the devices' MCP tools (all of them: the holder leaves out
+  // those too long for its caller's prefix); and the notes the listing
+  // gives, for prefix, each told once
+  export async function turn_kit(tools: Tools, who: string, prefix: string): Promise<{ kit: Kit[]; notes: string[] }> {
+    const held = Tools.held(tools, who);
+    const all = await Mcp.list(tools.mcp, held);
+    const theirs = all.filter((t) => t.name.length <= NAME_MOST - prefix.length);
+    const short = Tools.shortened(tools, who, all.filter((t) => !theirs.includes(t)).map((t) => t.name), prefix);
+    const kit = [...Tools.listed(tools, who).map((t) => ({ ...t, device: null })), ...all.map((t) => ({ ...t, device: Mcp.find(held, t.name)?.conf.device ?? null }))];
+    return { kit, notes: [...Mcp.heard(tools.mcp, Tools.off(tools), who), ...short] };
+  }
+
   // each open device's scratch folder
   export function scratch(tools: Tools): Scratch {
     return Object.fromEntries(Tools.opened(tools).flatMap(([name, d]) => {
@@ -547,27 +566,29 @@ export namespace Tools {
   }
 
   // a subagent's call (who: its agent), gated in its holder already:
-  // one of the tools kit offers. again: a server before this one started
-  // it: a device's job is found again by its id (id: the call's), the
-  // memory's tools run again, and an MCP tool's outcome is unknown. Its
-  // holder outlives the server, so a call soon after the server started
-  // waits a while for its device to be back
-  export async function held_call(tools: Tools, who: string, name: string, args: Record<string, unknown>, id: string, again: boolean, signal: AbortSignal): Promise<Out> {
-    if (name === SKILL.name || KIT.some((t) => t.name === name)) {
+  // one of the tools kit offers; main: a main turn's (Held), one of all its
+  // agent's tools. again: a server before this one started it: a device's
+  // job is found again by its id (id: the call's), the tools that only read
+  // run again, and the outcome of any other is unknown. Its holder outlives
+  // the server, so a call soon after the server started waits a while for
+  // its device to be back
+  export async function held_call(tools: Tools, who: string, name: string, args: Record<string, unknown>, id: string, again: boolean, signal: AbortSignal, main = false): Promise<Out> {
+    const device = name === SKILL.name || KIT.some((t) => t.name === name);
+    if (device) {
       const { device } = job_of(who, name, args);
       while (!Tools.live(tools.devices.get(device)) && Date.now() - tools.since < GRACE && !signal.aborted) {
         await Bun.sleep(100);
       }
     }
-    if (Tools.list(true).some((t) => t.name === name)) {
-      return await Tools.call(tools, who, name, args, signal, id);
+    if ((main ? Tools.listed(tools, who) : Tools.list(true)).some((t) => t.name === name)) {
+      return again && !device && !READS.includes(name) ? UNKNOWN : await Tools.call(tools, who, name, args, signal, id);
     }
     const mcp = Mcp.find(Tools.held(tools, who), name);
     if (mcp === null) {
       return { text: "No tool " + name + ".", fail: true };
     }
     if (again) {
-      return { text: "The server restarted during this call, so whether it ran is unknown: check before calling it again.", fail: true };
+      return UNKNOWN;
     }
     Mcp.used(tools.mcp);
     return await Mcp.call(tools.mcp, mcp, name, args, signal);

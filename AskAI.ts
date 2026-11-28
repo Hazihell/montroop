@@ -43,6 +43,7 @@ export type Ask = Pick & {
   limits?   : number;
   who?      : string;
   account?  : string;
+  cached?   : (line: string, tokens: number) => void;
 };
 
 type Prefix = { warm_until: number; writing: Promise<void> | null };
@@ -58,13 +59,15 @@ export type Parked = { until: number; known: boolean; vendor: Vendor };
 
 export type Again = { why: string; until: number; limit: boolean };
 
+// key: a held call's (Held), what the memory message it makes is known
+// by, so a replay after a restart doesn't log it twice
 export type Event =
   | { $: "Delta"; kind: Kind; text: string; fresh?: boolean }
-  | { $: "Entry"; kind: Kind; text: string; of?: string; queued?: boolean }
+  | { $: "Entry"; kind: Kind; text: string; of?: string; queued?: boolean; key?: string }
   | { $: "Start"; of: string }
   | { $: "Limit"; limit: Parked | null }
   | { $: "Again"; again: Again | null }
-  | { $: "Run"; run: Pick; from: Pick | null; why: string };
+  | { $: "Run"; run: Pick; from: Pick | null; why: string; key?: string };
 
 export type End = {
   ok     : boolean;
@@ -78,7 +81,13 @@ export type End = {
   long?  : boolean;
   limits?: number;
   vendor?: Vendor;
+  gone?  : boolean;
 };
+
+// the per-process state a call reads and changes, as a held call's holder
+// is given it and gives back what it changed (null: deleted): models down
+// for a while, and the view ends a Claude call marked
+export type Shared = { down: Array<[string, { until: number; why: string } | null]>; views: Array<[string, number]> };
 
 export type Try = {
   wake : () => void;
@@ -119,6 +128,10 @@ const UNLED: Flight = { begun: () => {}, end: () => {} };
 const COOL = 60e3;
 
 const DOWN = new Map<string, { until: number; why: string }>();
+
+// what this process changed in DOWN and VIEWS since it was given them, if
+// it keeps track (a holder's)
+const MOVED: { on: boolean; down: Map<string, { until: number; why: string } | null>; views: Map<string, number> } = { on: false, down: new Map(), views: new Map() };
 
 export namespace AskAI {
 
@@ -292,6 +305,35 @@ export namespace AskAI {
     } else {
       DOWN.delete(key);
     }
+    if (MOVED.on) {
+      MOVED.down.set(key, DOWN.get(key) ?? null);
+    }
+  }
+
+  // this process's DOWN and VIEWS, for a holder to start with
+  export function shared(): Shared {
+    return { down: [...DOWN], views: [...VIEWS] };
+  }
+
+  // what another process had or changed, taken in; track: this one keeps
+  // track of its own changes from now on (changed)
+  export function share(s: Shared, track: boolean): void {
+    for (const [key, v] of s.down) {
+      if (v === null) {
+        DOWN.delete(key);
+      } else {
+        DOWN.set(key, v);
+      }
+    }
+    for (const [key, until] of s.views) {
+      VIEWS.set(key, Math.max(until, VIEWS.get(key) ?? 0));
+    }
+    MOVED.on ||= track;
+  }
+
+  // what this process changed since it was given its state
+  export function changed(): Shared {
+    return { down: [...MOVED.down], views: [...MOVED.views] };
   }
 
   // a claude-sub model is down for one Claude account (ClaudeSub.account)
@@ -323,6 +365,9 @@ export namespace AskAI {
     const mark = back < 0 ? last : Math.min(last, back + REACH - 1);
     if (mark >= 0) {
       VIEWS.set(keys[mark], now + TTL[ask.vendor]);
+      if (MOVED.on) {
+        MOVED.views.set(keys[mark], now + TTL[ask.vendor]);
+      }
     }
     return mark === last ? ask.blocks : ask.blocks.map((b, k) => (k === mark || k === last ? { ...b, mark: k === mark } : b));
   }
