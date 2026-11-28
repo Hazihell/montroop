@@ -27,17 +27,20 @@ type Seq = (Cmd | Group)[][];
 // command itself, not left to the shell to fill in
 type Var = { shown: string; known: boolean };
 
-// files: what the call wrote to each file, null where it changed one in a way
-// that can't be read; fetched: those it downloaded
-type State = { vars: Map<string, Var>; cd: string[]; back: string[]; files: Map<string, string | null>; fetched: Set<string> };
+// cd: the cds that lead to where the commands run, one when that place is
+// known; files: what the call wrote to each file, by its path from where
+// the call runs, null where it changed one in a way that can't be read;
+// far: the commands run on another computer
+type State = { vars: Map<string, Var>; cd: string[]; back: string[]; files: Map<string, string | null>; far: boolean };
 
 // what one command in a pipeline does: line, as it's judged; does: it can
 // change something; out, lines of the commands it runs in turn (bash -c,
-// a subshell), and runs: some of those can, so what's piped into it counts
-type Done = { line: string | null; does: boolean; runs: boolean; out: string[]; acts: Act[] };
+// a subshell), and runs: some of those can, so what's piped into it counts;
+// far: it runs what it's given on another computer
+type Done = { line: string | null; does: boolean; runs: boolean; out: string[]; acts: Act[]; far?: true };
 
 // words before a command that only lead into it, as a subshell may follow
-const LEAD   = /(time|!|if|then|elif|else|do|while|until)(?=[ \t])/y;
+const LEAD   = /(time([ \t]+-p)?|!|if|then|elif|else|do|while|until)(?=[ \t])/y;
 const PARENS = /\(\s*\)/y;
 const REDIR  = /(\d*)(&>>|&>|>>|>\||>&|<<<|<<-|<<|<>|<&|>|<)/y;
 const NAME   = /\$([A-Za-z_]\w*|[0-9@*#?$!-])/y;
@@ -54,7 +57,7 @@ const QUIET = new Set([
 ]);
 
 // commands that run the rest of their words as a command
-const WRAPS = new Set(["sudo", "doas", "env", "nohup", "exec", "command", "builtin", "setsid", "unbuffer", "stdbuf", "nice", "ionice", "timeout", "xargs", "npx", "bunx"]);
+const WRAPS = new Set(["sudo", "doas", "pkexec", "run0", "env", "nohup", "exec", "command", "builtin", "setsid", "unbuffer", "stdbuf", "nice", "ionice", "timeout", "xargs", "npx", "bunx"]);
 
 // a wrapper's options that take a value
 const VALUED: Record<string, Set<string>> = {
@@ -70,12 +73,56 @@ const VALUED: Record<string, Set<string>> = {
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "ash"]);
 
-const DOWNLOADS = new Set(["curl", "wget", "aria2c", "fetch", "iwr", "irm", "Invoke-WebRequest", "Invoke-RestMethod"]);
+// commands that move where the commands after them run
+const MOVES = new Set(["cd", "pushd", "popd", "chdir", "Set-Location", "sl"]);
 
-const INTERPRETERS = /^(python[\d.]*|perl|ruby|node|php|bun|deno)$/;
+// commands that give variables
+const DECLARES = new Set(["export", "declare", "local", "readonly", "typeset"]);
 
-// git's and gh's options given a message, a title, a body or notes
-const MESSAGE = /^(-[a-zA-Z]*m|--message|-t|--title|-b|--body|--notes)$/;
+// commands that run the rest of their words in a local container (compose
+// ones by a compose file); the options before exec, run or create that
+// take a value as the next word; those after it that don't: any other
+// takes the next word, unless it's an option
+const CONTAINERS = new Set(["docker", "podman", "nerdctl", "docker-compose", "podman-compose"]);
+const GLOBAL_VALUED = /^(-H|-c|--host|--context|--url|--connection|-f|--file|-p|--project-name|--env-file|--project-directory|--profile|--ansi|--progress|--parallel|-l|--log-level|--config|--tlscacert|--tlscert|--tlskey)$/;
+const RUN_FLAGS = /^(-[dirtPqT]+|--(rm|privileged|init|read-only|tty|interactive|detach|sig-proxy|no-healthcheck|oom-kill-disable|publish-all|quiet|no-deps|service-ports|use-aliases|remove-orphans|build|no-TTY|replace|rmi|env-host|no-hosts|http-proxy|read-only-tmpfs|passwd|tls-verify|disable-content-trust|quiet-pull|latest))$/;
+
+const ABSOLUTE = /^(\/|~(\/|$)|\$HOME\b|\$\{HOME\}|\$env:|[A-Za-z]:[\\/])/;
+
+// ssh's options that are flags, and those that take a value
+const SSH_FLAGS  = "46AaCfGgKkMNnqsTtVvXxYy";
+const SSH_VALUED = "bBcDEeFIiJLlmOoPpQRSWw";
+
+// a container daemon or context of this computer's
+const LOCAL_DAEMON = /^(unix|npipe):\/\/|^(default|desktop-linux|colima|orbstack|rancher-desktop|podman-machine-default(-root)?)$/;
+
+// a command that opens a tunnel from this computer to another, after
+// which this computer's own address is the other's
+function tunnels(name: string, argv: string[]): boolean {
+  if (/^(auto)?ssh$/.test(name)) {
+    const flags = argv.slice(1, host_at(argv, name));
+    const setting = new RegExp("^-[" + SSH_FLAGS + "]*o");
+    return flags.some((a, n) => new RegExp("^-[" + SSH_FLAGS + "]*[LD]").test(a) || /^(Local|Dynamic)Forward/i.test(setting.test(a) ? a.replace(setting, "") || flags[n + 1] || "" : ""));
+  }
+  return (/^(kubectl|oc)$/.test(name) && argv.includes("port-forward")) || /^cloud[-_]sql[-_]proxy$/.test(name) || (/^fly(ctl)?$/.test(name) && argv.includes("proxy")) || (name === "gcloud" && argv.includes("start-iap-tunnel"));
+}
+
+// a command that runs what it's given on another computer, where this
+// computer's own address is that other's
+function elsewhere(name: string, argv: string[]): boolean {
+  return (/^(kubectl|oc)$/.test(name) && argv.some((a) => a === "exec" || a === "debug")) || (name === "gcloud" && argv.includes("compute") && argv.includes("ssh")) || (/^fly(ctl)?$/.test(name) && argv.includes("ssh"));
+}
+
+// a path written out plainly: nothing quoted, escaped or filled in but home
+const PLAIN = /^(\$HOME|\$\{HOME\})?[^\s"'`\\$]*$/;
+
+// CLIs of code hosts and trackers, which send what they're given as text,
+// and the short options theirs and version control's give it by; the long
+// options any command is given text by, as a word of its own or after =
+const TELLS = new Set(["gh", "glab", "tea", "jira", "linear", "acli"]);
+const MESSAGE = /^(-[a-zA-Z]*m|-t|-b)$/;
+const TEXTS = /^--(message|title|body|notes?|comment|description|text|content)$/;
+const TEXT_IS = /^--(message|title|body|notes?|comment|description|text|content)=/;
 
 // files that run, by their name: shell scripts, shell startup files, git
 // hooks and CI workflows, make and task files, scheduled and started
@@ -369,11 +416,11 @@ function parse(src: string): Seq {
         depth += src[i] === "{" ? 1 : src[i] === "}" ? -1 : 0;
         if (depth === 0) {
           i++;
-          const inside = src.slice(start + 2, i - 1);
-          if (/\$\(|`/.test(inside)) {
+          const body = src.slice(start + 2, i - 1);
+          if (/\$\(|`/.test(body)) {
             throw new Unread();
           }
-          return { k: "var", name: /^[A-Za-z_]\w*$/.test(inside) ? inside : "", raw: src.slice(start, i) };
+          return { k: "var", name: /^[A-Za-z_]\w*$/.test(body) ? body : "", raw: src.slice(start, i) };
         }
       }
       throw new Unread();
@@ -482,11 +529,13 @@ function shell(tool: string, command: string): Act[] {
   }
   const lines: string[] = [];
   const acts: Act[] = [];
-  run(seq, { vars: new Map(), cd: [], back: [], files: new Map(), fetched: new Set() }, { tool, command, lines, acts });
+  run(seq, { vars: new Map(), cd: [], back: [], files: new Map(), far: false }, { tool, command, lines, acts, tunnel: { open: false } });
   return [...(lines.length === 0 ? [] : [{ tool, text: lines.join("\n") }]), ...acts];
 }
 
-type Out = { tool: string; command: string; lines: string[]; acts: Act[] };
+// tunnel: the call has opened one from this computer to another so far,
+// in any scope
+type Out = { tool: string; command: string; lines: string[]; acts: Act[]; tunnel: { open: boolean } };
 
 function run(seq: Seq, st: State, out: Out): void {
   for (const stages of seq) {
@@ -494,7 +543,10 @@ function run(seq: Seq, st: State, out: Out): void {
     // a command that can change something is judged with what's piped into it
     const last = done.findLastIndex((d, k) => d.does || (d.runs && k > 0));
     if (last !== -1) {
-      out.lines.push(st.cd.map((c) => c + "; ").join("") + done.slice(0, last + 1).flatMap((d) => (d.line === null ? [] : [d.line])).join(" | "));
+      const line = st.cd.map((c) => c + "; ").join("") + done.slice(0, last + 1).flatMap((d) => (d.line === null ? [] : [d.line])).join(" | ");
+      // this computer's own address, on another computer or through a
+      // tunnel to one, is that other computer
+      out.lines.push(st.far || out.tunnel.open || done.some((d) => d.far === true) ? line.replace(/\b(localhost|127\.0\.0\.1)\b/g, "remote-host") : line);
     }
     for (const d of done) {
       out.lines.push(...d.out);
@@ -527,17 +579,63 @@ function written(redirs: Redir[], st: State, out: Out, head: string, given: stri
     return null;
   }
   for (const f of files) {
-    const before = f.adds ? st.files.get(path_of(f.to)) : "";
-    st.files.set(path_of(f.to), before === undefined || before === null || given === null ? null : before + given);
+    const before = f.adds ? st.files.get(key(st, f.to)) : "";
+    keep_as(st, key(st, f.to), before === undefined || before === null || given === null ? null : before + given);
   }
   const ran = (f: string) => new RegExp(String.raw`(^|[;&|(]\s*|\n\s*|\b(bash|sh|zsh|dash|ksh|source|exec|python3?|node|bun|deno|perl|ruby|php)\s+(-\S+\s+)*|\.\s+)\S*` + base(f).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + String.raw`(\s|$|[;&|)])`).test(out.command);
   const runs = files.some((f) => RUNNABLE.test(f.to) || ran(f.to)) || (given ?? "").startsWith("#!");
-  const where = [head, ...redirs.filter((r) => r.body === null).map((r) => r.op + value(r.to, st).shown)].join(" ");
+  const where = [head, ...redirs.filter((r) => r.body === null).map((r) => r.op + place(value(r.to, st), st))].join(" ");
   return !runs ? where : given !== null ? where + "\n" + given : out.command;
 }
 
-function path_of(file: string): string {
-  return file.replace(/^(\.\/)+/, "");
+// a path with its . and .. steps taken, as far as they go
+function tidy(path: string): string {
+  const steps = path.split("/");
+  const root = path.startsWith("/") ? "" : /^(~|\$HOME|\$\{HOME\})$/.test(steps[0] ?? "") ? steps[0] ?? "" : null;
+  const out: string[] = [];
+  for (const s of root === null ? steps : steps.slice(1)) {
+    if (s === "" || s === "." || (s === ".." && root === "" && out.length === 0)) {
+      continue;
+    }
+    if (s === ".." && out.length > 0 && out.at(-1) !== "..") {
+      out.pop();
+    } else {
+      out.push(s);
+    }
+  }
+  return root === null ? out.join("/") || "." : root === "" ? "/" + out.join("/") : [root, ...out].join("/");
+}
+
+// where the commands run, from where the call does ("" there), when the
+// cds that lead to it are known
+function here(st: State): string | null {
+  const [cd, ...more] = st.cd;
+  return cd === undefined ? "" : more.length === 0 && PLAIN.test(cd.slice(3)) ? cd.slice(3) : null;
+}
+
+// a path from where the call runs, as far as that's known: how the call's
+// writes are kept
+function key(st: State, path: string): string {
+  const h = here(st);
+  return tidy(ABSOLUTE.test(path) || h === null || h === "" ? path : h + "/" + path);
+}
+
+// what the call wrote to a file; a file of the same name elsewhere may be
+// the same one by another path, so it can't be read any more
+function keep_as(st: State, file: string, text: string | null): void {
+  for (const f of st.files.keys()) {
+    if (base(f) === base(file)) {
+      st.files.set(f, null);
+    }
+  }
+  st.files.set(file, text);
+}
+
+// a word as a line shows it: a plain path that starts by climbing with ..
+// from where the commands run as where it ends up, so a rule reads that
+// place; a .. further in may climb out of a link, so it stays
+function place(x: { v: string; shown: string }, st: State): string {
+  return x.shown === x.v && /^\.\.(\/|$)/.test(x.v) && !/\/\.\.(\/|$)/.test(x.v.replace(/^(\.\.\/)+/, "")) && here(st) !== null ? key(st, x.v) : x.shown;
 }
 
 function give(st: State, x: { v: string; open: boolean }): void {
@@ -546,8 +644,9 @@ function give(st: State, x: { v: string; open: boolean }): void {
 }
 
 // a word's value, its text as shown (quoted as written, known variables
-// filled in), and whether the shell fills some of it in as it runs (a
-// variable the command doesn't give, a substitution's output)
+// and files the call wrote filled in), and whether the shell fills some
+// of it in as it runs (a variable the command doesn't give, a
+// substitution's output)
 function value(w: Word, st: State): { v: string; shown: string; open: boolean } {
   let [v, shown, open] = ["", "", false];
   for (const p of w.parts) {
@@ -562,12 +661,31 @@ function value(w: Word, st: State): { v: string; shown: string; open: boolean } 
       shown += known?.shown ?? p.raw;
       open ||= known === undefined || !known.known;
     } else {
-      v += p.raw;
-      shown += p.raw;
-      open = true;
+      // shown with its lines on one, as the shell splits them unquoted;
+      // its value keeps them, for a script
+      const text = printed(p.seq, st);
+      v += text ?? p.raw;
+      shown += text?.replace(/\s*\n\s*/g, " ") ?? p.raw;
+      open ||= text === null;
     }
   }
   return { v, shown, open };
+}
+
+// what a substitution prints when it is a cat of a file the call wrote
+function printed(seq: Seq, st: State): string | null {
+  const file = seq.length === 1 && seq[0]?.length === 1 ? cat_of(seq[0][0], st) : null;
+  const text = file === null ? undefined : st.files.get(file);
+  return typeof text === "string" ? text.replace(/\n+$/, "") : null;
+}
+
+// the file a command that is only a cat of one prints
+function cat_of(c: Cmd | Group | undefined, st: State): string | null {
+  if (c?.k !== "cmd" || c.words.length !== 2) {
+    return null;
+  }
+  const words = c.words.map((w) => value(w, st));
+  return base(words[0]?.v ?? "") === "cat" && !words.some((w) => w.open) ? key(st, words[1]?.v ?? "") : null;
 }
 
 function subs(w: Word): Seq[] {
@@ -621,12 +739,23 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   const echoed = head === "printf" && raw.includes("%") ? null : !escapes ? raw : /\\([0-7xuUc%]|$)/.test(raw) ? null : raw.replace(/\\([ntr\\"'])/g, (_, e: string) => ({ n: "\n", t: "\t", r: "" })[e] ?? e);
   const prints = open ? null : head === "cat" && words.length === 1 && typeof body === "string" ? body + "\n" : (head === "echo" || head === "printf") && echoed !== null ? echoed + "\n" : null;
   const wrote = written(c.redirs, st, out, words[0]?.shown ?? "", prints);
-  const line = wrote === out.command ? wrote : [...said(c.words.map((w) => value(w, st))), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
+  // a word of plain signs, a command's name among them, as it runs, quoted
+  // or escaped at its start; a backslash further in keeps it as written
+  // (a Windows path keeps its separators)
+  const shown_as = (w: Word) => {
+    const x = value(w, st);
+    return { v: x.v, shown: place(!x.open && !/.\\/.test(w.raw) && /^[\w.@%+=:,/-]+$/.test(x.v) ? { v: x.v, shown: x.v } : x, st) };
+  };
+  // a heredoc counts with its command, but for text it sends or keeps
+  const runs_body = typeof body === "string" && !TELLS.has(head) && !/^(git|hg|jj|curl)$/.test(head);
+  const line = wrote === out.command ? wrote : [...said(c.words.map(shown_as)), ...c.redirs.map((r) => r.op + place(value(r.to, st), st))].join(" ") + (runs_body ? "\n" + body : "");
   const keep: Done = { line, does: true, runs: false, out: [], acts: [] };
   const quiet: Done = wrote === null ? { ...keep, does: false } : { ...keep, line: wrote };
 
-  // the command a wrapper runs
-  let argv = words.map((x) => x.v);
+  // the command a wrapper runs; a variable the command gives, unquoted,
+  // splits into words
+  const fields = words.flatMap((x) => (x.w.parts.length === 1 && x.w.parts[0]?.k === "var" && !x.open ? x.v.split(/\s+/).filter((s) => s !== "").map((v) => ({ v, open: false })) : [{ v: x.v, open: x.open }]));
+  let argv = fields.map((x) => x.v);
   let fed = false;
   for (let name = base(argv[0] ?? ""); WRAPS.has(name); name = base(argv[0] ?? "")) {
     const valued = VALUED[name] ?? new Set<string>();
@@ -655,49 +784,56 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     }
   }
   const name = base(argv[0] ?? "");
+  out.tunnel.open ||= tunnels(name, argv);
 
-  // after a command that may change files (or a cd, after which a name may
-  // be another file), what the call wrote can't be told any more: a file
-  // it names counts as changed, one it wrote as unreadable. Running a file
-  // it wrote changes none by itself: its own commands are judged
-  const reads = QUIET.has(name) || SHELLS.has(name) || ["chmod", "source", ".", "shellcheck"].includes(name) || typeof st.files.get(path_of(argv[0] ?? "")) === "string" || (name === "git" && /^(status|diff|log|show|add|ls-files|rev-parse|blame|grep)$/.test(argv[1] ?? "")) || /^(ab|browser|agent-browser)/.test(name) || (name === "sed" && !argv.some((a) => /^(-i|--in-place|-[a-zA-Z]*i)/.test(a))) || (name === "find" && !argv.some((a) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a)));
+  // after a command that may change files, what the call wrote can't be
+  // told any more: a file it names counts as changed, one it wrote as
+  // unreadable. Running a file it wrote changes none by itself: its own
+  // commands are judged, when they can be read. Sed, find, a browser and
+  // git's reads only look too, and sort, unless told to change or save
+  // files
+  const browses = /^(ab|browser|agent-browser([-.][\w.-]+)?)$/.test(name);
+  const looks = QUIET.has(name) || name === "sed" || name === "find" || browses || (name === "git" && /^(status|diff|log|show|ls-files|rev-parse|blame|grep)$/.test(argv[1] ?? ""));
+  const writes = (name === "sed" && argv.some((a) => /^(-i|--in-place|-[a-zA-Z]*i)/.test(a))) || (name === "git" && argv.some((a) => /^--output(=|$)/.test(a))) || (name === "sort" && argv.some((a) => /^(-[a-zA-Z]*o|--output)/.test(a))) || (name === "find" && argv.some((a) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a))) || (browses && argv.some((a) => /^(pdf|screenshot|record|download)$/.test(a)));
+  // what a shell or source runs: its -c, its script, or what's fed in
+  const fedin = input ?? (k > 0 ? piped(stages, k, st) : null);
+  const shell = SHELLS.has(name);
+  const dash = shell ? argv.findIndex((a, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) : -1;
+  const at = shell ? (dash === -1 ? argv.findIndex((a, n) => n > 0 && !a.startsWith("-")) : -1) : name === "source" || name === "." ? 1 : (argv[0] ?? "").includes("/") ? 0 : -1;
+  // a command run in the background may change it while the call goes on
+  const behind = /(^|[^&>|])&(?![&>])/.test(out.command.replace(/'[^']*'|"[^"]*"/g, ""));
+  // the file it runs: its script, or one a cat pipes into its shell
+  const file = at !== -1 ? key(st, argv[at] ?? "") : shell && dash === -1 && k === 1 ? cat_of(stages[0], st) : null;
+  const kept = file === null ? undefined : st.files.get(file);
+  const text = typeof kept === "string" && behind ? null : kept;
+  const ran_known = dash !== -1 ? !open : at !== -1 ? typeof text === "string" : fedin !== null;
+  const reads = (looks && !writes) || ((shell || name === "source" || name === ".") && ran_known) || MOVES.has(name) || DECLARES.has(name) || ["chmod", "shellcheck", "read", "unset"].includes(name) || (name === "git" && argv[1] === "add") || typeof st.files.get(key(st, argv[0] ?? "")) === "string";
   // a copy changes only where it copies to
-  const named = argv.slice(1).filter((x) => !x.startsWith("-") && !/\s/.test(x)).map(path_of);
+  const named = argv.slice(1).filter((x) => !x.startsWith("-") && !/\s/.test(x)).map((x) => key(st, x));
   if (name === "cp") {
-    st.files.set(named.at(-1) ?? "", null);
+    keep_as(st, named.at(-1) ?? "", null);
   } else if (!reads) {
     for (const f of [...st.files.keys(), ...named]) {
       st.files.set(f, null);
     }
   }
-  // a download saves where it's told, or wget's (curl's told so) under its
-  // address's last name; what a download pipes in, a redirection, tee, dd
-  // or a copy from stdin saves
-  const fetches = DOWNLOADS.has(name);
-  if (fetches || stages.slice(0, k).some((s) => s.k === "cmd" && DOWNLOADS.has(base(s.words.map((w) => value(w, st).v).find((v) => !WRAPS.has(base(v)) && !/^(-|\d|[A-Za-z_]\w*=)/.test(v)) ?? "")))) {
-    const by_name = name === "wget" || argv.some((a) => /^(-[a-zA-Z]*O[a-zA-Z]*|--remote-name(-all)?)$/.test(a));
-    const stdin = (name === "install" || name === "cp") && argv.some((a) => a === "/dev/stdin" || a === "-");
-    const saved = fetches ? [...named, ...(by_name ? named.map(base) : [])] : name === "tee" ? named : name === "dd" ? named.map((x) => path_of(x.replace(/^of=/, ""))) : stdin ? named.slice(-1) : [];
-    const to = c.redirs.filter((r) => /^(>|>>|>\||&>|&>>)$/.test(r.op)).map((r) => path_of(value(r.to, st).v));
-    for (const f of [...saved, ...to]) {
-      st.files.set(f, null);
-      st.fetched.add(f);
-    }
-  }
 
-  if (["cd", "pushd", "chdir", "Set-Location", "sl"].includes(name)) {
+  // a cd that's spelled out plainly moves where the commands run; one
+  // that isn't is kept as written, and after it a file's name may be
+  // another file
+  if (MOVES.has(name)) {
     const to = argv.slice(1).find((a) => !a.startsWith("-") || a === "-") ?? "~";
     const shown = words.find((x) => x.v === to)?.shown ?? to;
-    const prev = st.cd;
-    st.cd = to === "-" ? st.back : /^(\/|~|\$HOME\b|\$env:|[A-Za-z]:[\\/])/.test(to) ? ["cd " + shown] : [...st.cd, "cd " + shown];
-    st.back = prev;
+    const now = shown === to && PLAIN.test(to) && (ABSOLUTE.test(to) || here(st) !== null) ? key(st, to) : null;
+    const stacked = ABSOLUTE.test(to) ? ["cd " + shown] : [...st.cd, "cd " + shown];
+    const moved = now === null ? stacked : now === "." ? [] : ["cd " + now];
+    [st.cd, st.back] = [name === "popd" || to === "-" ? st.back : moved, st.cd];
+    if (here(st) === null) {
+      st.files.clear();
+    }
     return none;
   }
-  if (name === "popd") {
-    [st.cd, st.back] = [st.back, st.cd];
-    return none;
-  }
-  if (["export", "declare", "local", "readonly", "typeset"].includes(name)) {
+  if (DECLARES.has(name)) {
     for (const x of words.slice(1).filter((y) => /^[A-Za-z_]\w*=/.test(y.v))) {
       give(st, x);
     }
@@ -710,28 +846,31 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     return none;
   }
 
+  // what runs in a local container changes only the container, but for
+  // what a run (or a container made to run) reaches of this computer: the
+  // folders it mounts writable, which its command's paths stand for, or
+  // all of it, privileged. A container on another computer (run there, or
+  // named by a host or context option, a variable, or a connection the
+  // call switches to, but for this computer's own) is judged by its
+  // command; where its output is written here, too
+  const box = CONTAINERS.has(name) ? container(argv) : null;
+  const daemon = (v: string) => /^(DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|CONTAINER_HOST|CONTAINER_CONNECTION)=/.test(v) && !LOCAL_DAEMON.test(v.replace(/^\w+=/, ""));
+  const switched = [...out.command.matchAll(/\b(docker|podman)\s+(context\s+use|system\s+connection\s+default)\s+(\S+)/g)].some((m) => !LOCAL_DAEMON.test(m[3] ?? ""));
+  const far = box !== null && (st.far || box.far || switched || [...[...st.vars].map(([k, x]) => k + "=" + x.shown), ...given.map((x) => x.v), ...words.map((x) => x.v)].some(daemon));
+  const inner = box === null ? null : inside(argv.slice(box.at + 1), argv[box.at] !== "exec", far);
+  const boxed = inner === null ? null : with_input(inner, fedin);
+  if (box !== null && boxed === null) {
+    return { ...keep, line: argv.slice(0, box.at + 1).join(" ") + (wrote === null ? "" : "\n" + wrote) };
+  }
+
   // a script run by a shell: judged by its own commands, given the words
   // it's run with. One the call wrote is read as it wrote it; one it
-  // downloaded can't be read, and counts as a download piped into a shell;
-  // one it changed some other way, or that the shell fills in (eval or -c
-  // of a substitution), is judged by its line alone
-  const fedin = input ?? (k > 0 ? piped(stages, k, st) : null);
-  const shell = SHELLS.has(name);
-  const dash = shell ? argv.findIndex((a, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) : -1;
-  const at = shell ? (dash === -1 ? argv.findIndex((a, n) => n > 0 && !a.startsWith("-")) : -1) : name === "source" || name === "." ? 1 : (argv[0] ?? "").includes("/") ? 0 : -1;
-  // a command run in the background may change it while the call goes on
-  const behind = /(^|[^&>|])&(?![&>])/.test(out.command.replace(/'[^']*'|"[^"]*"/g, ""));
-  // the file it runs: its script, or one a cat pipes into its shell; also
-  // one a < feeds its shell, or an interpreter's
-  const file = at !== -1 ? path_of(argv[at] ?? "") : shell && dash === -1 && k > 0 ? catted(stages, k, st) : null;
-  const kept = file === null ? undefined : st.files.get(file);
-  const text = typeof kept === "string" && behind ? null : kept;
-  const loads = [file ?? "", ...(INTERPRETERS.test(name) ? [argv.slice(1).find((a) => !a.startsWith("-")) ?? ""] : []), ...(shell ? c.redirs.filter((r) => r.op === "<").map((r) => value(r.to, st).v) : [])].map(path_of);
-  if (loads.some((f) => f !== "" && st.fetched.has(f) && (st.files.get(f) === null || behind))) {
-    return { ...keep, line: line + "\n<downloaded> | sh" };
-  }
-  const opened = words.slice(words.length - argv.length);
-  const script = dash !== -1 ? ((opened[dash + 1]?.open ?? false) ? null : argv[dash + 1] ?? null) : at !== -1 ? text ?? null : shell ? fedin : name === "eval" ? (open ? null : argv.slice(1).join(" ")) : name === "ssh" ? remote(argv, fedin) : null;
+  // changed some other way, or that the shell fills in (eval or -c of a
+  // substitution), is judged by its line alone
+  const opened = fields.slice(fields.length - argv.length);
+  const sshes = /^(auto)?ssh$/.test(name);
+  const script = dash !== -1 ? ((opened[dash + 1]?.open ?? false) ? null : argv[dash + 1] ?? null) : at !== -1 ? text ?? null : shell ? fedin : name === "eval" ? (open ? null : argv.slice(1).join(" ")) : sshes ? remote(argv, name, fedin) : boxed;
+  const away = sshes || boxed !== null;
   if (script !== null) {
     // a comment beside the command counts for the commands of its script
     const inner = parsed(c.note === "" ? script : "# " + c.note + "\n" + script.trimEnd() + " # " + c.note) ?? parsed(script);
@@ -741,11 +880,11 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     const args = argv.slice(dash !== -1 ? dash + 3 : at !== -1 ? at + 1 : argv.length);
     const vars = new Map<string, Var>([["@", { shown: args.join(" "), known: true }], ["*", { shown: args.join(" "), known: true }], ...args.map((a, n): [string, Var] => [String(n + 1), { shown: a, known: true }])]);
     // what's piped in counts with its commands, unless it is their script
-    const g = group({ k: "group", seq: inner, raw: "", redirs: [] }, { vars, cd: name === "ssh" ? [] : st.cd, back: [], files: name === "ssh" ? new Map<string, string | null>() : st.files, fetched: name === "ssh" ? new Set<string>() : st.fetched }, out);
+    const g = group({ k: "group", seq: inner, raw: "", redirs: [] }, { vars, cd: away ? [] : st.cd, back: [], files: away ? new Map<string, string | null>() : st.files, far: st.far || sshes || far }, out);
     return { ...g, line, runs: g.runs && script !== fedin };
   }
 
-  if (/^(ab|browser|agent-browser([-.][\w.-]+)?)$/.test(name)) {
+  if (browses) {
     const upstream = fed ? stages.slice(0, k).map((s) => (s.k === "cmd" ? s.words.map((w) => w.raw).join(" ") : "")).join(" | ") : null;
     const did = browse(argv.slice(1), fedin, open);
     const whole = (open ? "\n" + out.command : "") + (upstream === null ? "" : "\n" + upstream) + (c.note === "" ? "" : "\n" + c.note);
@@ -754,46 +893,122 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     return did.every((d) => d.read) ? { ...quiet, acts } : { ...keep, line: open ? out.command : line + (c.note === "" ? "" : " # " + c.note), acts };
   }
 
-  if (name === "sed") {
-    return argv.some((a) => /^(-i|--in-place|-[a-zA-Z]*i)/.test(a)) ? keep : quiet;
-  }
-  if (name === "find") {
-    return argv.some((a) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a)) ? keep : quiet;
-  }
-  return QUIET.has(name) ? quiet : keep;
+  return elsewhere(name, argv) ? { ...keep, far: true } : looks && !writes ? quiet : keep;
 }
 
-// a command's words as its line shows them, but for what gh, or git
-// writing a commit, tag, note or stash, is given as a message, a title, a
-// body or notes: text no command of the line runs
+// a command's words as its line shows them, but for text no command of
+// the line runs: what any command is given as a message, a title, a body,
+// notes, a comment or a description by a long option, and what a code
+// host's or tracker's CLI (or version control writing a commit, a tag, a
+// merge, a note, a stash or a description, after its subcommand) is given
+// as text, by a short option, a field or a word with blanks
 function said(words: { v: string; shown: string }[]): string[] {
-  const at = words.findIndex((x) => base(x.v) === "gh" || (base(x.v) === "git" && words.some((y) => /^(commit|tag|merge|notes|stash)$/.test(y.v))));
-  return words.map((x, n) => (at === -1 || n <= at ? x.shown : MESSAGE.test(words[n - 1]?.v ?? "") ? "''" : /^--(message|title|body|notes)=/.test(x.v) ? x.v.replace(/=[\s\S]*/, "=''") : x.shown));
+  // the command's name: after variables it's given, wrappers and their
+  // options; a version control's subcommand, after its options
+  let [named, wrap] = [0, ""];
+  for (let v = words[0]?.v ?? ""; named < words.length && (WRAPS.has(base(v)) || /^(-|\d|[A-Za-z_]\w*=)/.test(v)); v = words[named]?.v ?? "") {
+    wrap = WRAPS.has(base(v)) ? base(v) : wrap;
+    named += (VALUED[wrap]?.has(v) ?? false) ? 2 : 1;
+  }
+  let sub = named + 1;
+  while ((words[sub]?.v ?? "").startsWith("-")) {
+    sub += /^(-[CcR]|--config|--repository|--cwd|--git-dir|--work-tree|--namespace)$/.test(words[sub]?.v ?? "") ? 2 : 1;
+  }
+  const name = base(words[named]?.v ?? "");
+  const at = TELLS.has(name) ? named : /^(git|hg|jj)$/.test(name) && /^(commit|ci|tag|merge|notes|stash|describe|new|amend|record)$/.test(words[sub]?.v ?? "") ? sub : -1;
+  const blank = (x: { v: string }, n: number) => TEXTS.test(words[n - 1]?.v ?? "") || (at !== -1 && n > at && (MESSAGE.test(words[n - 1]?.v ?? "") || /\s/.test(x.v)));
+  const field = (x: { v: string }, n: number) => TEXT_IS.test(x.v) || (at !== -1 && n > at && /^(-f|-F|--field|--raw-field)$/.test(words[n - 1]?.v ?? "") && /^(body|comment|text|message|description|title)=/.test(x.v));
+  return words.map((x, n) => (blank(x, n) ? "''" : field(x, n) ? x.v.replace(/=[\s\S]*/, "=''") : x.shown));
 }
 
 function base(path: string): string {
   return path.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "");
 }
 
-// the command ssh runs on the other computer: the words after the host,
-// else a heredoc
-function remote(argv: string[], input: string | null): string | null {
-  let n = 1;
-  while ((argv[n] ?? "").startsWith("-")) {
-    n += /^-[bcDEeFIiJLlmOopQRSWw]$/.test(argv[n] ?? "") ? 2 : 1;
-  }
-  const words = argv.slice(n + 1);
-  return words.length > 0 ? words.join(" ") : input;
+// the command ssh (or autossh) runs on the other computer: the words
+// after the host
+function remote(argv: string[], name: string, input: string | null): string | null {
+  return with_input(argv.slice(host_at(argv, name) + 1).join(" "), input);
 }
 
-// the file a cat before this command in its pipeline prints
-function catted(stages: (Cmd | Group)[], k: number, st: State): string | null {
-  const before = stages[k - 1];
-  if (k !== 1 || before === undefined || before.k !== "cmd" || before.words.length !== 2) {
-    return null;
+// where ssh's (or autossh's) host stands: after its options, flags run
+// together ending in one that takes the next word as its value
+function host_at(argv: string[], name: string): number {
+  const [flags, valued] = name === "autossh" ? [SSH_FLAGS.replace("M", ""), SSH_VALUED + "M"] : [SSH_FLAGS, SSH_VALUED];
+  let n = 1;
+  while ((argv[n] ?? "").startsWith("-")) {
+    n += new RegExp("^-[" + flags + "]*[" + valued + "]$").test(argv[n] ?? "") ? 2 : 1;
   }
-  const words = before.words.map((w) => value(w, st));
-  return base(words[0]?.v ?? "") === "cat" && !words.some((w) => w.open) ? path_of(words[1]?.v ?? "") : null;
+  return n;
+}
+
+// a command run elsewhere with what's fed to it here as its input; with
+// no command, what's fed is the script
+function with_input(command: string, input: string | null): string | null {
+  return command === "" ? input : input === null ? command : command + " <<'__in__'\n" + input + "\n__in__";
+}
+
+// a container command's exec, run or create, and whether its containers
+// are on another computer, by a host or context option
+function container(argv: string[]): { at: number; far: boolean } | null {
+  let far = false;
+  for (let n = 1; n < argv.length; n++) {
+    const a = argv[n] ?? "";
+    if (/^(exec|run|create)$/.test(a)) {
+      return { at: n, far };
+    }
+    const named = GLOBAL_VALUED.test(a) ? argv[n + 1] ?? "" : a.replace(/^(-H|-c|--host=|--context=|--url=|--connection=)/, "");
+    far ||= /^(-H|-c|-r|--host|--context|--url|--connection|--remote|--config)/.test(a) && !LOCAL_DAEMON.test(named);
+    if (GLOBAL_VALUED.test(a)) {
+      n++;
+    } else if (a !== "compose" && a !== "container" && !a.startsWith("-")) {
+      return null;
+    }
+  }
+  return null;
+}
+
+// what a container's exec, run or create does to this computer: the
+// command after its container or image; of a local one it makes, with the
+// folders it mounts writable from here in place of where it mounts them.
+// null when it reaches nothing here
+function inside(words: string[], made: boolean, far: boolean): string | null {
+  const binds: [string, string][] = [];
+  let [whole, rooted, workdir, entry] = [false, false, "", ""];
+  let n = 0;
+  for (; n < words.length && (words[n] ?? "").startsWith("-"); n++) {
+    // flags run together end with the option that may take a value
+    const [word = "", given] = (words[n] ?? "").split(/=(.*)/s);
+    const opt = word.replace(/^-[dirtPqT]+(?=[a-zA-Z]$)/, "-");
+    const val = given ?? (RUN_FLAGS.test(opt) || (words[n + 1] ?? "-").startsWith("-") ? "" : words[++n] ?? "");
+    whole ||= (opt === "--privileged" && val !== "false") || (opt === "--pid" && val === "host");
+    // a root folder of this computer's, in place of an image
+    if (opt === "--rootfs") {
+      rooted = true;
+      binds.push([val, "/"]);
+    }
+    workdir = opt === "-w" || opt === "--workdir" ? val : workdir;
+    entry = opt === "--entrypoint" ? val : entry;
+    const o = Object.fromEntries(val.split(",").map((kv) => [kv.split("=")[0] ?? "", kv.split("=").slice(1).join("=")]));
+    const [from = "", to = "", how = ""] = opt === "--mount" ? [o.type === "bind" ? o.source ?? o.src ?? "" : "", o.target ?? o.dst ?? o.destination ?? "", ("readonly" in o && o.readonly !== "false") || o.ro === "true" ? "ro" : ""] : opt === "-v" || opt === "--volume" ? val.split(":") : [];
+    if (/^[~/.$]/.test(from) && to !== "" && !/(^|,)(ro|readonly)(,|$)/.test(how)) {
+      binds.push([from, to]);
+    }
+  }
+  const quote = (w: string) => (/^[\w@%+=:,./~-]+$/.test(w) ? w : "'" + w.replace(/'/g, "'\\''") + "'");
+  const command = [...(entry === "" ? [] : [entry]), ...words.slice(rooted ? n : n + 1)].map(quote).join(" ");
+  if (far || !made || (binds.length === 0 && !whole)) {
+    return far ? (workdir === "" ? "" : "cd " + quote(workdir) + " && ") + command : null;
+  }
+  // a path in the container is one here where a folder is mounted, or all
+  // of them when it reaches all of this computer; any other is its own
+  binds.sort((a, b) => b[1].length - a[1].length);
+  const mapped = (path: string) => {
+    const bind = binds.find(([, to]) => path === to || path.startsWith(to.replace(/\/$/, "") + "/"));
+    return bind !== undefined ? (bind[0].replace(/\/$/, "") + path.slice(bind[1].replace(/\/$/, "").length) || "/") : whole ? path : "@box" + path;
+  };
+  const enter = workdir === "" ? "" : "cd " + quote(mapped(workdir)) + " && ";
+  return enter + command.replace(/(^|[\s"'=:])(\/[^\s"';&|)]*|(~|\$HOME|\$\{HOME\})(?=$|[/\s"';&|)]))/g, (_, pre: string, path: string) => pre + (path.startsWith("/") ? mapped(path) : whole ? path : "@box" + path));
 }
 
 // what the command before this one in its pipeline prints, when the
@@ -813,7 +1028,7 @@ function piped(stages: (Cmd | Group)[], k: number, st: State): string | null {
   if (head === "cat" && words.length === 1 && body !== null) {
     return body;
   }
-  const file = catted(stages, k, st);
+  const file = cat_of(before, st);
   if (file !== null) {
     return st.files.get(file) ?? null;
   }
@@ -860,9 +1075,6 @@ function browse(argv: string[], input: string | null, unseen: boolean): { sub: s
   if (sub === "batch") {
     const lines = plain.length > 0 ? plain : (input ?? "").split("\n").filter((l) => l.trim() !== "");
     return lines.length === 0 ? act(sub, rest) : lines.flatMap((l) => browse(split(l), null, unseen));
-  }
-  if (sub === "auth" && plain[0] === "login") {
-    return act("login", plain.slice(1));
   }
   return act(sub, rest);
 }
