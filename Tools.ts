@@ -317,7 +317,8 @@ export namespace Tools {
       // notes only for a caller that puts them in the model's request
       // (Agent.notes), heard only then: Claude Code drops them (#190)
       case "tools/list": {
-        const got = await listing(tools, who, prefix, params.notes === true ? "count" : "none");
+        const got = await listing(tools, who, prefix, params.notes === true);
+        got.count();
         const list = [...Tools.listed(tools, who), ...got.theirs].map(Wire.listed);
         return params.notes !== true ? { tools: list } : { tools: list, notes: got.notes };
       }
@@ -385,38 +386,36 @@ export namespace Tools {
   }
 
   // the devices' MCP tools who's turn holds (all), those that fit a name
-  // with the caller's prefix (theirs), and the notes the listing gives:
-  // none, or counted told (and those left out told in the chat), or as they
-  // would be (peek)
-  async function listing(tools: Tools, who: string, prefix: string, notes: "none" | "count" | "peek"): Promise<{ all: Spec[]; theirs: Spec[]; notes: string[] }> {
+  // with the caller's prefix (theirs), and the notes the listing gives
+  // (none if notes is false), with what counts them told (and tells those
+  // left out in the chat)
+  async function listing(tools: Tools, who: string, prefix: string, notes: boolean): Promise<{ all: Spec[]; theirs: Spec[]; notes: string[]; count: () => void }> {
     const all = await Mcp.list(tools.mcp, Tools.held(tools, who));
     const theirs = all.filter((t) => t.name.length <= NAME_MOST - prefix.length);
-    if (notes === "none") {
-      return { all, theirs, notes: [] };
+    if (!notes) {
+      return { all, theirs, notes: [], count: () => {} };
     }
-    const short = shortened(tools, who, all.filter((t) => !theirs.includes(t)).map((t) => t.name), prefix, notes === "peek");
-    return { all, theirs, notes: [...Mcp.heard(tools.mcp, Tools.off(tools), who, false, notes === "peek"), ...short] };
+    const short = shortened(tools, who, all.filter((t) => !theirs.includes(t)).map((t) => t.name), prefix);
+    const heard = Mcp.unheard(tools.mcp, Tools.off(tools), who);
+    return { all, theirs, notes: [...heard.notes, ...short.notes], count: () => (short.count(), heard.count()) };
   }
 
   // the agent is told of the tools its turn leaves out for a name too long
   // with the caller's prefix, when they change: in the turn's request, and
-  // in its chat (peek: neither yet)
-  function shortened(tools: Tools, who: string, names: string[], prefix: string, peek: boolean): string[] {
+  // in its chat once counted
+  function shortened(tools: Tools, who: string, names: string[], prefix: string): { notes: string[]; count: () => void } {
     const now = names.join(", ");
     if (now === (tools.short.get(who) ?? "")) {
-      return [];
-    }
-    if (!peek) {
-      tools.short.set(who, now);
-    }
-    if (now === "") {
-      return [];
+      return { notes: [], count: () => {} };
     }
     const note = "MCP tools left out, their names over the " + (NAME_MOST - prefix.length) + " characters this model takes (" + NAME_MOST + ", with " + prefix + " before each): " + now + ".";
-    if (!peek) {
-      tools.seats.get(who)?.note(note);
-    }
-    return [note];
+    const count = () => {
+      tools.short.set(who, now);
+      if (now !== "") {
+        tools.seats.get(who)?.note(note);
+      }
+    };
+    return { notes: now === "" ? [] : [note], count };
   }
 
   // an agent gone: its seat, and what it was told
@@ -557,17 +556,12 @@ export namespace Tools {
   // Montroop's tools a main turn of who's is offered in a holder (Held),
   // each with the device it runs on, as the endpoint lists them (answer):
   // its own, then the devices' MCP tools (all of them: the holder leaves out
-  // those too long for its caller's prefix); and the notes its listing
-  // gives, for prefix, counted told once it gives them (turn_listed)
-  export async function turn_kit(tools: Tools, who: string, prefix: string): Promise<{ kit: Kit[]; notes: string[] }> {
+  // those too long for its caller's prefix); the notes its listing gives,
+  // for prefix, and what counts those told once the holder gave them
+  export async function turn_kit(tools: Tools, who: string, prefix: string): Promise<{ kit: Kit[]; notes: string[]; count: () => void }> {
     const held = Tools.held(tools, who);
-    const got = await listing(tools, who, prefix, "peek");
-    return { kit: [...Tools.listed(tools, who).map((t) => ({ ...t, device: null })), ...got.all.map((t) => ({ ...t, device: Mcp.find(held, t.name)?.conf.device ?? null }))], notes: got.notes };
-  }
-
-  // a main turn's holder gave its listing's notes, for prefix
-  export async function turn_listed(tools: Tools, who: string, prefix: string): Promise<void> {
-    await listing(tools, who, prefix, "count");
+    const got = await listing(tools, who, prefix, true);
+    return { kit: [...Tools.listed(tools, who).map((t) => ({ ...t, device: null })), ...got.all.map((t) => ({ ...t, device: Mcp.find(held, t.name)?.conf.device ?? null }))], notes: got.notes, count: got.count };
   }
 
   // each open device's scratch folder

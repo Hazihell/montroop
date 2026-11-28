@@ -60,7 +60,9 @@ type Kept = { holder: Holder; ack: number; from: number; model: string; stopped:
 // cards of its parked calls; the calls of Montroop's tools it sent, with
 // their results once in (null: running here; kept from a server before:
 // started there, no result); the chain its events are taken in on; the
-// timer that halts it once stopped; when held.json was last written
+// timer that halts it once stopped; when held.json was last written; what
+// counts its tools' notes told, once its holder gave them (a server before
+// this one counted them, or not)
 type Doing = {
   port    : Port;
   rec     : Kept;
@@ -75,6 +77,7 @@ type Doing = {
   chain   : Promise<void>;
   halt    : Timer | null;
   saved   : number;
+  count   : () => void;
 };
 
 const FILE = "held.json";
@@ -120,7 +123,7 @@ export namespace Held {
       welcome : (id) => {
         const t = DOING.get(id);
         const stop: ToHold[] = t?.rec.stopped === true ? [{ $: "stop" }] : [];
-        [...(t?.says.values() ?? []), ...(t?.answers.values() ?? []), ...stop].forEach((msg) => Holders.send(id, msg));
+        [...stop, ...(t?.says.values() ?? []), ...(t?.answers.values() ?? [])].forEach((msg) => Holders.send(id, msg));
       },
       gone    : (id) => {
         const t = DOING.get(id);
@@ -140,7 +143,6 @@ export namespace Held {
           t?.calls.delete(c);
         }
       },
-      cancel  : (id, c) => DOING.get(id)?.calls.get(c)?.stop?.abort(),
       live    : (id, ev) => {
         const t = DOING.get(id);
         if (t !== undefined && !t.ended) {
@@ -201,7 +203,7 @@ export namespace Held {
 
   function doing(port: Port, rec: Kept, on: (ev: Event) => void, calls: Doing["calls"]): { t: Doing; call: Call } {
     const { promise, resolve } = Promise.withResolvers<End>();
-    const t: Doing = { port, rec, on, done: resolve, ended: false, last: 0, says: new Map(), answers: new Map(), cards: new Map(), calls, chain: Promise.resolve(), halt: null, saved: 0 };
+    const t: Doing = { port, rec, on, done: resolve, ended: false, last: 0, says: new Map(), answers: new Map(), cards: new Map(), calls, chain: Promise.resolve(), halt: null, saved: 0, count: () => {} };
     const call: Call = { wake: () => wake(t), stop: () => stop(t), done: promise };
     MADE.add(call);
     return { t, call };
@@ -211,7 +213,8 @@ export namespace Held {
     const port = t.port;
     const picks = AskAI.falls(ask);
     const first = picks[AskAI.up(picks, 0, ask.account)];
-    const { kit, notes } = await Tools.turn_kit(port.tools, port.id, first.vendor === "claude-sub" ? HELD : "");
+    const { kit, notes, count } = await Tools.turn_kit(port.tools, port.id, first.vendor === "claude-sub" ? HELD : "");
+    t.count = count;
     if (t.ended || t.rec.stopped) {
       finish(t, { ok: false, text: "stopped" });
       return;
@@ -253,7 +256,8 @@ export namespace Held {
       AskAI.share(ev.ai, false);
       Limit.share(ev.limits, false);
     } else if (ev.k === "listed") {
-      await Tools.turn_listed(t.port.tools, t.port.id, ev.prefix);
+      t.count();
+      t.count = () => {};
     } else if (ev.k === "ask") {
       arm(t, ev);
     } else if (ev.k === "answered" || ev.k === "dropped") {

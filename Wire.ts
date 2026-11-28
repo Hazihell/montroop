@@ -80,7 +80,7 @@ export type Ev =
   | { k: "setup"; ok: boolean | null; text: string }
   | { k: "event"; ev: Exclude<Event, { $: "Delta" }> }
   | { k: "shared"; ai: Shared; limits: Limits }
-  | { k: "listed"; prefix: string }
+  | { k: "listed" }
   | ({ k: "end" } & End);
 
 export type Told = { seq: number; at: number; ev: Ev };
@@ -113,15 +113,13 @@ export type ToHold =
 
 // call: told when made and again after each welcome till its result comes;
 // took: a result is in, the server forgets it; live: a main turn's text as
-// it comes, sent only while linked, never kept; cancel: a main turn's
-// caller gave up on a call
+// it comes, sent only while linked, never kept
 export type FromHold =
   | { $: "welcome"; v: number; seq: number; asks: Ask[]; questions: Asking[] }
   | ({ $: "ev" } & Told)
   | ({ $: "call" } & Calling)
   | { $: "took"; id: string }
-  | { $: "live"; ev: Extract<Event, { $: "Delta" }> }
-  | { $: "cancel"; id: string };
+  | { $: "live"; ev: Extract<Event, { $: "Delta" }> };
 
 export type Outbox = { seq: number; kept: Told[] };
 

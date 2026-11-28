@@ -31,7 +31,7 @@ export type Holder = { id: string; dir: string; unit: string; sock: string };
 // scratch: the devices' scratch folders, which its rules read. mine: the
 // holders this owner has, by id; acks: it acks what it took in itself
 // (ack), else each event is acked once told; live: a main turn's text as it
-// comes; cancel: a main turn's caller gave up on a call
+// comes
 type On = {
   held    : (id: string) => { holder: Holder; ack: number } | null;
   told    : (id: string, t: Told) => () => void;
@@ -43,7 +43,6 @@ type On = {
   mine    : (id: string) => boolean;
   acks?   : boolean;
   live?   : (id: string, ev: Extract<FromHold, { $: "live" }>["ev"]) => void;
-  cancel? : (id: string, call: string) => void;
 };
 
 // a link to a holder: the socket (null: none now), the tries to connect
@@ -249,8 +248,6 @@ export namespace Holders {
       on.took(id, msg.id);
     } else if (msg.$ === "live" && rec(msg.ev)) {
       on.live?.(id, msg.ev as Extract<FromHold, { $: "live" }>["ev"]);
-    } else if (msg.$ === "cancel" && typeof msg.id === "string") {
-      on.cancel?.(id, msg.id);
     }
   }
 

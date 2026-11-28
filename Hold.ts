@@ -369,20 +369,18 @@ export namespace Hold {
   // answers them (Tools.answer) but with each call run through the holder
   // (call), and a call of Claude Code's own asked about at the holder's
   // gate (gate); notes: the first listing that asks for notes gets them,
-  // and the server counts them told; a call its caller gives up on
-  // (notifications/cancelled) the server stops
+  // and the server counts them told
   function endpoint(h: Held, kit: Kit[], notes: string[]): { url: string; stop: () => void } {
     const key = crypto.randomUUID();
     let told = false;
-    const said = (prefix: string): string[] => {
+    const said = (): string[] => {
       if (told) {
         return [];
       }
       told = true;
-      h.emit({ k: "listed", prefix });
+      h.emit({ k: "listed" });
       return notes;
     };
-    const asked = new Map<string, string>();
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async (req) => {
       const url = new URL(req.url);
       if (url.pathname !== "/" + key + "/") {
@@ -394,32 +392,26 @@ export namespace Hold {
       const msg: unknown = await req.json().catch(() => ({}));
       const [rpc, method, params] = [get(msg, "id"), get(msg, "method"), get(msg, "params")];
       if (rpc === undefined) {
-        const gave = method === "notifications/cancelled" ? asked.get(JSON.stringify(get(params, "requestId"))) : undefined;
-        if (gave !== undefined) {
-          Wire.send(h.conn, { $: "cancel", id: gave });
-        }
         return new Response(null, { status: 202 });
       }
-      const id = crypto.randomUUID();
-      asked.set(JSON.stringify(rpc), id);
       const no = { error: { code: -32601, message: "no method " + String(method) } };
-      const out = await answered(h, kit, id, String(method), rec(params) ? params : {}, url.searchParams.get("prefix") ?? "", req.signal, said).then(
+      const out = await answered(h, kit, crypto.randomUUID(), String(method), rec(params) ? params : {}, url.searchParams.get("prefix") ?? "", req.signal, said).then(
         (result) => (result === null ? no : { result }),
         (err: unknown) => ({ error: { code: -32603, message: err_why(err) } }),
-      ).finally(() => asked.delete(JSON.stringify(rpc)));
+      );
       return Response.json({ jsonrpc: "2.0", id: rpc, ...out });
     } });
     return { url: "http://127.0.0.1:" + String(server.port) + "/" + key + "/", stop: () => void server.stop(true) };
   }
 
-  async function answered(h: Held, kit: Kit[], id: string, method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: (prefix: string) => string[]): Promise<object | null> {
+  async function answered(h: Held, kit: Kit[], id: string, method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: () => string[]): Promise<object | null> {
     switch (method) {
       case "initialize": {
         return { protocolVersion: params.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "montroop", version: "1" } };
       }
       case "tools/list": {
         const list = kit.filter((t) => t.name.length <= NAME_MOST - prefix.length).map(Wire.listed);
-        return params.notes === true ? { tools: list, notes: notes(prefix) } : { tools: list };
+        return params.notes === true ? { tools: list, notes: notes() } : { tools: list };
       }
       case "tools/call": {
         const name = String(params.name);

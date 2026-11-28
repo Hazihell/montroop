@@ -229,11 +229,13 @@ export class Troop {
   }
 
   // a device of this server's: troop device in a home of its own, signed in,
-  // once the server has used it
-  async device(name: string): Promise<Device> {
+  // once the server has used it; mcp: the MCP servers it runs
+  async device(name: string, mcp: Json = {}): Promise<Device> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "device-"));
     const conf = path.join(home, ".config");
     fs.mkdirSync(path.join(conf, "montroop"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".montroop"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".montroop", "config.json"), JSON.stringify({ mcp }));
     fs.writeFileSync(path.join(conf, "montroop", "device.json"), JSON.stringify({ name, work: path.join(home, "work") }));
     const proc = Bun.spawn(["bun", path.join(this.root, "Cli.ts"), "device", this.url], { cwd: home, env: { ...process.env as Record<string, string>, HOME: home, TROOP_DIR: path.join(home, ".montroop"), XDG_CONFIG_HOME: conf }, stdio: ["ignore", "pipe", "ignore"] });
     DEVICES.push(proc);
