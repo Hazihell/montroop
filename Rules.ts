@@ -21,28 +21,40 @@ const ACTS    = BROWSER + ", !*__*navigate*, !*__*snapshot*, !*__*screenshot*";
 const READS   = "!*__get*, !*__*_get*, !*__list*, !*__*_list*, !*__read*, !*__*_read*, !*__search*, !*__*_search*, !*__fetch*, !*__*_fetch*";
 
 // what a browser act is aimed at or fills in, in English and Portuguese:
-// a send button's whole label, as a line or a quoted value; buy and login
-// words anywhere. Bun's String.raw escapes letters past ASCII, so those
-// are in plain strings
-const SENDS = String.raw`(^|\n|["'=>])\s*((the|o)\s+)?(send|send now|send(\s+(the|a|this))?\s+(message|email|reply)|reply|reply all|forward|enviar|enviar agora|enviar(\s+a)?\s+mensagem|responder|responder a todos|encaminhar)\s*(button|` + "botão|botao" + String.raw`)?\s*($|\n|["'\]<])`;
-const PAYS  = String.raw`checkout|check[ _-]out\b|place[ _-](your[ _-])?order|\bbuy\b|\bpay\b|buy[ _-]now|pay[ _-]now|purchase|payment|card[ _-]?number|\bcvc\b|\bcvv\b|complete[ _-](your[ _-])?(order|purchase)|confirm[ _-](your[ _-])?(order|purchase|payment)|finalizar[ _-]((a|o)[ _-])?(compra|pedido)|\bcomprar\b|fechar[ _-]pedido|\bpagar\b|confirmar[ _-]((a|o)[ _-])?(compra|pedido|pagamento)|` + "n[uú]mero[ _-]do[ _-]cart[aã]o|c[oó]digo[ _-]de[ _-]seguran[cç]a";
+// a send or post button's whole label, as a line or a quoted value; buy
+// and login words anywhere. Bun's String.raw escapes letters past ASCII,
+// so those are in plain strings
+const LABEL = (names: string) => String.raw`(^|\n|["'=>])\s*((the|o)\s+)?(` + names + String.raw`)\s*(button|` + "botão|botao" + String.raw`)?\s*($|\n|["'\]<])`;
+const SENDS = LABEL(String.raw`send|send now|send(\s+(the|a|this))?\s+(message|email|reply)|reply|reply all|forward|enviar|enviar agora|enviar(\s+a)?\s+mensagem|responder|responder a todos|encaminhar`);
+const POSTS = LABEL(String.raw`post|post now|publish|publish now|tweet|postar|publicar|publicar agora`);
+const PAYS  = String.raw`checkout|check[ _-]out\b|place[ _-](your[ _-])?order|\bbuy\b|\bpay\b|buy[ _-]now|pay[ _-]now|purchase|payment|card[ _-]?number|\bcvc\b|\bcvv\b|complete[ _-](your[ _-])?(order|purchase)|confirm[ _-](your[ _-])?(order|purchase|payment)|finalizar[ _-]((a|o)[ _-])?(compra|pedido)|\bcomprar\b|fechar[ _-]pedido|fazer[ _-]pedido|concluir[ _-]((a|o)[ _-])?(compra|pedido)|ir[ _-]para[ _-]o[ _-]pagamento|\bpagar\b|confirmar[ _-]((a|o)[ _-])?(compra|pedido|pagamento)|` + "n[uú]mero[ _-]do[ _-]cart[aã]o|c[oó]digo[ _-]de[ _-]seguran[cç]a";
 const LOGS  = String.raw`password|passwd|passcode|\bsenha\b|credential|\b(sign|log)[ _-]?in\b|\bentrar\b|fazer[ _-]login|/auth\b|oauth|\b2fa\b|one[ -]time[ -]code|verification[ -]code|` + "c[oó]digo[ _-]de[ _-](verifica[cç][aã]o|acesso)" + String.raw`|\botp\b`;
 
-// a path that starts outside the scratch folder and /tmp; a cd into a
-// project: two folders or more under home (three in a hidden one), not in
-// a folder of credentials or settings, nor climbing out of it; where a command's name stands: a
-// line's start, after a pipe, a wrapper (and its options) or find's -exec
-const OUTSIDE = String.raw`(?!<scratch>|/dev/(null|stdout|stderr)\b|/tmp(?=$|[\s/"';&|)])(?![^\s;&|]*/\.\.))(/|~|\.\.|\$HOME|\$\{HOME\}|\$env:|[A-Za-z]:[\\/])`;
-const PROJECT = String.raw`(?![^\s;&|]*\.\.)(~|\$HOME|\$\{HOME\}|/home/[^/\s"']+|/Users/[^/\s"']+|/root)/((?!\.)[^/\s"';&|]+|(?!\.(ssh|gnupg|aws|config|local|montroop)(?=$|[/\s"']))\.[^/\s"';&|]+/[^/\s"';&|]+)/[^/\s"';&|]`;
+// a folder of projects: one folder under home (two in a hidden one), not
+// one of credentials, settings or an app's data, nor climbing out of it;
+// a project is a folder in it (a cd may go into one), and a path in a
+// project is one in such a folder
+const PROJECTS = String.raw`(?![^\s;&|]*\.\.)(~|\$HOME|\$\{HOME\}|/home/[^/\s"']+|/Users/[^/\s"']+|/root)/((?!\.|Library(?=$|[/\s"']))[^/\s"';&|]+|(?!\.(ssh|gnupg|aws|config|local|montroop|mozilla|kube|docker|password-store|var|pki|thunderbird)(?=$|[/\s"']))\.[^/\s"';&|]+/[^/\s"';&|]+)`;
+const PROJECT  = PROJECTS + String.raw`/[^/\s"';&|]`;
+const IN_PROJECT = PROJECTS + String.raw`/[^/\s"';&|]+/[^/\s"';&|]`;
+
+// a path that starts outside a project, the scratch folder and /tmp, or
+// climbs out of where the call runs
+const OUTSIDE = String.raw`(?!<scratch>|/dev/(null|stdout|stderr)\b|/tmp(?=$|[\s/"';&|)])(?![^\s;&|]*/\.\.)|` + IN_PROJECT + String.raw`)(/|~|\.\.|\.\/\.\.|[^\s/;&|"'<>]+/\.\./\.\.|\$HOME|\$\{HOME\}|\$env:|[A-Za-z]:[\\/])`;
+
+// where a command's name stands: a line's start, after a pipe, a wrapper
+// (and its options) or find's -exec
 const CMD     = String.raw`(^|\n|[;|]\s*|\b(sudo|doas|env|nohup|time|exec|command|nice|ionice|timeout|stdbuf|watch|strace|xargs|parallel)\b[^\n;&|]*?\s|\s-(exec|execdir|ok|okdir)\s+)(\S*/)?`;
 const DELETES = String.raw`(rm|rmdir|unlink|shred|trash-put|Remove-Item|del)`;
 
-// a database's client, and what in it deletes data; a test or scratch
-// database: in the scratch folder or /tmp, in memory, a file of the
-// project, or named for tests
+// a database's client, and what in it deletes data. A test or scratch
+// database, as the client's words before its quoted ones name it: in the
+// scratch folder or /tmp, in memory, named for tests; or a file of the
+// project, when no cd led out of the projects and the scratch folder
 const DB      = String.raw`\b(psql|pgcli|sqlite3?|mysql|mariadb|duckdb|mongosh|mongo|redis-cli|clickhouse(-client)?|sqlcmd|cockroach)\b`;
-const WIPES   = String.raw`\b(drop\s+(table|database|schema|collection)|truncate(\s+table)?\s+["'\x60]?\w+|delete\s+from|flushall|flushdb|dropDatabase)\b|\.drop\s*\(\s*\)`;
-const TEST_DB = String.raw`<scratch>|\s["']?/tmp/|:memory:|\w_test\b|\btest_\w|\bsqlite3?\s+(-\S+\s+)*["']?(?![/~$-]|\.\.)[\w.]`;
+const WIPES   = String.raw`\b(drop\s+(table|database|schema|collection)|truncate(\s+table)?\s+["'\x60]?\w+|delete\s+from|flushall|flushdb|dropDatabase)\b|\.(drop\s*\(\s*\)|deleteMany\s*\()`;
+const TEST_DB = DB + String.raw`(\s+[^\s"']+)*?(\s+["']?|[=/])((<scratch>|/tmp)/[^\s"']*\.(db|sqlite\d?|duckdb)\b|:memory:|\w*_test\b|test_\w)`;
+const PROJECT_DB = String.raw`((?!\b(cd|pushd)\s+["']?(?!<scratch>|/tmp(?=$|[/\s"';])|` + PROJECT + String.raw`))[^\n])*?\bsqlite3?(\s+-[^\s"']+)*\s+["']?(?![/~$<-]|\.\.)[\w.]`;
 
 // a download or a decoding, and a shell or an interpreter that runs what's
 // piped into it
@@ -51,26 +63,27 @@ const RUNNER  = String.raw`((sudo|doas|env|exec|nohup|command|timeout|nice|ionic
 const STDIN   = String.raw`(\s+-[a-zA-Z]+)*(\s+(-s|-|--|/dev/stdin)(\s[^\n|;&]*)?)?\s*(\d*[<>&]+\S*\s*)*($|\n|[;&|)])`;
 
 export const ASK: Rule[] = [
-  { what: "Send a message or email as you", tools: "*__*send*, *__*reply*, *__*forward*, *__*post_message*, !*__*create*draft*, !*__*update*draft*, !*__*browser_forward, !*__*navigate_forward, !*__t3_*, " + READS, args: "" },
+  { what: "Send a message or email as you", tools: "*__*send*, *__*reply*, *__*forward*, *__*post_message*, !*__*create*draft*, !*__*update*draft*, !*__*browser_forward, !*__*navigate_forward, !*__*port_forward*, !*__*send_keys*, !*__t3_*, " + READS, args: "" },
   { what: "Send a message or email as you", tools: ACTS, args: SENDS },
-  { what: "Send a message or email as you", tools: "shell", args: String.raw`\b(sendmail|mutt|msmtp|swaks|mailx?\s+-s)\b` },
-  { what: "Pay or buy something", tools: "*__pay*, *__*_pay*, *__*payment*, *__*purchase*, *__*checkout*, *__buy*, *__*_buy*, *__order*, *__*_order*, *__*charge*, *__*transfer*, !*__t3_*, " + READS, args: "" },
+  { what: "Send a message or email as you", tools: "shell", args: String.raw`\b(sendmail|mutt|msmtp|swaks|mailx?\s+(-s\b|(-\S+\s+)*[\w.+-]+@))|\bcurl\b[^\n]*(hooks\.slack\.com/|slack\.com/api/chat\.postMessage|discord(app)?\.com/api/webhooks/|api\.telegram\.org/bot\S*/send)` },
+  { what: "Pay or buy something", tools: "*__pay*, *__*_pay*, *__*payment*, *__*purchase*, *__*checkout*, *__buy*, *__*_buy*, *__order*, *__*_order*, *__*charge*, *__*transfer*, !*__*git_checkout*, !*__t3_*, " + READS, args: "" },
   { what: "Pay or buy something", tools: ACTS, args: PAYS },
   { what: "Log in as you", tools: "*__*login*, *__*log_in*, *__*signin*, *__*sign_in*, *__*authenticate*", args: "" },
   { what: "Log in as you", tools: ACTS, args: LOGS },
-  { what: "Log in as you", tools: "shell", args: String.raw`\b(gh|npm|yarn|pnpm|docker|podman|gcloud|az|aws|firebase|vercel|netlify|heroku|wrangler|flyctl|fly|supabase|doctl)\b[^;&|\n]*\b(login|signin)\b` },
-  { what: "Publish something", tools: "*__post, *__post_*, *__*_post, *__*_post_*, *__*publish*, *__*tweet*, *__*create_release*, *__*merge_pull_request*, *__*pull_request_merge*, " + READS, args: "" },
-  { what: "Publish something", tools: "shell", args: String.raw`\bgh\s+(release\s+create|pr\s+merge|repo\s+create\b[^\n;&|]*\s--public|gist\s+create\b[^\n;&|]*\s(--public|-p)|repo\s+edit\b[^\n;&|]*\s--visibility[\s=]+public)\b|\b(npm|pnpm|yarn|bun)\s+publish\b(?![^\n;&|]*--dry-run)|\bcargo\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b|\b(vsce|ovsx)\s+publish\b|\b(docker|podman)\s+push\b` },
+  { what: "Log in as you", tools: "shell", args: String.raw`\b(gh|glab|npm|yarn|pnpm|bun|docker|podman|gcloud|az|aws|firebase|vercel|netlify|heroku|wrangler|flyctl|fly|supabase|stripe|railway|op)\s+((auth|sso|registry|account)\s+)?(login|signin|adduser)\b` },
+  { what: "Publish something", tools: "*__post, *__post_*, *__*_post, *__*_post_*, *__*publish*, *__*tweet*, *__*create_release*, *__*merge_pull_request*, *__*pull_request_merge*, !*__*draft*, !*__*http_*, " + READS, args: "" },
+  { what: "Publish something", tools: ACTS, args: POSTS },
+  { what: "Publish something", tools: "shell", args: String.raw`\bgh\s+(release\s+create|pr\s+merge|repo\s+create\b[^\n;&|]*\s--public|gist\s+create\b[^\n;&|]*\s(--public|-p)|repo\s+edit\b[^\n;&|]*\s--visibility[\s=]+public)\b|\b(npm|pnpm|yarn|bun)\b[^\n;&|'"]*?\spublish\b(?![^\n;&|]*--dry-run)|\bchangeset\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b|\b(vsce|ovsx)\s+publish\b|\b(docker|podman)\s+push\b` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`(?<![-\w])` + DELETES + String.raw`\b[^;&|\n]*[ \t]["']?` + OUTSIDE },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\b(cd|pushd|Set-Location)\s+["']?(?!` + PROJECT + ")" + OUTSIDE + String.raw`[^\n]*\b` + DELETES + String.raw`\b[^;&|\n]*[ \t]["']?(?!<scratch>|[-/~]|\$HOME|\$env:|[A-Za-z]:[\\/])[^\s;&|]` },
-  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\bfind\s+["']?` + OUTSIDE + String.raw`[^\n]*\s(-delete\b|-(exec|execdir|ok|okdir)\s+((\S*/)?(rm|rmdir|unlink|shred|trash-put|mv)\b|(\S*/)?(ba|z|da|k)?sh\s+-c\s+["'][^"'\n]*\b(rm|rmdir|unlink|shred)\b))|\bgh\s+repo\s+delete\b` },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\bfind\s+["']?(?!` + PROJECT + ")" + OUTSIDE + String.raw`[^\n]*\s(-delete\b|-(exec|execdir|ok|okdir)\s+((\S*/)?(rm|rmdir|unlink|shred|trash-put|mv)\b|(\S*/)?(ba|z|da|k)?sh\s+-c\s+["'][^"'\n]*\b(rm|rmdir|unlink|shred)\b))|\bgh\s+repo\s+delete\b|\bterraform\s+(destroy|apply\b[^\n;&|]*\s-destroy)\b|\baws\s+s3\s+(rb\b|rm\b[^\n;&|]*\s--recursive)|\bkubectl\s+delete\s+(namespace|ns|pvc?|persistentvolume(claim)?s?)\b|\b(docker|podman)\s+(volume\s+(rm|prune)|system\s+prune\b[^\n;&|]*\s--volumes)\b` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`(^|\n)(?=[^\n]*[\s"'=(]((?<!\b(cd|pushd|Set-Location)\s+["']?)|(?!` + PROJECT + "))" + OUTSIDE + String.raw`)[^\n]*\bxargs\b[^\n|;&]*\b(rm|rmdir|unlink|shred|trash-put)\b|\b(unlink|rmtree|rm_rf)\s*\(?\s*(glob\s*\(\s*|[\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\b(unlinkSync|rmdir|rmdirSync|removedirs|os\.remove|rmSync|rm|rm_r)\s*\(\s*([\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\bPath(\.home\(\)|\s*\(\s*["']` + OUTSIDE + String.raw`)[^\n]*?\.\s*(unlink|rmdir)\s*\(` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: CMD + String.raw`rsync\b(?=[^\n;&|]*\s--del(ete[\w-]*)?\b)[^\n;&|]*\s["']?(` + OUTSIDE + String.raw`|[\w.-]+(@[\w.-]+)?:)[^\s;&|]*["']?(\s+-\S+)*(\s+\d*[<>](?!scratch>)\S*)*\s*($|\n|[;&|])|` + CMD + String.raw`rsync\b(?=[^\n;&|]*--remove-source-files)[^\n;&|]*\s["']?` + OUTSIDE + "|" + CMD + String.raw`(truncate|mv)\b[^\n;&|]*\s["']?` + OUTSIDE + "|" + CMD + String.raw`dd\b[^\n;&|]*\bof=["']?` + OUTSIDE + "|" + CMD + String.raw`cp\b[^\n;&|]*\s/dev/null\s+["']?` + OUTSIDE + "|" + CMD + String.raw`(:|true)\s*>>?\s*["']?` + OUTSIDE + "|" + CMD + String.raw`(cp|ln)\b(?=[^\n;&|]*\s(-[a-zA-Z]*f|--force))[^\n;&|]*\s["']?` + OUTSIDE + String.raw`[^\s;&|]*["']?\s*($|\n|[;&|])` },
-  { what: "Delete files or data outside a project or the scratch folder", tools: "*__*delete*, *__*trash*, *__*destroy*, *__*drop*, *__*purge*, *__*erase*, *__*wipe*, !*__*dropdown*, !*__*delete*branch*, !*__*scheduled_task*, !*__t3_*, " + READS, args: String.raw`(^|\n)(?!<scratch>)` },
-  { what: "Delete database data", tools: "shell", args: String.raw`(^|\n)(?![^\n]*(` + TEST_DB + "))(?=[^\n]*" + DB + String.raw`)[\s\S]*?(` + WIPES + ")" },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "*__*delete*, *__*remove*, *__*trash*, *__*destroy*, *__*drop*, *__*purge*, *__*erase*, *__*wipe*, !*__*dropdown*, !*__*remove*label*, !*__*remove*reaction*, !*__*remove*member*, !*__*remove*assignee*, !*__*remove*reviewer*, !*__*delete*branch*, !*__github__delete_file, !*__*scheduled_task*, !*__t3_*, " + READS, args: String.raw`(^|\n)(?!<scratch>|/tmp(/|$))` },
+  { what: "Delete database data", tools: "shell", args: String.raw`(^|\n)(?=[^\n]*` + DB + String.raw`)(?![^\n]*` + TEST_DB + ")(?!" + PROJECT_DB + String.raw`)[\s\S]*?(` + WIPES + ")|" + CMD + String.raw`(dropdb|mysqladmin\b[^\n;&|]*\sdrop)\b` },
   { what: "Delete database data", tools: "*__*sql*, *__*query*", args: WIPES },
-  { what: "Force push to a main branch", tools: "shell", args: String.raw`\bgit\s+(-[Cc]\s+\S+\s+)*push\b(?=[^\n|;&]*\s(--force(-with-lease|-if-includes)?\b|--delete\b|-[a-zA-Z]*[fd][a-zA-Z]*\b|[+:]))(?=[^\n|;&]*[\s+:](refs/heads/)?(main|master|staging)(?=$|[\s;&|)"'\x60]))|\bgit\s+(-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s--mirror\b` },
-  { what: "Run a downloaded script", tools: "shell", args: "(" + FETCH + String.raw`)[^\n]*\|\s*(` + RUNNER + STDIN + String.raw`|xargs\b[^\n|;&]*?\s` + RUNNER + String.raw`(\s+-[a-zA-Z]*c[a-zA-Z]*)?\s*($|\n|[;&|)]))|(^|[\s;&|(])(\S*/)?(bash|sh|zsh|dash|ksh|source|\.|eval|python[\d.]*|perl|ruby|node|php|iex)(?=[\s"'(])[^\n|;&]*?(<\(|\$\(|\x60)[^)\x60\n]*?(` + FETCH + String.raw`)|(^|\n|[;&|]\s*)((sudo|doas|env|exec|nohup|command|time|nice|timeout)\b[^\n;&|$\x60]*?\s)?(\$\(|\x60)\s*(` + FETCH + String.raw`)|\biex\s*\(\s*(iwr|irm|Invoke-WebRequest|Invoke-RestMethod|New-Object\s+Net\.WebClient)\b|<downloaded> \| sh` },
+  { what: "Force push to a main branch", tools: "shell", args: String.raw`\bgit\s+(-[Cc]\s+\S+\s+)*push\b(?=[^\n|;&]*\s(--force(-with-lease)?(?![\w-])|--delete\b|-[a-zA-Z]*[fd][a-zA-Z]*\b|[+:]))(?=[^\n|;&]*[\s+:]["']?(refs/heads/)?(main|master|staging)(?=$|[\s;&|)"'\x60]))|\bgit\s+(-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s--mirror\b` },
+  { what: "Run a downloaded script", tools: "shell", args: "(" + FETCH + String.raw`)[^\n]*\|\s*(` + RUNNER + STDIN + String.raw`|xargs\b[^\n|;&]*?\s` + RUNNER + String.raw`(\s+-[a-zA-Z]*c[a-zA-Z]*)?\s*($|\n|[;&|)]))|(^|[\s;&|(])((\S*/)?(bash|sh|zsh|dash|ksh|python[\d.]*|perl|ruby|node|php|bun|deno)(\s+-[a-zA-Z]+)*|source|\.|eval|iex)\s+(<\s*)?(<\(|["']?(\$\(|\x60))[^)\x60\n]*?(` + FETCH + String.raw`)|(^|\n|[;&|]\s*)((sudo|doas|env|exec|nohup|command|time|nice|timeout)\b[^\n;&|$\x60]*?\s)?(\$\(|\x60)\s*(` + FETCH + String.raw`)|\biex\s*\(\s*(iwr|irm|Invoke-WebRequest|Invoke-RestMethod|New-Object\s+Net\.WebClient)\b|<downloaded> \| sh` },
 ];
 
 export namespace Rules {

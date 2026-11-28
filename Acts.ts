@@ -70,7 +70,12 @@ const VALUED: Record<string, Set<string>> = {
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "ash"]);
 
-const DOWNLOADS = new Set(["curl", "wget", "aria2c", "fetch"]);
+const DOWNLOADS = new Set(["curl", "wget", "aria2c", "fetch", "iwr", "irm", "Invoke-WebRequest", "Invoke-RestMethod"]);
+
+const INTERPRETERS = /^(python[\d.]*|perl|ruby|node|php|bun|deno)$/;
+
+// git's and gh's options given a message, a title, a body or notes
+const MESSAGE = /^(-[a-zA-Z]*m|--message|-t|--title|-b|--body|--notes)$/;
 
 // files that run, by their name: shell scripts, shell startup files, git
 // hooks and CI workflows, make and task files, scheduled and started
@@ -616,7 +621,7 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   const echoed = head === "printf" && raw.includes("%") ? null : !escapes ? raw : /\\([0-7xuUc%]|$)/.test(raw) ? null : raw.replace(/\\([ntr\\"'])/g, (_, e: string) => ({ n: "\n", t: "\t", r: "" })[e] ?? e);
   const prints = open ? null : head === "cat" && words.length === 1 && typeof body === "string" ? body + "\n" : (head === "echo" || head === "printf") && echoed !== null ? echoed + "\n" : null;
   const wrote = written(c.redirs, st, out, words[0]?.shown ?? "", prints);
-  const line = wrote === out.command ? wrote : [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
+  const line = wrote === out.command ? wrote : [...said(c.words.map((w) => value(w, st))), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
   const keep: Done = { line, does: true, runs: false, out: [], acts: [] };
   const quiet: Done = wrote === null ? { ...keep, does: false } : { ...keep, line: wrote };
 
@@ -665,11 +670,15 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
       st.files.set(f, null);
     }
   }
-  // a download saves where it's told, else under its address's last name;
-  // what a download pipes in, the command saves where it names
-  if (DOWNLOADS.has(name) || stages.slice(0, k).some((s) => s.k === "cmd" && DOWNLOADS.has(base(value(s.words[0] ?? { parts: [], raw: "" }, st).v)))) {
+  // a download saves where it's told, or wget's (curl's told so) under its
+  // address's last name; what a download pipes in, a redirection, tee or
+  // dd saves
+  const fetches = DOWNLOADS.has(name);
+  if (fetches || stages.slice(0, k).some((s) => s.k === "cmd" && DOWNLOADS.has(base(s.words.map((w) => value(w, st).v).find((v) => !WRAPS.has(base(v)) && !/^(-|\d|[A-Za-z_]\w*=)/.test(v)) ?? "")))) {
+    const by_name = name === "wget" || argv.some((a) => /^(-[a-zA-Z]*O[a-zA-Z]*|--remote-name(-all)?)$/.test(a));
+    const saved = fetches ? [...named, ...(by_name ? named.map(base) : [])] : name === "tee" ? named : name === "dd" ? named.map((x) => x.replace(/^of=/, "")) : [];
     const to = c.redirs.filter((r) => /^(>|>>|>\||&>|&>>)$/.test(r.op)).map((r) => path_of(value(r.to, st).v));
-    for (const f of [...named, ...named.map(base), ...named.map((x) => x.replace(/^[\w-]+=/, "")), ...to]) {
+    for (const f of [...saved, ...to]) {
       st.files.set(f, null);
       st.fetched.add(f);
     }
@@ -711,11 +720,13 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   const at = shell ? (dash === -1 ? argv.findIndex((a, n) => n > 0 && !a.startsWith("-")) : -1) : name === "source" || name === "." ? 1 : (argv[0] ?? "").includes("/") ? 0 : -1;
   // a command run in the background may change it while the call goes on
   const behind = /(^|[^&>|])&(?![&>])/.test(out.command.replace(/'[^']*'|"[^"]*"/g, ""));
-  // the file it runs: its script, or one a cat pipes into its shell
+  // the file it runs: its script, or one a cat pipes into its shell; also
+  // one a < feeds its shell, or an interpreter's
   const file = at !== -1 ? path_of(argv[at] ?? "") : shell && dash === -1 && k > 0 ? catted(stages, k, st) : null;
   const kept = file === null ? undefined : st.files.get(file);
   const text = typeof kept === "string" && behind ? null : kept;
-  if (text === null && file !== null && st.fetched.has(file)) {
+  const loads = [file ?? "", ...(INTERPRETERS.test(name) ? [argv.slice(1).find((a) => !a.startsWith("-")) ?? ""] : []), ...(shell ? c.redirs.filter((r) => r.op === "<").map((r) => value(r.to, st).v) : [])].map(path_of);
+  if (loads.some((f) => f !== "" && st.fetched.has(f) && (st.files.get(f) === null || behind))) {
     return { ...keep, line: line + "\n<downloaded> | sh" };
   }
   const opened = words.slice(words.length - argv.length);
@@ -749,6 +760,14 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     return argv.some((a) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a)) ? keep : quiet;
   }
   return QUIET.has(name) ? quiet : keep;
+}
+
+// a command's words as its line shows them, but for what git (committing,
+// tagging, merging) or gh is given as a message, a title, a body or notes:
+// text no command of the line runs
+function said(words: { v: string; shown: string }[]): string[] {
+  const at = words.findIndex((x) => base(x.v) === "gh" || (base(x.v) === "git" && words.some((y) => /^(commit|tag|merge|notes|stash)$/.test(y.v))));
+  return words.map((x, n) => (at === -1 || n <= at ? x.shown : MESSAGE.test(words[n - 1]?.v ?? "") ? "''" : /^--(message|title|body|notes)=/.test(x.v) ? x.v.replace(/=[\s\S]*/, "=''") : x.shown));
 }
 
 function base(path: string): string {
