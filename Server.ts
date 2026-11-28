@@ -2620,7 +2620,9 @@ function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
 // a run timer's run ended: its token revoked; one that failed counted,
 // its mon told once they come to the timer's number (Timer.timer_ran);
 // the one run of a once timer that failed told at once. Told as a wake of
-// the run's, so a restart neither loses nor repeats it
+// the run's, so a restart doesn't repeat it, and the timer saved told only
+// once the wake is logged or queued, so a restart before that doesn't lose
+// it (one after it, before the save, may have the next failure tell again)
 function timer_ran(chat: Chat, text_tag: string, ran: Ran, text: string): void {
   const tag = Timer.tag_read(text_tag);
   if (tag === null) {
@@ -2628,23 +2630,26 @@ function timer_ran(chat: Chat, text_tag: string, ran: Ran, text: string): void {
   }
   Token.revoke(tag.run);
   const t = chat.mem.timers.find((x) => x.id === tag.timer);
-  const tell = (said: string) => void Chat.wake(chat, { id: "timer " + tag.timer + " run " + tag.run, agent: chat.who, text: said }).then((out) => out.error !== undefined && console.error("troop: timer " + tag.timer + ": its mon wasn't told: " + out.error));
+  const tell = (said: string) => Chat.wake(chat, { id: "timer " + tag.timer + " run " + tag.run, agent: chat.who, text: said }).then((out) => {
+    if (out.error !== undefined) {
+      console.error("troop: timer " + tag.timer + ": its mon wasn't told: " + out.error);
+    }
+  });
   if (ran === "gone") {
     return;
   }
   if (t?.run === undefined) {
     if (ran === "failed" && tag.once) {
-      tell(Timer.timer_failed({ id: tag.timer, cron: null, run: { device: tag.device, failed: 1 } }, text));
+      void tell(Timer.timer_failed({ id: tag.timer, cron: null, run: { device: tag.device, failed: 1 } }, text));
     }
     return;
   }
   const { timer, tell: told } = Timer.timer_ran({ ...t, run: t.run }, ran === "ok");
   chat.mem.timers = chat.mem.timers.map((x) => (x === t ? timer : x));
-  Memory.save(chat.mem);
-  Chat.change(chat);
-  if (told) {
-    tell(Timer.timer_failed(timer, text));
-  }
+  void (told ? tell(Timer.timer_failed(timer, text)) : Promise.resolve()).then(() => {
+    Memory.save(chat.mem);
+    Chat.change(chat);
+  });
 }
 
 export async function serve(port: number): Promise<void> {
