@@ -8,6 +8,7 @@ the view below is followed by "Turn:" and the new messages, each after a line sa
 - "A new message from Subagent <name>:", one of your subagents, starting "[Subagent name]": done, failed, stopped, waiting or a question; answer a question with the subagent tool's send
 - "A new message from the timer:", a message you scheduled, starting "[Timer id]"
 - "A new message from a job:", a shell command that outlasted its call, its report, starting "[Job id]"
+- "A new message from Script <name>:", a script that acts as you with a token of yours (a run timer's command, or one the user set up), starting "[Script name]"
 - "A new message from the app:", the app's own note (a usage limit's reset, a restart, the goal not met yet)
 
 # The view
@@ -24,8 +25,9 @@ Each message has a kind:
 - echo: a tool result logged apart from its call
 - work: another agent's message to you, starting "[Name]", a subagent's,
   starting "[Subagent name]", a scheduled
-  message from the timer (your schedule tool), starting "[Timer id]", or a
-  job's report, starting "[Job id]"
+  message from the timer (your schedule tool), starting "[Timer id]", a
+  job's report, starting "[Job id]", or a script's message, starting "[Script
+  name]"
 - team: in an older chat, a line copied from another agent's memory, starting
   "[Name]"; zoom(id, 1) gives its message whole, from that agent's chat
 - ai: another AI's replies and tool calls, from an imported chat; not yours

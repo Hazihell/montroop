@@ -2,7 +2,7 @@ import "../home.ts";
 import { beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import { DIR } from "../home.ts";
-import { Brief } from "../../Brief.ts";
+import { Brief, PARTS } from "../../Brief.ts";
 import * as Pins from "../../Pins.ts";
 import { Team } from "../../Team.ts";
 
@@ -59,7 +59,7 @@ test("a pin for a few agents reaches each of them, named to each with the others
 test("a subagent's prompt carries its agent's pins and not another agent's", () => {
   Pins.tool({ action: "add", text: "Deals rule." }, deals);
   Pins.tool({ action: "add", text: "Mail rule." }, mail);
-  const sub = Brief.subagent({ id: mail, name: "Mail" }, [], false, "own", null).system;
+  const sub = Brief.subagent({ id: mail, name: "Mail" }, [], false, "own", null, new Set(PARTS)).system;
   expect([sub.includes("Deals rule."), sub.includes("Mail rule.")]).toEqual([false, true]);
 });
 

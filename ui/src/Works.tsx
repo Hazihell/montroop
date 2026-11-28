@@ -70,10 +70,10 @@ function WorkMeter({ m }: { m: View.Meter }): ReactNode {
   );
 }
 
-// how it runs: its model and effort, and how full its context is; long:
-// the tokens too, in words
+// how it runs: its model and effort, the script that started it, and how
+// full its context is; long: the tokens too, in words
 export function WorkHow({ w, long = false }: { w: View.SessionRow; long?: boolean }): ReactNode {
-  const how = [w.model, w.effort].filter((x) => x !== "").join(" · ");
+  const how = [w.model, w.effort, w.script === "" ? "" : "script " + w.script].filter((x) => x !== "").join(" · ");
   if (how === "" && w.meter === null) {
     return null;
   }

@@ -12,7 +12,10 @@
 // launch once the first has begun to answer. When a run ends, or waits on
 // the owner or on its agent's answer, the agent gets one message that
 // starts its turn ("[Subagent name] done: …"), kept in the record till
-// it's in the agent's chat, so a restart neither loses nor repeats it.
+// it's in the agent's chat, so a restart neither loses nor repeats it (one
+// that reports to no one tells only its questions). An ephemeral one is
+// archived once its run is over and its holder gone, its provider's
+// transcript removed with its folder.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -21,7 +24,7 @@ import type { Vendor } from "./AskAI.ts";
 import { Browser, MEDIA } from "./Browser.ts";
 import { call_gist, call_parse } from "./Call.ts";
 import * as config from "./Config.ts";
-import { Gate, type Asked } from "./Gate.ts";
+import { Gate, type Asked, type Runner } from "./Gate.ts";
 import { Hold } from "./Hold.ts";
 import { Holders, type Holder } from "./Holders.ts";
 import { err_why } from "./Err.ts";
@@ -31,11 +34,13 @@ import { QUESTION, Question } from "./Question.ts";
 import { Room } from "./Room.ts";
 import { Setup } from "./Setup.ts";
 import { LABELS, Pick } from "./Pick.ts";
+import { Providers } from "./Providers.ts";
 import type { Job } from "./Driver.ts";
 import { LIVE, Session, type Effect, type Mode, type Parked, type Run } from "./Session.ts";
 import type { Wake } from "./Wake.ts";
 import { Team } from "./Team.ts";
 import { Tools } from "./Tools.ts";
+import type { Kit } from "./Wire.ts";
 import { clock, PICTURE, VIDEO, type SessionPage, type SessionRow, type Waits } from "./View.ts";
 import { Wire, type Ev, type Told } from "./Wire.ts";
 import { Worktree } from "./Worktree.ts";
@@ -47,8 +52,13 @@ type Sent = "steered" | "queued" | "answered" | "started" | "again";
 
 // a subagent's job, fixed at its start: the job its holders run (its
 // context's resume and its tools set at each launch), whether it gets the
-// devices' MCP tools
-type Sub = { job: Omit<Job, "dir" | "tools">; mcp: boolean };
+// devices' MCP tools, the devices' tools and the skill tool (one started
+// before those two were options gets them)
+type Sub = { job: Omit<Job, "dir" | "tools">; mcp: boolean; devices?: boolean; skills?: boolean };
+
+// what a wait on a subagent sees: its state, and its latest run's result
+// (done) or why it ended so (failed, stopped)
+type Waited = { id: string; name: string; status: string; waits: Waits; result: string; why: string };
 
 export const DIR = path.join(config.DIR, "sessions");
 
@@ -120,6 +130,8 @@ const CALLS = new Map<string, { session: string; stop: AbortController }>();
 const TRIED = new Map<string, number[]>();
 // the subagents whose worktree waits for their holder to end, to be removed
 const TIDYING = new Set<string>();
+// the ephemeral subagents waiting for their holder to end, to be archived
+const REAPING = new Set<string>();
 // the siblings started with a subagent, launched once it has begun to
 // answer
 const FOLLOW = new Map<string, string[]>();
@@ -161,7 +173,7 @@ export namespace Sessions {
           release(id);
         }
       };
-    }, welcome, gone, call, took: (_, c) => Session.took(c), scratch: () => Tools.scratch(tools), mine: (id) => Session.get(id) !== null });
+    }, welcome, gone, call, took: (_, c) => Session.took(c), scratch: () => Tools.scratch(tools), rules: (id) => Gate.rules(runner(Session.get(id))), mine: (id) => Session.get(id) !== null });
     Session.unsent().forEach(deliver);
     for (const s of Session.list(null)) {
       if (LIVE.includes(s.status)) {
@@ -173,8 +185,15 @@ export namespace Sessions {
       }
       if (!LIVE.includes(s.status)) {
         tidy(s.id, true);
+        reap(s.id);
       }
     }
+  }
+
+  // who a subagent's calls run for: its agent, and the script that
+  // started it
+  function runner(s: Session | null): Runner {
+    return { agent: s?.agent ?? "", script: s?.script ?? "" };
   }
 
   // a live session's holder, to link to
@@ -223,10 +242,14 @@ export namespace Sessions {
       Setup.arm(s.agent, s.repo, s.worktree, s.dir);
     }
     const t = HOOKS.tools;
-    const tools = t === null ? [] : Tools.kit(t, s.agent, { memory: s.memory === 1, mcp: sub.mcp, write: s.write === 1 });
     const c = sub.job.context;
     const job = { ...sub.job, context: c.kind === "native" ? { ...c, resume: s.sdk } : c, tools: [] };
-    return Holders.launch(h, "Montroop subagent " + s.name, { job, prompt, rules: config.ASK, scratch: t === null ? {} : Tools.scratch(t), tools });
+    return Holders.launch(h, "Montroop subagent " + s.name, { job, prompt, rules: Gate.rules(runner(s)), scratch: t === null ? {} : Tools.scratch(t), tools: kit_of(s, sub) });
+  }
+
+  // Montroop's tools a subagent is offered, as its job says
+  function kit_of(s: Session, sub: Sub): Kit[] {
+    return HOOKS.tools === null ? [] : Tools.kit(HOOKS.tools, s.agent, { memory: s.memory === 1, mcp: sub.mcp, write: s.write === 1, devices: sub.devices !== false, skills: sub.skills !== false });
   }
 
   // a subagent's job, or why it can't be read
@@ -297,6 +320,7 @@ export namespace Sessions {
     }
     release(id);
     tidy(id, false);
+    reap(id);
     HOOKS.change();
   }
 
@@ -325,7 +349,7 @@ export namespace Sessions {
     }
     // a tool a subagent's options leave out is refused here too
     const sub = job_of(s);
-    const offered = typeof sub !== "string" && Tools.kit(HOOKS.tools, s.agent, { memory: s.memory === 1, mcp: sub.mcp, write: s.write === 1 }).some((t) => t.name === tool);
+    const offered = typeof sub !== "string" && kit_of(s, sub).some((t) => t.name === tool);
     if (!offered) {
       Holders.send(id, { $: "result", id: c, out: { text: "No tool " + tool + ".", fail: true } });
       return;
@@ -377,7 +401,34 @@ export namespace Sessions {
       }
     }
     tidy(id, true);
+    reap(id);
     HOOKS.change();
+  }
+
+  // an ephemeral one archived once its run is over and its holder has
+  // ended (looked at again each second till it has), its provider's
+  // transcript removed: nothing resumes it. One whose branch has work found
+  // nowhere else is left as it is
+  function reap(id: string): void {
+    const s = Session.get(id);
+    if (s === null || s.ephemeral === 0 || s.archived !== 0 || LIVE.includes(s.status) || REAPING.has(id)) {
+      return;
+    }
+    if (Holders.alive(holder(s))) {
+      REAPING.add(id);
+      setTimeout(() => {
+        REAPING.delete(id);
+        reap(id);
+      }, 1000).unref();
+      return;
+    }
+    const sub = job_of(s);
+    const why = archive(id, false);
+    if (why !== null) {
+      console.error("troop: ephemeral subagent " + s.name + " not archived: " + why);
+    } else if (typeof sub !== "string" && s.sdk !== "") {
+      Providers.forget(sub.job.account, s.dir, s.sdk);
+    }
   }
 
   // a worktree on no branch removed once its run is over and its holder
@@ -604,7 +655,7 @@ export namespace Sessions {
     // one Claude Code names on its own (opus, its default): the least window
     const window = model?.window ?? Math.min(...models.map((m) => m.window));
     return {
-      id: s.id, name: s.name, who: Session.label(s), agent: s.agent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort,
+      id: s.id, name: s.name, who: Session.label(s), agent: s.agent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort, script: s.script,
       status: s.status, waits, until: waits === "limit" ? told.until : null, meter: told.used === null ? null : { tokens: told.used, window },
       last: told.last, started: run?.started ?? s.made, ended, at: s.at, unseen: ended !== null && ended > s.seen,
     };
@@ -651,6 +702,23 @@ export namespace Sessions {
     const dir = path.join(s.dir, MEDIA);
     const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => FILE.test(f) && fs.statSync(path.join(dir, f)).isFile()) : [];
     return names.map((f) => ({ f, at: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => a.at - b.at).map(({ f }) => f);
+  }
+
+  // a subagent of agent's once its run is over, or ms on, or the waiter
+  // gone (as it is then); null: agent has no such subagent, archived or not
+  export async function waited(agent: string, id: string, ms: number, signal: AbortSignal): Promise<Waited | null> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const s = Session.get(id);
+      if (s === null || s.agent !== agent) {
+        return null;
+      }
+      const run = Session.run(id);
+      if (!LIVE.includes(s.status) || Date.now() >= end || signal.aborted) {
+        return { id, name: s.name, status: s.status, waits: row(s).waits, result: s.status === "done" ? run?.report ?? "" : "", why: run?.why ?? "" };
+      }
+      await Bun.sleep(200);
+    }
   }
 
   // what the subagent tool does but start: on the agent's own subagents,

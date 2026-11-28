@@ -17,7 +17,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Out } from "./Agent.ts";
 import { AskAI, type Ask, type Call, type End, type Event, type Said } from "./AskAI.ts";
-import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
 import { Gate, type Asked } from "./Gate.ts";
 import { Hold, START } from "./Hold.ts";
@@ -150,6 +149,7 @@ export namespace Held {
         }
       },
       scratch : () => Tools.scratch(tools),
+      rules   : (id) => Gate.rules({ agent: DOING.get(id)?.port.id ?? "", script: "" }),
     });
   }
 
@@ -223,7 +223,7 @@ export namespace Held {
     save(t);
     port.begin(t.rec.from);
     const { steer: _steer, used: _used, repick: _repick, server: _server, cached: _cached, ...plain } = ask;
-    const why = Holders.launch(holder, "Montroop turn of " + port.name, { rules: config.ASK, scratch: Tools.scratch(port.tools), tools: kit, turn: { ask: plain, notes: Object.fromEntries(Object.entries(notes).map(([prefix, n]) => [prefix, n.notes])), shared: { ai: AskAI.shared(), limits: Limit.shared() } } });
+    const why = Holders.launch(holder, "Montroop turn of " + port.name, { rules: Gate.rules({ agent: port.id, script: "" }), scratch: Tools.scratch(port.tools), tools: kit, turn: { ask: plain, notes: Object.fromEntries(Object.entries(notes).map(([prefix, n]) => [prefix, n.notes])), shared: { ai: AskAI.shared(), limits: Limit.shared() } } });
     if (why !== null) {
       finish(t, { ok: false, text: "its holder didn't start: " + why });
       drop(t);

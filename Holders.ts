@@ -15,6 +15,7 @@ import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
 import { Hold, START, type Begin, type Start } from "./Hold.ts";
 import { get, rec, str } from "./Json.ts";
+import type { Rule } from "./Rules.ts";
 import { active, command, halt, transient } from "./Service.ts";
 import { VERSION, Wire, type Ev, type FromHold, type Scratch, type Told, type ToHold } from "./Wire.ts";
 
@@ -28,10 +29,10 @@ export type Holder = { id: string; dir: string; unit: string; sock: string };
 // first message, with the ids of the calls the holder has parked and of
 // the questions waiting. gone: the holder ended, its log taken in. call:
 // one of Montroop's tools to run for it; took: it has the result of a call.
-// scratch: the devices' scratch folders, which its rules read. mine: the
-// holders this owner has, by id; acks: it acks what it took in itself
-// (ack), else each event is acked once told; live: a main turn's text as it
-// comes
+// scratch: the devices' scratch folders, which its rules read; rules: the
+// ask rules that park its calls (Gate.rules). mine: the holders this owner
+// has, by id; acks: it acks what it took in itself (ack), else each event
+// is acked once told; live: a main turn's text as it comes
 type On = {
   held    : (id: string) => { holder: Holder; ack: number } | null;
   told    : (id: string, t: Told) => () => void;
@@ -40,6 +41,7 @@ type On = {
   call    : (id: string, call: string, tool: string, input: Record<string, unknown>) => void;
   took    : (id: string, call: string) => void;
   scratch : () => Scratch;
+  rules   : (id: string) => Rule[];
   mine    : (id: string) => boolean;
   acks?   : boolean;
   live?   : (id: string, ev: Extract<FromHold, { $: "live" }>["ev"]) => void;
@@ -60,7 +62,7 @@ const LINKS = new Map<string, Link>();
 const OWNERS: On[] = [];
 
 // what owns a holder no owner has
-const NONE: On = { held: () => null, told: () => () => {}, welcome: () => {}, gone: () => {}, call: () => {}, took: () => {}, scratch: () => ({}), mine: () => true };
+const NONE: On = { held: () => null, told: () => () => {}, welcome: () => {}, gone: () => {}, call: () => {}, took: () => {}, scratch: () => ({}), rules: () => config.ASK, mine: () => true };
 
 export namespace Holders {
 
@@ -84,7 +86,7 @@ export namespace Holders {
   // the ask rules and scratch folders as they are now, to every holder linked
   export function rules(): void {
     const now = scratch();
-    LINKS.forEach((l) => Wire.send(l.sock, { $: "rules", rules: config.ASK, scratch: now }));
+    LINKS.forEach((l, id) => Wire.send(l.sock, { $: "rules", rules: owner(id).rules(id), scratch: now }));
   }
 
   // what a holder told is taken in as far as seq, by an owner that acks
@@ -171,7 +173,7 @@ export namespace Holders {
     sock.setEncoding("utf8");
     sock.on("connect", () => {
       l.tries = 0;
-      Wire.send(sock, { $: "hello", v: VERSION, ack: owner(id).held(id)?.ack ?? 0, rules: config.ASK, scratch: scratch() });
+      Wire.send(sock, { $: "hello", v: VERSION, ack: owner(id).held(id)?.ack ?? 0, rules: owner(id).rules(id), scratch: scratch() });
     });
     sock.on("data", Wire.lines((msg) => {
       try {

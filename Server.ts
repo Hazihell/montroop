@@ -37,7 +37,9 @@ import { Held, type Port } from "./Held.ts";
 import { Session } from "./Session.ts";
 import { Sessions } from "./Sessions.ts";
 import { Subagents } from "./Subagents.ts";
-import { SEARCHES, Tools, type Seat } from "./Tools.ts";
+import { SEARCHES, Tools, type Ran, type Seat } from "./Tools.ts";
+import { Script } from "./Script.ts";
+import { Token } from "./Token.ts";
 import { ACTIVE, asker, ASKS, FRAME, IDLE, IMAGES, limit_note, LINES, LINES_MOST, live_push, PING, QUIT, SUMMARIES, TICK, TURN, WIRE, type Answer, type Live, type Part, type Pending, type Queued, type Server as Out, type Sums, type Talk as Meter, TOKEN, type Wait, type Mate } from "./View.ts";
 import * as Web from "./Web.ts";
 import * as config from "./Config.ts";
@@ -48,8 +50,8 @@ import { Wire } from "./Wire.ts";
 import { Holders } from "./Holders.ts";
 import hello_md from "./prompts/hello.md" with { type: "text" };
 
-// agent: the chat a browser shows, by its agent's id
-type Sock = ServerWebSocket<{ who: string; tab: string; wire: string | null; host: string | null; work: string; scratch: string | null; shell: string | null; device: string | null; seen: Set<string>; active: number; agent: string }>;
+// agent: the chat a browser shows, by its agent's id; joined: when it linked
+type Sock = ServerWebSocket<{ who: string; tab: string; wire: string | null; host: string | null; work: string; scratch: string | null; shell: string | null; device: string | null; seen: Set<string>; active: number; agent: string; joined: number }>;
 
 // where a chat's messages go: a link, or a page being made (#185)
 type To = { data: { seen: Set<string> }; send: (text: string, compress?: boolean) => unknown };
@@ -187,7 +189,7 @@ export namespace Chat {
       id, who: id, mem, tools, pick, socks: new Set(), acts: new Map(), main, model: "", check: null, asked: false,
       eye: { parts: [], from: 0 }, after: Promise.resolve(), batch: null, writes: Promise.resolve(), held: null, sums: null, resume: null, limits: null, bell: undefined, fresh: true, told: false, gist: -1, stopped: false, leader: null, keyed: null, gone: [],
     };
-    const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text, true), timed: () => Chat.timed(chat), message: (to, text) => Chat.message(chat, to, text), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
+    const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text, true), timed: () => Chat.timed(chat), ran: (tag, ran, text) => timer_ran(chat, tag, ran, text), message: (to, text, by) => Chat.message(chat, to, text, by), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
     tools.seats.set(id, seat);
     Main.chats.set(id, chat);
     Main.keep_picks();
@@ -619,9 +621,14 @@ export namespace Chat {
     return wake?.kind === "job" ? Prompts.sender("job") : wake?.kind === "timer" ? Prompts.sender("timer") : wake?.who ?? Prompts.sender("timer");
   }
 
-  // another agent's message, as it lands in that one's chat: a turn there
-  export async function message(chat: Chat, to: string, text: string): Promise<Done> {
+  // another agent's message, as it lands in that one's chat: a turn there;
+  // by: a script's, as chat's agent's (its token's name; "": the agent's
+  // own), which may message that agent itself too (to "": it)
+  export async function message(chat: Chat, to: string, text: string, by: string): Promise<Done> {
     const name = Chat.name(chat);
+    if (by !== "") {
+      return await script_message(chat, to.trim() === "" ? name : to, text, by);
+    }
     const them = Team.by_name(to);
     if (them === null || them.id === chat.id) {
       const others = Team.active().filter((a) => a.id !== chat.id).map((a) => a.name);
@@ -1309,9 +1316,13 @@ export namespace Chat {
     posts.forEach((post) => void Run.take(chat.main, post));
   }
 
+  // the bell for the next timer due, or (retry) RING on; a run owed rings
+  // RING on too, to try its device again
   export function timed(chat: Chat, retry = false): void {
     clearTimeout(chat.bell);
-    const first = retry ? Date.now() + RING : Math.min(...chat.mem.timers.map((t) => Date.parse(t.at)));
+    const owed = chat.mem.timers.some((t) => t.run !== undefined && t.run.owed !== null);
+    const next = Math.min(...chat.mem.timers.filter((t) => !Timer.timer_waits(t)).map((t) => Date.parse(t.at)));
+    const first = retry ? Date.now() + RING : Math.min(next, owed ? Date.now() + RING : Infinity);
     if (first < Infinity) {
       chat.bell = setTimeout(() => Chat.fire(chat, Date.now()), Math.min(WAKE, Math.max(0, first - Date.now())));
     }
@@ -1325,7 +1336,7 @@ export namespace Chat {
     Chat.hold(chat, () => {
       const mem = chat.mem;
       const at = Math.max(now, Date.now());
-      const dues = mem.timers.filter((t) => Date.parse(t.at) <= at);
+      const dues = mem.timers.filter((t) => Date.parse(t.at) <= at && !Timer.timer_waits(t));
       try {
         if (dues.length > 0 && Web.full()) {
           console.error("troop: the schedules wait: " + Web.FULL);
@@ -1334,12 +1345,13 @@ export namespace Chat {
         if (dues.length > 0) {
           const act = (t: Timer.Timer) => "timer " + t.id + " " + t.at;
           const fresh = dues.filter((t) => Owner.act_get(act(t)) === null && !chat.main.queue.some((x) => x.q.act === act(t)));
-          mem.timers = mem.timers.flatMap((t) => (dues.includes(t) ? (Timer.timer_after(t, at) ?? []) : [t]));
-          fresh.forEach((t) => void Run.take(chat.main, { kind: "work", text: Timer.timer_say(t, at), images: [], act: act(t) }));
+          mem.timers = mem.timers.flatMap((t) => (dues.includes(t) ? (Timer.timer_fired(t, at, fresh.includes(t)) ?? []) : [t]));
+          fresh.filter((t) => t.run === undefined).forEach((t) => void Run.take(chat.main, { kind: "work", text: Timer.timer_say(t, at), images: [], act: act(t) }));
           mem.queue = chat.main.queue.map((x) => x.q);
           Memory.save_queue(mem);
           Memory.save(mem);
         }
+        timer_owed(chat);
         Chat.timed(chat);
       } catch (err) {
         console.error("troop: the schedules failed: " + err_stack(err));
@@ -1513,7 +1525,16 @@ export namespace Chat {
       }
       case "running": {
         if (sock.data.device !== null) {
-          Tools.running(chat.tools, sock.data.device, sock.data.tab, msg.jobs);
+          const device = sock.data.device;
+          Tools.running(chat.tools, device, sock.data.tab, msg.jobs);
+          // a run started before this link that this device runs no more
+          // and never told the end of (it came back as a new process): its
+          // token revoked
+          const runs = Tools.tags(chat.tools).filter((x) => x.device === device).flatMap((x) => Timer.tag_read(x.tag)?.run ?? []);
+          Token.settle({ device, signin: sock.data.who }, runs, sock.data.joined);
+          // the runs owed start once a device has said what it runs, so a
+          // run still running skips the next
+          Main.chats.forEach((c) => timer_owed(c));
         }
         return {};
       }
@@ -1598,7 +1619,18 @@ export namespace Chat {
         return {};
       }
       case "done": {
-        return device === "" ? { error: "Only a device reports jobs." } : Chat.wake(chat, { id: String(msg.id), agent: typeof msg.agent === "string" ? msg.agent : chat.who, text: String(msg.text) });
+        if (device === "") {
+          return { error: "Only a device reports jobs." };
+        }
+        // a run timer's job, told once
+        if (typeof msg.tag === "string") {
+          if (Owner.act_get(String(msg.id)) === null) {
+            Owner.act_put(String(msg.id), {});
+            timer_ran(chat, msg.tag, msg.ok === true ? "ok" : "failed", String(msg.text));
+          }
+          return {};
+        }
+        return Chat.wake(chat, { id: String(msg.id), agent: typeof msg.agent === "string" ? msg.agent : chat.who, text: String(msg.text) });
       }
       case "unschedule": {
         Tools.unschedule({ mem: chat.mem, timed: () => Chat.timed(chat) }, String(msg.id));
@@ -2184,6 +2216,7 @@ export namespace Main {
     Main.chats.delete(chat.id);
     Tools.unseat(Main.tools, chat.who);
     Team.drop(chat.id);
+    Token.drop(chat.id);
     Setup.drop(chat.id);
     Pins.drop(chat.id);
     chat.socks.forEach((sock) => Chat.join(Main.first(), sock, chat.id));
@@ -2232,6 +2265,9 @@ export namespace Main {
     }
     if (p === "/api/sessions" || p.startsWith("/api/sessions/")) {
       return await Sessions.http(req, p);
+    }
+    if (p === "/api/tokens" || p.startsWith("/api/tokens/")) {
+      return await Token.http(req, p);
     }
     const one = /^\/api\/agents\/([a-z0-9]{1,16})(?:\/(archive|restore|left|prompts))?$/.exec(p);
     if (one !== null) {
@@ -2284,13 +2320,17 @@ export namespace Main {
       if (!OWN.includes(p) && !p.startsWith("/image/") && !p.startsWith("/media/") && !p.startsWith("/api/")) {
         return Web.file(p, req, (id) => Chat.opening(Main.chat_of(id)));
       }
+      // a script's, signed with its token, not the owner's sign-in
+      if (p.startsWith("/api/script/")) {
+        return await Script.http(req, p, Main.tools);
+      }
       if (!Owner.is(req)) {
         return new Response("sign in first", { status: 401 });
       }
       if (p === "/ws") {
         const q    = new URL(req.url).searchParams;
         const who  = Owner.hash(Owner.token(req));
-        const data = { who, tab: q.get("tab") ?? "", wire: q.get("wire"), host: q.get("device"), work: q.get("work") ?? "~/.montroop/work", scratch: q.get("scratch"), shell: q.get("shell") === "PowerShell" ? "PowerShell" : null, device: null, seen: new Set<string>(), active: 0, agent: Main.chat_of(q.get("agent")).id };
+        const data = { who, tab: q.get("tab") ?? "", wire: q.get("wire"), host: q.get("device"), work: q.get("work") ?? "~/.montroop/work", scratch: q.get("scratch"), shell: q.get("shell") === "PowerShell" ? "PowerShell" : null, device: null, seen: new Set<string>(), active: 0, agent: Main.chat_of(q.get("agent")).id, joined: Date.now() };
         return server.upgrade(req, { data }) ? undefined : new Response("upgrade failed", { status: 400 });
       }
       return await Main.page(p, req);
@@ -2616,6 +2656,101 @@ function own_settings(chat: Chat, args: Record<string, unknown>): Done {
   const change = Object.fromEntries(Object.entries(args).filter(([k, v]) => k !== "action" && v !== null && v !== undefined));
   const why = Team.mine_refused(change, chat.mem.leader);
   return why === null ? edit_answer(edit_mon(chat, change, chat), true) : { text: why, fail: true };
+}
+
+// a script's message, by its token's name, as chat's agent's: "[Script
+// name] text" in the chat of to (another agent's says whose script it is)
+async function script_message(chat: Chat, to: string, text: string, by: string): Promise<Done> {
+  const them = Team.by_name(to);
+  const there = them === null ? undefined : Main.chats.get(them.id);
+  if (them === null || there === undefined) {
+    return { text: "No mon " + to + ". The mons: " + (Team.active().map((a) => a.name).join(", ") || "none") + ".", fail: true };
+  }
+  if (them.archived !== 0) {
+    return { text: them.name + " is archived.", fail: true };
+  }
+  if (text.trim() === "") {
+    return { text: "Say something.", fail: true };
+  }
+  const said = wake_text("script", by, text);
+  const why = await Run.take(there.main, { kind: "work", text: them.id === chat.id ? said : said.replace("] ", "] " + Chat.name(chat) + "'s script, "), images: [] });
+  return why === null ? { text: "Sent to " + them.name + ".", fail: false } : { text: why, fail: true };
+}
+
+// the runs run timers owe, each started if its device is linked (one whose
+// last run still runs skips this one); a once timer's goes with its run
+function timer_owed(chat: Chat): void {
+  if (Chat.archived(chat)) {
+    return;
+  }
+  const mem = chat.mem;
+  let changed = false;
+  mem.timers = mem.timers.flatMap((t) => {
+    if (t.run === undefined || t.run.owed === null) {
+      return [t];
+    }
+    const act = "timer " + t.id + " " + t.run.owed;
+    if (Owner.act_get(act) === null && !timer_run(chat, t, act)) {
+      return [t];
+    }
+    changed = true;
+    return Timer.timer_started({ ...t, run: t.run }) ?? [];
+  });
+  if (changed) {
+    Memory.save(mem);
+    Chat.timed(chat);
+  }
+}
+
+// a run timer's command started as a job on its device, with a token of
+// its own for its mon (its end, told by the device, revokes it: timer_ran,
+// or Token.settle); false: its device isn't linked now
+function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
+  const run = t.run;
+  const signin = run === undefined ? null : Tools.signin(chat.tools, run.device);
+  if (run === undefined || signin === null) {
+    return false;
+  }
+  Owner.act_put(act, {});
+  if (Tools.tags(chat.tools).some((x) => x.agent === chat.who && Timer.tag_read(x.tag)?.timer === t.id)) {
+    console.log("troop: timer " + t.id + "'s last run still runs: this one skipped");
+    return true;
+  }
+  const { token, secret } = Token.make(chat.id, "timer " + t.id, "run", { device: run.device, signin });
+  const tag: Timer.Tag = { timer: t.id, run: token.id, once: t.cron === null, device: run.device };
+  const job = { name: "run", input: { command: run.command, env: { TROOP_TOKEN: secret }, tag: JSON.stringify(tag) }, cwd: chat.who };
+  void Tools.job(chat.tools, run.device, job, new AbortController().signal, crypto.randomUUID()).then((out) => out.fail && console.error("troop: timer " + t.id + "'s run: " + out.text));
+  return true;
+}
+
+// a run timer's run ended: its token revoked; one that failed counted,
+// its mon told once they come to the timer's number (Timer.timer_ran);
+// the one run of a once timer that failed told at once. Told as a wake of
+// the run's, so a restart neither loses nor repeats it
+function timer_ran(chat: Chat, text_tag: string, ran: Ran, text: string): void {
+  const tag = Timer.tag_read(text_tag);
+  if (tag === null) {
+    return;
+  }
+  Token.revoke(tag.run);
+  const t = chat.mem.timers.find((x) => x.id === tag.timer);
+  const tell = (said: string) => void Chat.wake(chat, { id: "timer " + tag.timer + " run " + tag.run, agent: chat.who, text: said }).then((out) => out.error !== undefined && console.error("troop: timer " + tag.timer + ": its mon wasn't told: " + out.error));
+  if (ran === "gone") {
+    return;
+  }
+  if (t?.run === undefined) {
+    if (ran === "failed" && tag.once) {
+      tell(Timer.timer_failed({ id: tag.timer, cron: null, run: { device: tag.device, failed: 1 } }, text));
+    }
+    return;
+  }
+  const { timer, tell: told } = Timer.timer_ran({ ...t, run: t.run }, ran === "ok");
+  chat.mem.timers = chat.mem.timers.map((x) => (x === t ? timer : x));
+  Memory.save(chat.mem);
+  Chat.change(chat);
+  if (told) {
+    tell(Timer.timer_failed(timer, text));
+  }
 }
 
 export async function serve(port: number): Promise<void> {

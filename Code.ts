@@ -75,6 +75,21 @@ type Turn = { end: End } | { limit: number | null } | { steered: true } | { died
 
 export namespace Code {
 
+  // the files of a native session (id sdk) Claude Code keeps in its config
+  // folder dir: its transcript in projects/<its folder>/, and the folder
+  // of its subagents' and tools' files beside it; that projects folder too
+  // when it holds nothing else but empty folders
+  export function transcripts(dir: string, sdk: string): string[] {
+    const projects = path.join(dir, "projects");
+    const folders = fs.existsSync(projects) ? fs.readdirSync(projects).map((f) => path.join(projects, f)).filter((f) => fs.statSync(f).isDirectory()) : [];
+    return folders.flatMap((f) => {
+      const own = [sdk + ".jsonl", sdk].filter((name) => fs.existsSync(path.join(f, name)));
+      const empty = (p: string): boolean => fs.statSync(p).isDirectory() && fs.readdirSync(p).every((x) => empty(path.join(p, x)));
+      const rest = fs.readdirSync(f).filter((name) => !own.includes(name));
+      return own.length === 0 ? [] : rest.every((name) => empty(path.join(f, name))) ? [f] : own.map((name) => path.join(f, name));
+    });
+  }
+
   export const native: Driver = async (job, io) => {
     if (job.cwd === null) {
       throw new Error("Claude Code works in a folder, and this job names none.");

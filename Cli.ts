@@ -149,6 +149,21 @@ const TREE: Cmd = { use: "troop", about: "Montroop: open your server's address i
     plan("chatgpt", "your ChatGPT plan (openai-sub)"),
   ] },
   { use: "hold <dir>", about: "a subagent's holder (the server starts it)", arg: /^[/~]/, need: true, run: async (dir) => (await import("./Hold.ts")).Hold.main(dir ?? "") },
+  { use: "message <mon> <text>", about: "a script's message to a mon (as TROOP_TOKEN's mon, at TROOP_URL; - reads stdin)" },
+  { use: "notify <text> [--url U]", about: "a script's notification to your browsers" },
+  { use: "subagent", about: "a script's subagents, as its token's mon's", kids: [
+    { use: "start --brief <file|->", about: "start one; --name, --model, --effort, --context bare|view,pins,devices,skills,mcp,browser, --repo, --base, --branch, --no-write, --report none|agent, --ephemeral, --wait (print its result once done)" },
+    { use: "send <name> <text> [--queue]", about: "a message to it (- reads stdin)" },
+    { use: "read <name> [--after N] [--n N]", about: "its state, result and latest lines" },
+    { use: "stop <name> [--why W]", about: "stop it" },
+    { use: "list", about: "the mon's subagents" },
+    { use: "archive <name> [--force]", about: "remove its folder, keep its record" },
+  ] },
+  { use: "token", about: "the tokens scripts sign in with, each acting as one mon (on the server's computer)", kids: [
+    { use: "create --agent <mon> [--name N]", about: "make one, shown only then" },
+    { use: "list", about: "the tokens" },
+    { use: "revoke <id>", about: "revoke one" },
+  ] },
   { use: "update", about: "check for updates, update safely (`troop update help`)" },
   { use: "version", about: "this Montroop's version", run: () => console.log("troop " + Update.VERSION) },
   { use: "help", about: "this" },
@@ -193,6 +208,20 @@ const fits =
   (URL_ === undefined || cmd.url === true) &&
   [...FLAG].every((f) => (f === "-d" && daemon !== undefined) || (f === "-f" && cmd.follow === true) || (f === "--service" && service_run !== null)) &&
   (SETS.length === 0 || service_run !== null);
+
+// a script's commands read their own arguments, a text of any words
+const door = ["message", "notify", "subagent", "token"].includes(process.argv[2]) ? TREE.kids?.find((k) => key(k) === process.argv[2]) : undefined;
+if (door !== undefined) {
+  const raw = process.argv.slice(2);
+  const asked = HELPS.includes(raw[1] ?? "") || (door.kids !== undefined && HELPS.includes(raw[2] ?? ""));
+  const code = asked || raw.length === 1 ? 2 : raw[0] === "token" ? (await import("./Token.ts")).Token.cli(raw.slice(1)) : await (await import("./Remote.ts")).main(raw);
+  if (code === 2) {
+    const all = rows(door, "troop " + door.use, 0);
+    const width = Math.max(31, ...all.map(([use]) => use.length + 2));
+    console.log(all.map(([use, about]) => use.padEnd(width) + about).join("\n"));
+  }
+  process.exit(asked ? 0 : code);
+}
 
 if (REST[0] === "update" && !help) {
   process.exit(await (await import("./Deploy.ts")).update(ARGS.slice(ARGS.indexOf("update") + 1)));

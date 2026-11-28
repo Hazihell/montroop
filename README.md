@@ -11,7 +11,7 @@ Features
 - **Claude and ChatGPT plans** as vendors (`claude-sub`, `openai-sub`) beside API keys; profiles that fall back to the next model when one is out; auto-resume after hitting usage limits.
 - **A troop of mons** so each one can have specific knowledge.
 - **Submons** (subagents) to delegate grunt work while the mon keeps the big picture.
-- **Scheduling tools** to give your mon future or repeating tasks.
+- **Scheduling tools** to give your mon future or repeating tasks, or to run a script on a device on a schedule that calls a model only when it needs to.
 - **Memory tree viewer** to browse what your mon knows.
 - **Web search and page reading** by each vendor's own hosted tools: give the mon a link and it reads the page (on `claude-sub`, search only).
 - **Image and video viewing tools** to let the mon see images and video files.
@@ -52,6 +52,7 @@ Use
 - **Mons:** **+** in the chat list makes another mon, with its own chat, memory and editable system prompt; its settings keep the prompt's earlier versions, to revert to.
 - **Leader:** If you want a mon that automatically knows where the other mons are at, go to the mon's settings and enable Leader Mode. A leader will see the most recent memory of each mon.
 - **Submons:** a mon's submons run on their own through restarts and updates, each in a folder of its own or a worktree of a repo, on any model you offer (a ChatGPT plan's runs on Codex, which needs `codex` on the server's PATH outside a checkout); their pages show what they do, let you approve their risky calls and answer the questions Claude Code or Codex asks you, with a tap on a choice. The mon decides how many to start from the server's free cores and memory and what its running submons use, which it is told, and can have a repo's new worktrees set up first (`.worktreeinclude`'s files copied, then a command such as `bun install`).
+- **Scripts:** a token made in Settings → Scripts (or with `troop token create --agent <mon>` on the server's computer) lets a script act as that mon: `troop message`, `troop notify` and `troop subagent start --context bare --wait --brief -`, with `TROOP_TOKEN` and `TROOP_URL` set. A mon's run timers (its schedule tool with `action: run`) run a command on a device with such a token of their own, and wake no one unless the script does.
 - **Conversation mode:** the mode menu left of the model picker. From then on, your and the mon's messages stay word for word in its context, for a real back-and-forth. It costs more per turn and turns itself off when the model's context window fills up.
 - `troop help` lists every command.
 

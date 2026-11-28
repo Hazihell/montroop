@@ -495,8 +495,17 @@ async function model(req: Request, vendor: Vendor, url: URL): Promise<Response> 
   return claude ? anthropic(vendor, name, sent, used) : openai(vendor, name, sent, used);
 }
 
+// a push service's host (RFC 8030), on an address of its own outside the
+// server's networks, as the server sends pushes to none inside them; and
+// each push it took: its endpoint's path, headers and body (base64)
+const PUSH = "push.example.net";
+const PUSHES: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
+
 async function control(req: Request): Promise<Response> {
   const url = new URL(req.url);
+  if (url.pathname === "/pushes") {
+    return json(200, { pushes: PUSHES.filter((p) => p.path === url.searchParams.get("path")) });
+  }
   if (req.method === "POST" && url.pathname === "/queue") {
     QUEUE.push((await req.json()) as Order & { match: string });
     return json(200, { queued: QUEUE.length });
@@ -528,6 +537,10 @@ if (import.meta.main) {
       // no WebSocket here: Codex then sends its requests over HTTPS
       if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
         return new Response(null, { status: 426 });
+      }
+      if (url.hostname === PUSH && req.method === "POST") {
+        PUSHES.push({ path: url.pathname, headers: Object.fromEntries(req.headers), body: Buffer.from(await req.arrayBuffer()).toString("base64") });
+        return new Response(null, { status: 201 });
       }
       const vendor = vendor_of(req, url);
       if (vendor !== null && req.method === "POST") {

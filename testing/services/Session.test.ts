@@ -5,16 +5,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Owner } from "../../Owner.ts";
-import { Session, type Effect } from "../../Session.ts";
+import { Session, type Effect, type Report } from "../../Session.ts";
 import { wake_text } from "../../Wake.ts";
 import type { Ev } from "../../Wire.ts";
 
 let made = 0;
 
 // a subagent's record, as the subagent tool makes it
-function session(name = "s" + ++made): Session {
+function session(name = "s" + ++made, report: Report = "agent"): Session {
   const id = crypto.randomUUID().slice(0, 8);
-  return Session.add({ id, name, agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 1, write: 1, device: "", dir: path.join(DIR, "sessions", id) }, "the task");
+  return Session.add({ id, name, agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 1, write: 1, device: "", dir: path.join(DIR, "sessions", id), script: "", report, ephemeral: 0 }, "the task");
 }
 
 function told(s: Session, seq: number, ev: Ev): Effect[] {
@@ -95,6 +95,17 @@ test("a question makes the session wait for its agent's answer, and wakes it wit
   expect(Session.get(s.id)?.status).toBe("waiting");
   told(s, 2, { k: "replied", id: q });
   expect(Session.get(s.id)?.status).toBe("running");
+});
+
+test("one that reports to no one wakes its agent only with a question: not as it ends, waits on the owner or a usage limit, or is stopped", () => {
+  const s = session("quiet", "none");
+  expect(told(s, 1, push()).map((f) => f.do)).toEqual(["card"]);
+  expect(woke(told(s, 2, { k: "limit", until: Date.now() + 3600e3 }))).toEqual([]);
+  expect(woke(told(s, 3, { k: "question", id: crypto.randomUUID(), text: "Which one?" }))).toEqual([wake_text("subagent", "quiet", "question: Which one?\n\nIt waits for your answer: give it with subagent send. If only the user knows, ask them first.")]);
+  expect(woke(told(s, 4, { k: "end", ok: true, text: "Done." }))).toEqual([]);
+  expect(Session.run(s.id)).toMatchObject({ status: "done", report: "Done." });
+  const stopped = session("hushed", "none");
+  expect(woke(Session.move(stopped.id, "stop", "", { about: "stop 1.1", text: "by the user." }) ?? [])).toEqual([]);
 });
 
 test("a run stopped by a usage limit wakes its agent, saying it goes on by itself, and stays at work", () => {

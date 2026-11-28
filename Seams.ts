@@ -64,7 +64,7 @@ const LEGACY: Record<string, string[]> = {
     "Memory.talking", "Memory.upto", "Memory.said", "Memory.talk_line", "Memory.levels",
   ],
   "Owner.ts": [
-    "FILE", "Owner.random", "Owner.ticket", "Owner.ticket_read", "Owner.code", "Owner.cookie", "Owner.https",
+    "FILE", "Owner.ticket", "Owner.ticket_read", "Owner.code", "Owner.cookie", "Owner.https",
     "Owner.origin", "Owner.web_subscribe", "Owner.out", "Owner.confirm", "Owner.login", "Owner.relative",
     "Owner.page_login", "Owner.page_confirm", "Owner.safe", "Owner.page",
   ],
@@ -105,7 +105,7 @@ const LEGACY: Record<string, string[]> = {
     "Tools.base", "Tools.fetch", "Tools.answer", "Tools.gated",
     "Tools.listed", "Tools.call", "Tools.schedule", "Tools.device_name", "Tools.sync",
     "Tools.jobs_gone", "Tools.detach_unless_back", "Tools.forget", "Tools.same_prefix_note", "Tools.plug",
-    "Tools.live", "Tools.held", "Tools.open", "Tools.track", "Tools.report",
+    "Tools.held", "Tools.track", "Tools.report",
   ],
 };
 

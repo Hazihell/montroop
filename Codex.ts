@@ -73,6 +73,14 @@ type Turn = { done: string } | { limit: number | null } | { failed: string };
 
 export namespace Codex {
 
+  // the rollout file of a thread (id sdk) Codex keeps in its home:
+  // sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl
+  export function transcripts(home: string, sdk: string): string[] {
+    const sessions = path.join(home, "sessions");
+    const all = fs.existsSync(sessions) ? fs.readdirSync(sessions, { recursive: true, encoding: "utf8" }) : [];
+    return all.filter((f) => path.basename(f).startsWith("rollout-") && f.endsWith("-" + sdk + ".jsonl")).map((f) => path.join(sessions, f));
+  }
+
   export const native: Driver = async (job, io) => {
     const c = job.context;
     if (job.cwd === null || c.kind !== "native") {

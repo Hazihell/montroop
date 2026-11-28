@@ -92,6 +92,10 @@ export const fake = {
   async lift(until: number): Promise<void> {
     await fetch(CONTROL + "/lift?until=" + until);
   },
+  // the pushes the fake push service took for the endpoint at path
+  async pushes(path: string): Promise<Array<{ headers: Record<string, string>; body: string }>> {
+    return ((await (await fetch(CONTROL + "/pushes?path=" + encodeURIComponent(path))).json()) as { pushes: Array<{ headers: Record<string, string>; body: string }> }).pushes;
+  },
   // the whole body of the latest model call whose newest message has match
   async body(match: string): Promise<unknown> {
     const r = (await (await fetch(CONTROL + "/last?match=" + encodeURIComponent(match))).json()) as { log: Array<{ body: unknown }> };
@@ -232,22 +236,32 @@ export class Troop {
   // once the server has used it; mcp: the MCP servers it runs
   async device(name: string, mcp: Json = {}): Promise<Device> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "device-"));
-    const conf = path.join(home, ".config");
-    fs.mkdirSync(path.join(conf, "montroop"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".config", "montroop"), { recursive: true });
     fs.mkdirSync(path.join(home, ".montroop"), { recursive: true });
     fs.writeFileSync(path.join(home, ".montroop", "config.json"), JSON.stringify({ mcp }));
-    fs.writeFileSync(path.join(conf, "montroop", "device.json"), JSON.stringify({ name, work: path.join(home, "work") }));
-    const proc = Bun.spawn(["bun", path.join(this.root, "Cli.ts"), "device", this.url], { cwd: home, env: { ...process.env as Record<string, string>, HOME: home, TROOP_DIR: path.join(home, ".montroop"), XDG_CONFIG_HOME: conf }, stdio: ["ignore", "pipe", "ignore"] });
-    DEVICES.push(proc);
+    fs.writeFileSync(path.join(home, ".config", "montroop", "device.json"), JSON.stringify({ name, work: path.join(home, "work") }));
+    const d = new Device(home, this);
     let out = "";
     void (async () => {
-      for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
+      for await (const chunk of d.start().stdout.pipeThrough(new TextDecoderStream())) {
         out += chunk;
       }
     })();
     const [, t, code] = await until("its sign-in", () => /auth\?t=(\S+)[\s\S]*type this code: (\d+)/.exec(out));
     await fetch(this.url + "/auth", { method: "POST", headers: { cookie: this.cookie }, body: new URLSearchParams({ t, code }), redirect: "manual" });
-    const d = new Device(home);
+    await until("the server using " + name, () => d.used());
+    return d;
+  }
+
+  // a second device on of's sign-in, under another name, as a copy of its
+  // config makes one, once the server has used it
+  async twin(of: Device, name: string): Promise<Device> {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "device-"));
+    const conf = JSON.parse(fs.readFileSync(path.join(of.home, ".config", "montroop", "device.json"), "utf8")) as Json;
+    fs.mkdirSync(path.join(home, ".config", "montroop"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".config", "montroop", "device.json"), JSON.stringify({ ...conf, name, work: path.join(home, "work") }));
+    const d = new Device(home, this);
+    d.start();
     await until("the server using " + name, () => d.used());
     return d;
   }
@@ -281,9 +295,25 @@ export class Troop {
 // a device's home, and its scratch folder, where its jobs run
 class Device {
   readonly scratch: string;
+  proc: Bun.Subprocess<"ignore", "pipe", "ignore"> | null = null;
 
-  constructor(readonly home: string) {
+  constructor(readonly home: string, readonly k: Troop) {
     this.scratch = path.join(home, ".montroop", "scratch");
+  }
+
+  // troop device run in its home, on its server (signed in once it was)
+  start(): Bun.Subprocess<"ignore", "pipe", "ignore"> {
+    const conf = path.join(this.home, ".config");
+    this.proc = Bun.spawn(["bun", path.join(this.k.root, "Cli.ts"), "device", this.k.url], { cwd: this.home, env: { ...process.env as Record<string, string>, HOME: this.home, TROOP_DIR: path.join(this.home, ".montroop"), XDG_CONFIG_HOME: conf }, stdio: ["ignore", "pipe", "ignore"] });
+    DEVICES.push(this.proc);
+    return this.proc;
+  }
+
+  // its process killed, as a computer gone off would leave it
+  async kill(): Promise<void> {
+    this.proc?.kill("SIGKILL");
+    await this.proc?.exited;
+    this.proc = null;
   }
 
   // whether a server has run a job on it since forget()

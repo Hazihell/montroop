@@ -16,8 +16,9 @@ Each message has a kind:
 - tool: the agent's tool calls, each with its result after it
 - echo: a tool result logged apart from its call
 - work: another agent's message to the agent, starting "[Name]", a scheduled
-  message from the timer (the agent's schedule tool), starting "[Timer id]", or
-  a job's report, starting "[Job id]"
+  message from the timer (the agent's schedule tool), starting "[Timer id]", a
+  job's report, starting "[Job id]", or a script's message, starting "[Script
+  name]"
 - team: a line copied from another agent's memory, starting "[Name]"
 - ai: another AI's replies and tool calls, from an imported chat; not the agent's
 - note: the app's own notes, and memories from before this chat
