@@ -770,11 +770,12 @@ export namespace Tools {
   }
 
   // the run timers' jobs on the devices now, running or sent and not yet
-  // told back: each one's device, agent and what it was started with
-  export function tags(tools: Tools): Array<{ device: string; agent: string; tag: string }> {
-    return [...tools.devices].flatMap(([device, d]) => {
-      const sent = [...d.jobs.values()].flatMap((r) => (r.job.name === "run" ? [{ device, agent: r.job.cwd, tag: text_of(r.job.input.tag) }] : []));
-      return [...sent, ...d.bg.jobs.flatMap((j) => (j.tag === undefined ? [] : [{ device, agent: j.agent, tag: j.tag }]))];
+  // told back: each one's device's sign-in, agent and what it was started
+  // with
+  export function tags(tools: Tools): Array<{ signin: string; agent: string; tag: string }> {
+    return [...tools.devices.values()].flatMap((d) => {
+      const sent = [...d.jobs.values()].flatMap((r) => (r.job.name === "run" ? [{ signin: d.who, agent: r.job.cwd, tag: text_of(r.job.input.tag) }] : []));
+      return [...sent, ...d.bg.jobs.flatMap((j) => (j.tag === undefined ? [] : [{ signin: d.who, agent: j.agent, tag: j.tag }]))];
     });
   }
 

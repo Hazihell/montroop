@@ -1430,7 +1430,7 @@ export namespace Chat {
           // a run started before this link that the device runs no more and
           // never told the end of (it came back as a new process): its
           // token revoked
-          const runs = Tools.tags(chat.tools).filter((x) => x.device === device).flatMap((x) => Timer.tag_read(x.tag)?.run ?? []);
+          const runs = Tools.tags(chat.tools).filter((x) => x.signin === sock.data.who).flatMap((x) => Timer.tag_read(x.tag)?.run ?? []);
           Token.settle(sock.data.who, runs, sock.data.joined);
           // the runs owed start once a device has said what it runs, so a
           // run still running skips the next
@@ -2571,7 +2571,7 @@ async function script_message(chat: Chat, to: string, text: string, by: string):
   return why === null ? { text: "Sent to " + them.name + ".", fail: false } : { text: why, fail: true };
 }
 
-// the runs run timers owe, each started if its device is open (one whose
+// the runs run timers owe, each started if its device is linked (one whose
 // last run still runs skips this one); a once timer's goes with its run
 function timer_owed(chat: Chat): void {
   if (Chat.archived(chat)) {

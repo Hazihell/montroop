@@ -181,23 +181,27 @@ function decrypt(body: Buffer, ua: crypto.ECDH, auth: Buffer): string {
 // a timer of the agent's due now: the server killed, the timer's time set
 // past in its saved chat, and the server started again, which runs what
 // came due while it was down
-async function due(k: Troop, id: string): Promise<void> {
+// (the time it set)
+async function due(k: Troop, id: string): Promise<string> {
   await k.kill();
   const file = path.join(k.dir, "agents", k.agent, "view.json");
   const view = JSON.parse(fs.readFileSync(file, "utf8")) as { timers: Json[] };
-  view.timers = view.timers.map((x) => (x.id === id ? { ...x, at: new Date(Date.now() - 1000).toISOString() } : x));
+  const at = new Date(Date.now() - 1000).toISOString();
+  view.timers = view.timers.map((x) => (x.id === id ? { ...x, at } : x));
   fs.writeFileSync(file, JSON.stringify(view));
   await k.start();
+  return at;
 }
 
 // the agent's timers as its chat keeps them
-function timers(k: Troop): Array<{ id: string; run: { failed: number; owed: string | null } }> {
-  return (JSON.parse(fs.readFileSync(path.join(k.dir, "agents", k.agent, "view.json"), "utf8")) as { timers: Array<{ id: string; run: { failed: number; owed: string | null } }> }).timers;
+function timers(k: Troop): Array<{ id: string; at: string; run: { failed: number; owed: string | null } }> {
+  return (JSON.parse(fs.readFileSync(path.join(k.dir, "agents", k.agent, "view.json"), "utf8")) as { timers: Array<{ id: string; at: string; run: { failed: number; owed: string | null } }> }).timers;
 }
 
-// a run timer the agent schedules with its schedule tool, on device box
+// a run timer the agent schedules with its schedule tool, on device box,
+// its cron yearly so it comes only when a test makes it due
 async function scheduled(k: Troop, t: string, command: string, more: Json = {}): Promise<string> {
-  await fake.next(t + ": schedule", { what: "tool", calls: [["schedule", { action: "run", cron: "* * * * *", zone: "UTC", device: "box", command, ...more }]] });
+  await fake.next(t + ": schedule", { what: "tool", calls: [["schedule", { action: "run", cron: "0 0 1 1 *", zone: "UTC", device: "box", command, ...more }]] });
   await k.tell(t + ": schedule");
   return (await until("its timer", () => timers(k).at(0))).id;
 }
@@ -288,9 +292,9 @@ test.concurrent("a run timer's run while its last still runs is skipped", async 
   const id = await scheduled(k, t, "echo started >> " + dir + "/count; until [ -f " + dir + "/go ]; do sleep 0.05; done; echo ended >> " + dir + "/count");
   await due(k, id);
   await until("its first run", () => fs.existsSync(dir + "/count"));
-  await due(k, id);
+  const second = await due(k, id);
 
-  await until("the second run settled", () => timers(k)[0].run.owed === null);
+  await until("the second run settled", () => timers(k)[0].at !== second && timers(k)[0].run.owed === null);
   fs.writeFileSync(dir + "/go", "");
   await until("the first run's end", () => fs.readFileSync(dir + "/count", "utf8").includes("ended"));
   // a second run would have been sent before its timer stopped owing it
