@@ -139,10 +139,12 @@ class Unread extends Error {}
 // doesn't know (case, arithmetic commands) or a command left unfinished
 function parse(src: string): Seq {
   let i = 0;
-  // a comment counts for the commands on its line, or, alone on a line,
-  // for the command after it
+  // a comment counts for the commands on its line (one a |, && or || runs
+  // on into), or, alone on a line, for those on the next
   let said = "";
+  let next = "";
   let row: Cmd[] = [];
+  let joined = false;
   const heredocs: { redir: Redir; end: string; tabs: boolean; expands: boolean }[] = [];
 
   const at = (s: string) => src.startsWith(s, i);
@@ -161,11 +163,11 @@ function parse(src: string): Seq {
         while (i < src.length && src[i] !== "\n") {
           i++;
         }
-        said = src.slice(start, i).trim();
+        const text = src.slice(start, i).trim();
         for (const c of row) {
-          c.note = said;
+          c.note = text;
         }
-        said = row.length === 0 ? said : "";
+        next = row.length === 0 ? text : next;
       } else {
         return;
       }
@@ -173,7 +175,9 @@ function parse(src: string): Seq {
   };
   const newline = () => {
     i++;
-    row = [];
+    if (!joined) {
+      [row, said, next] = [[], next, ""];
+    }
     for (const h of heredocs.splice(0)) {
       const lines: string[] = [];
       while (i < src.length) {
@@ -214,6 +218,7 @@ function parse(src: string): Seq {
         newline();
       } else if (at("&&") || at("||")) {
         i += 2;
+        joined = true;
       } else if (src[i] === ";" || src[i] === "&") {
         if (at(";;")) {
           throw new Unread();
@@ -231,6 +236,7 @@ function parse(src: string): Seq {
       blank();
       if (src[i] === "|" && !at("||")) {
         i += at("|&") ? 2 : 1;
+        joined = true;
         for (blank(); src[i] === "\n"; blank()) {
           newline();
         }
@@ -263,7 +269,7 @@ function parse(src: string): Seq {
 
   function cmd(): Cmd {
     const c: Cmd = { k: "cmd", words: [], redirs: [], note: said };
-    said = "";
+    joined = false;
     row.push(c);
     for (;;) {
       blank();
@@ -493,20 +499,25 @@ function group(g: Group, st: State, out: Out): Done {
   run(g.seq, { vars: new Map(st.vars), cd: [...st.cd], back: [...st.back] }, inner);
   const runs = inner.lines.length > 0 || inner.acts.some((a) => a.read !== true);
   const w = written(g.redirs, st, out, null);
-  const line = w === null ? g.raw : w.runs ? g.raw + " " + w.where : "( ) " + w.where;
+  const line = w === null ? g.raw : w.runs ? out.command : "( ) " + w.where;
   return { line: line === "" ? null : line, does: w !== null, runs, out: inner.lines, acts: inner.acts };
 }
 
 // the files a command or group writes, as where it writes them, and
 // whether what it writes runs: by the file's kind, as a script with #!,
-// or named again in the call; null: it writes none. Writing changes the
-// file, so it acts, judged by where, and by what when that runs
+// or run by name in the call; null: it writes none. Writing changes the
+// file, so it acts, judged by where, and, when that runs, by the whole
+// call, as what it writes may come from anywhere in it
 function written(redirs: Redir[], st: State, out: Out, input: string | null): { where: string; runs: boolean } | null {
-  const files = redirs.filter((r) => /^(>|>>|>\||&>|&>>)$/.test(r.op)).map((r) => value(r.to, st).v).filter((f) => !/^\/dev\/(null|stdout|stderr|tty)$/.test(f));
+  const files = redirs.flatMap((r) => {
+    const to = value(r.to, st).v;
+    return /^(>|>>|>\||&>|&>>|<>)$/.test(r.op) || (r.op === ">&" && !/^(\d+|-)$/.test(to)) ? [to] : [];
+  }).filter((f) => f !== "" && !/^\/dev\/(null|stdout|stderr|tty)$/.test(f));
   if (files.length === 0) {
     return null;
   }
-  const runs = files.some((f) => RUNNABLE.test(f) || out.command.split(base(f)).length > 2) || (input ?? "").startsWith("#!");
+  const ran = (f: string) => new RegExp(String.raw`(^|[;&|(]\s*|\n\s*|\b(bash|sh|zsh|dash|ksh|source|exec|python3?|node|bun|deno|perl|ruby|php)\s+(-\S+\s+)*|\.\s+)\S*` + base(f).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + String.raw`(\s|$|[;&|)])`).test(out.command);
+  const runs = files.some((f) => RUNNABLE.test(f) || ran(f)) || (input ?? "").startsWith("#!");
   return { where: redirs.filter((r) => r.body === null).map((r) => r.op + value(r.to, st).shown).join(" "), runs };
 }
 
@@ -577,10 +588,10 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   }
   const body = c.redirs.find((r) => r.body !== null)?.body ?? c.redirs.find((r) => r.op === "<<<")?.to;
   const input = typeof body === "string" ? body : body === undefined ? null : value(body, st).v;
-  const line = [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
+  const w = written(c.redirs, st, out, input);
+  const line = w?.runs === true ? out.command : [...c.words.map((w) => value(w, st).shown), ...c.redirs.map((r) => r.op + value(r.to, st).shown)].join(" ") + (typeof body === "string" ? "\n" + body : "");
   const open = words.some((x) => x.open);
   const keep: Done = { line, does: true, runs: false, out: [], acts: [] };
-  const w = written(c.redirs, st, out, input);
   const quiet: Done = w === null ? { ...keep, does: false } : w.runs ? keep : { ...keep, line: (words[0]?.shown ?? "") + " " + w.where };
 
   // the command a wrapper runs
@@ -643,7 +654,8 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   const fedin = input ?? (k > 0 ? piped(stages, k, st) : null);
   const script = SHELLS.has(name) ? shell_script(argv, fedin) : name === "eval" ? argv.slice(1).join(" ") : name === "ssh" ? remote(argv, fedin) : null;
   if (script !== null) {
-    const inner = parsed(script);
+    // a comment beside the command counts for the commands of its script
+    const inner = parsed(c.note === "" ? script : "# " + c.note + "\n" + script.trimEnd() + " # " + c.note) ?? parsed(script);
     if (inner === null) {
       return keep;
     }
