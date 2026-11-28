@@ -379,3 +379,25 @@ test.concurrent("a run's token stays while its device is away, though another de
   expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(200);
   fs.writeFileSync(dir + "/go", "");
 });
+
+test.concurrent("a run's token stays while its device is away, though another device of the same sign-in links", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const box = await k.device("box");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-"));
+  const id = await scheduled(k, t, "echo \"$TROOP_TOKEN\" > " + dir + "/token; until [ -f " + dir + "/go ]; do sleep 0.05; done");
+  await due(k, id);
+  await until("its run", () => fs.existsSync(dir + "/token") && fs.readFileSync(dir + "/token", "utf8").trim() !== "");
+  const secret = fs.readFileSync(dir + "/token", "utf8").trim();
+  const lab = await k.twin(box, "lab");
+  await Promise.all([box.kill(), lab.kill()]);
+  await k.kill();
+  await k.start();
+  lab.forget();
+  lab.start();
+  await until("lab back", () => lab.used());
+
+  await Bun.sleep(1000);
+  expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(200);
+  fs.writeFileSync(dir + "/go", "");
+});

@@ -251,6 +251,19 @@ export class Troop {
     return d;
   }
 
+  // a second device on of's sign-in, under another name, as a copy of its
+  // config makes one, once the server has used it
+  async twin(of: Device, name: string): Promise<Device> {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "device-"));
+    const conf = JSON.parse(fs.readFileSync(path.join(of.home, ".config", "montroop", "device.json"), "utf8")) as Json;
+    fs.mkdirSync(path.join(home, ".config", "montroop"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".config", "montroop", "device.json"), JSON.stringify({ ...conf, name, work: path.join(home, "work") }));
+    const d = new Device(home, this);
+    d.start();
+    await until("the server using " + name, () => d.used());
+    return d;
+  }
+
   // a subagent or several its agent starts in one call of the subagent
   // tool, each on its task's options, by default on claude-sub's haiku-5.5
   async subagents(...tasks: Json[]): Promise<Session[]> {

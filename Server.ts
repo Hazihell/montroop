@@ -2628,7 +2628,7 @@ function timer_ran(chat: Chat, text_tag: string, ran: Ran, text: string): void {
   }
   Token.revoke(tag.run);
   const t = chat.mem.timers.find((x) => x.id === tag.timer);
-  const tell = (said: string) => void Chat.wake(chat, { id: "timer " + tag.timer + " run " + tag.run, agent: chat.who, text: said });
+  const tell = (said: string) => void Chat.wake(chat, { id: "timer " + tag.timer + " run " + tag.run, agent: chat.who, text: said }).then((out) => out.error !== undefined && console.error("troop: timer " + tag.timer + ": its mon wasn't told: " + out.error));
   if (ran === "gone") {
     return;
   }
