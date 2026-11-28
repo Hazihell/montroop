@@ -1,4 +1,4 @@
-import { AlarmIcon, CaretRightIcon, GearSixIcon, PaintBrushIcon, PlayIcon, TerminalWindowIcon, TreeStructureIcon, BrainIcon } from "@phosphor-icons/react";
+import { AlarmIcon, CaretRightIcon, ClockClockwiseIcon, GearSixIcon, PaintBrushIcon, PlayIcon, TerminalWindowIcon, TreeStructureIcon, BrainIcon } from "@phosphor-icons/react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { Timer } from "../../Timer.ts";
@@ -55,8 +55,8 @@ export function RunList({ agent }: { agent: string }): ReactNode {
       ))}
       {timers.map((timer) => (
         <div key={timer.id} className="item">
-          <AlarmIcon size={18} />
-          <p><span className="line-clamp-2">{timer.text}</span><small>{timer_when(timer)}</small></p>
+          {timer.run === undefined ? <AlarmIcon size={18} /> : <ClockClockwiseIcon size={18} />}
+          <p>{timer.run === undefined || timer.text !== "" ? <span className="line-clamp-2">{timer.text}</span> : <span className="line-clamp-2 font-mono text-[0.84em]">{timer.run.command}</span>}<small>{timer_when(timer)}</small></p>
           <button type="button" className="pillbtn min-h-11 px-4 text-[0.875rem]" onClick={() => confirm("Cancel this timer?") && act({ $: "Unschedule", id: timer.id })}>Cancel</button>
         </div>
       ))}

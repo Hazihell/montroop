@@ -88,8 +88,12 @@ self.addEventListener("notificationclick", (ev) => {
   ev.waitUntil(open_chat(ev.notification.data?.url ?? "/"));
 });
 
-// an open app goes there itself, so its history stays one stack
+// an open app goes there itself, so its history stays one stack; another
+// site's page opens in a window of its own
 async function open_chat(url) {
+  if (!url.startsWith("/")) {
+    return self.clients.openWindow(url);
+  }
   const [tab] = await self.clients.matchAll({ type: "window" });
   if (tab === undefined) {
     return self.clients.openWindow(url);

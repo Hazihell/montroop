@@ -6,6 +6,7 @@ import { Archived } from "./Agent.tsx";
 import { Back } from "./Back.tsx";
 import { note, signed_out } from "./Montroop.ts";
 import { Owned } from "./Owned.tsx";
+import { Tokens } from "./Tokens.tsx";
 import { ACCENTS, prefs_set, usePrefs, type Theme } from "./Prefs.ts";
 import { push_state, push_sub, push_turn, type Bell, type Notify } from "./Push.ts";
 
@@ -81,6 +82,7 @@ export function Settings(): ReactNode {
           <Bell />
           <div className="px-3.5 pt-4"><button type="button" className="pillbtn" onClick={() => void out()}>Sign out</button></div>
           <Archived />
+          <Tokens />
           <Owned />
         </div>
       </div>
