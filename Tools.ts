@@ -223,7 +223,7 @@ export namespace Tools {
     const key = crypto.randomUUID();
     const url = Tools.base() + key + "/";
     const run = (device: string, job: Job, signal: AbortSignal) => Tools.job(tools, device, job, signal, crypto.randomUUID());
-    const mcp = Mcp.servers((text) => hub.note(text), run, (device) => Tools.live(tools.devices.get(device)), () => hub.off());
+    const mcp = Mcp.servers((text) => hub.note(text), run, (device) => live(tools.devices.get(device)), () => hub.off());
     const gate = Gate.open(config.DIR + "/asks.json", () => hub.change());
     const tools: Tools = { devices: new Map(), seats: new Map(), mcp, held: new Map(), left: false, key, url, hub, short: new Map(), gate, kept: new Map(), since: Date.now() };
     CHATS.set(key, tools);
@@ -603,7 +603,7 @@ export namespace Tools {
   export async function held_call(tools: Tools, who: string, name: string, args: Record<string, unknown>, id: string, again: boolean, signal: AbortSignal): Promise<Out> {
     if (name === SKILL.name || KIT.some((t) => t.name === name)) {
       const { device } = job_of(who, name, args);
-      while (!Tools.live(tools.devices.get(device)) && Date.now() - tools.since < GRACE && !signal.aborted) {
+      while (!live(tools.devices.get(device)) && Date.now() - tools.since < GRACE && !signal.aborted) {
         await Bun.sleep(100);
       }
     }
@@ -769,10 +769,20 @@ export namespace Tools {
     }
   }
 
-  // the run timers' jobs running on the devices now: each one's device,
-  // agent and what it was started with
+  // the run timers' jobs on the devices now, running or sent and not yet
+  // told back: each one's device, agent and what it was started with
   export function tags(tools: Tools): Array<{ device: string; agent: string; tag: string }> {
-    return [...tools.devices].flatMap(([device, d]) => d.bg.jobs.flatMap((j) => (j.tag === undefined ? [] : [{ device, agent: j.agent, tag: j.tag }])));
+    return [...tools.devices].flatMap(([device, d]) => {
+      const sent = [...d.jobs.values()].flatMap((r) => (r.job.name === "run" ? [{ device, agent: r.job.cwd, tag: text_of(r.job.input.tag) }] : []));
+      return [...sent, ...d.bg.jobs.flatMap((j) => (j.tag === undefined ? [] : [{ device, agent: j.agent, tag: j.tag }]))];
+    });
+  }
+
+  // the sign-in of a device linked now, which stays its own across
+  // restarts as its name may not; null: none is
+  export function signin(tools: Tools, device: string): string | null {
+    const d = tools.devices.get(device);
+    return d !== undefined && live(d) ? d.who : null;
   }
 
   // the jobs of the agents mine names that run on their devices now
@@ -866,7 +876,7 @@ export namespace Tools {
     }
   }
 
-  export function live(d: Device | undefined): boolean {
+  function live(d: Device | undefined): boolean {
     return d !== undefined && [...d.terms.values()].some((t) => t.live());
   }
 
@@ -901,7 +911,7 @@ export namespace Tools {
     return [...tools.devices].filter(([, d]) => d.terms.size > 0).sort(([a], [b]) => Mcp.by_name(a, b));
   }
 
-  export function open(tools: Tools, device: string): Device | string {
+  function open(tools: Tools, device: string): Device | string {
     const d = tools.devices.get(device);
     const open = Tools.opened(tools).map(([name]) => name).join(", ") || "none";
     if (d === undefined || d.terms.size === 0) {
@@ -923,7 +933,7 @@ export namespace Tools {
   }
 
   function start_job(tools: Tools, device: string, job: Job, id: string): Running | string {
-    const d = Tools.open(tools, device);
+    const d = open(tools, device);
     if (typeof d === "string") {
       return d;
     }

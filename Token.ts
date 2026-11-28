@@ -18,8 +18,9 @@ type Token = { id: string; agent: string; name: string; kind: Kind; made: number
 // a token as the app lists it, its mon by name
 export type Listed = Token & { mon: string };
 
-// device: the device a run's job runs on ("": a script's token)
-const SCHEMA = "create table if not exists tokens (id text primary key, hash text not null unique, agent text not null, name text not null, kind text not null, made integer not null, used integer not null default 0, device text not null default '')";
+// signin: the sign-in of the device a run's job runs on ("": a script's
+// token)
+const SCHEMA = "create table if not exists tokens (id text primary key, hash text not null unique, agent text not null, name text not null, kind text not null, made integer not null, used integer not null default 0, signin text not null default '')";
 
 const NAME = /^[\w][\w .:-]{0,39}$/;
 
@@ -43,13 +44,13 @@ function opened() {
 export namespace Token {
 
   // a new token for agent: its record, and itself, shown this once
-  export function make(agent: string, name: string, kind: Kind, device = ""): { token: Token; secret: string } {
+  export function make(agent: string, name: string, kind: Kind, signin = ""): { token: Token; secret: string } {
     const db = opened();
     const now = Date.now();
     db.query("delete from tokens where kind = 'run' and made < ?").run(now - RUN_MOST);
     const secret = PREFIX + Owner.random();
     const token: Token = { id: crypto.randomUUID().slice(0, 8), agent, name, kind, made: now, used: 0 };
-    db.query("insert into tokens (id, hash, agent, name, kind, made, device) values (?, ?, ?, ?, ?, ?, ?)").run(token.id, Owner.hash(secret), agent, name, kind, now, device);
+    db.query("insert into tokens (id, hash, agent, name, kind, made, signin) values (?, ?, ?, ?, ?, ?, ?)").run(token.id, Owner.hash(secret), agent, name, kind, now, signin);
     return { token, secret };
   }
 
@@ -63,11 +64,11 @@ export namespace Token {
     return opened().query("delete from tokens where id = ?").run(id).changes > 0;
   }
 
-  // the tokens of the runs on device made before before that it runs no
-  // more (running: their ids), revoked
-  export function settle(device: string, running: string[], before: number): void {
+  // the tokens of the runs on the device of signin, made before before,
+  // that it runs no more (running: their ids), revoked
+  export function settle(signin: string, running: string[], before: number): void {
     const db = opened();
-    const all = db.query("select id from tokens where kind = 'run' and device = ? and made < ?").all(device, before) as Array<{ id: string }>;
+    const all = db.query("select id from tokens where kind = 'run' and signin = ? and made < ?").all(signin, before) as Array<{ id: string }>;
     all.filter((t) => !running.includes(t.id)).forEach((t) => db.query("delete from tokens where id = ?").run(t.id));
   }
 

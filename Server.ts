@@ -1431,7 +1431,7 @@ export namespace Chat {
           // never told the end of (it came back as a new process): its
           // token revoked
           const runs = Tools.tags(chat.tools).filter((x) => x.device === device).flatMap((x) => Timer.tag_read(x.tag)?.run ?? []);
-          Token.settle(device, runs, sock.data.joined);
+          Token.settle(sock.data.who, runs, sock.data.joined);
           // the runs owed start once a device has said what it runs, so a
           // run still running skips the next
           Main.chats.forEach((c) => timer_owed(c));
@@ -2598,10 +2598,11 @@ function timer_owed(chat: Chat): void {
 
 // a run timer's command started as a job on its device, with a token of
 // its own for its mon (its end, told by the device, revokes it: timer_ran,
-// or Token.settle); false: its device isn't open
+// or Token.settle); false: its device isn't linked now
 function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
   const run = t.run;
-  if (run === undefined || typeof Tools.open(chat.tools, run.device) === "string") {
+  const signin = run === undefined ? null : Tools.signin(chat.tools, run.device);
+  if (run === undefined || signin === null) {
     return false;
   }
   Owner.act_put(act, {});
@@ -2609,7 +2610,7 @@ function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
     console.log("troop: timer " + t.id + "'s last run still runs: this one skipped");
     return true;
   }
-  const { token, secret } = Token.make(chat.id, "timer " + t.id, "run", run.device);
+  const { token, secret } = Token.make(chat.id, "timer " + t.id, "run", signin);
   const tag: Timer.Tag = { timer: t.id, run: token.id, once: t.cron === null, device: run.device };
   const job = { name: "run", input: { command: run.command, env: { TROOP_TOKEN: secret }, tag: JSON.stringify(tag) }, cwd: chat.who };
   void Tools.job(chat.tools, run.device, job, new AbortController().signal, crypto.randomUUID()).then((out) => out.fail && console.error("troop: timer " + t.id + "'s run: " + out.text));

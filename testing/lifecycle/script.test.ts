@@ -285,14 +285,17 @@ test.concurrent("a run timer's run while its last still runs is skipped", async 
   const t = tag();
   await k.device("box");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-"));
-  const id = await scheduled(k, t, "echo started >> " + dir + "/count; until [ -f " + dir + "/go ]; do sleep 0.05; done");
+  const id = await scheduled(k, t, "echo started >> " + dir + "/count; until [ -f " + dir + "/go ]; do sleep 0.05; done; echo ended >> " + dir + "/count");
   await due(k, id);
   await until("its first run", () => fs.existsSync(dir + "/count"));
   await due(k, id);
 
   await until("the second run settled", () => timers(k)[0].run.owed === null);
   fs.writeFileSync(dir + "/go", "");
-  expect(fs.readFileSync(dir + "/count", "utf8")).toBe("started\n");
+  await until("the first run's end", () => fs.readFileSync(dir + "/count", "utf8").includes("ended"));
+  // a second run would have been sent before its timer stopped owing it
+  await Bun.sleep(1000);
+  expect(fs.readFileSync(dir + "/count", "utf8")).toBe("started\nended\n");
 });
 
 test.concurrent("a run's token is revoked once its device, restarted with the server down, comes back as a new process that no longer runs it", async () => {
@@ -325,4 +328,28 @@ test.concurrent("a run timer's command an ask rule names waits for the owner as 
   expect((await k.api("POST", "/api/approve", { id: card.id, ok: false, note: "" })).status).toBe(200);
   await until("the mon told", async () => (await fake.seen("The user denied this (run a risky command).")).some((x) => x.model !== ""));
   expect(timers(k)).toEqual([]);
+});
+
+test.concurrent("a once run timer's one run that fails tells its mon at once", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await k.device("box");
+  const id = await scheduled(k, t, "echo " + t + "-broke; exit 3", { cron: undefined, at: "2099-01-01 10:00" });
+  await due(k, id);
+
+  await until("its mon told", async () => await said(k, "[Timer " + id + "]") === 1);
+  await until("the timer gone", () => timers(k).length === 0);
+  expect((await chat(k)).find((m) => m.text.startsWith("[Timer " + id + "]"))?.text).toContain(t + "-broke");
+});
+
+test.concurrent("a device's sign-in, which an agent may read on its computer, can't make or revoke a script's token", async () => {
+  const k = await Troop.up();
+  const box = await k.device("box");
+  const signin = String((JSON.parse(fs.readFileSync(path.join(box.home, ".config", "montroop", "device.json"), "utf8")) as Json).token);
+  const made = await token(k, "kept");
+  const as_device = (p: string, body: Json) => fetch(k.url + p, { method: "POST", headers: { authorization: "Bearer " + signin, "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  expect((await as_device("/api/tokens", { agent: k.agent, name: "stolen" })).status).toBe(403);
+  expect((await as_device("/api/tokens/" + made.id + "/revoke", {})).status).toBe(403);
+  expect((await door(k, made.secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(200);
 });
