@@ -23,9 +23,9 @@ for (const [name, more] of [["api", {}], ["claude code", SUB]] as const) {
     await fake.next(t + ": go", { what: "tool", calls: [["date", { id: 0 }], ["schedules", {}], ["date", { id: 1 }]], pace: 1500 });
     await k.tell(t + ": go");
     await until("its holder", () => turns(k).length === 1);
-    await Bun.sleep(700);
+    // (its answer streams for 3 s: the request asked is mid-stream)
+    await until("its call asked", async () => (await fake.seen(t + ": go")).length > 0);
     await k.kill();
-    await Bun.sleep(1500);
     await k.start();
     await k.login();
 
@@ -55,17 +55,16 @@ async function both(more: Record<string, unknown>, scenario: (k: Troop, t: strin
 }
 
 // a turn's reply logged
-async function replied(k: Troop, t: string, n = 1): Promise<void> {
-  await until("its reply", async () => (await since(k, t + ": go")).filter((m) => m.kind === "reply").length >= n, 25000);
+async function replied(k: Troop, t: string, n = 1, ms = 25000): Promise<void> {
+  await until("its reply", async () => (await since(k, t + ": go")).filter((m) => m.kind === "reply").length >= n, ms);
 }
 
 for (const [name, more] of [["api", {}], ["claude code", SUB]] as const) {
   test.concurrent(name + ": a message that comes in mid-turn steers a held turn as the server's own call: after the results the model had, labelled as ever", async () => {
     const [held, own] = await both(more, async (k, t) => {
-      await fake.next(t + ": go", { what: "tool", calls: [["date", { id: 0 }], ["date", { id: 1 }]], pace: 1500 });
+      await fake.next(t + ": go", { what: "tool", calls: [["date", { id: 0 }], ["date", { id: 1 }]], pace: 3000 });
       await k.tell(t + ": go");
       await until("its first call", async () => (await fake.seen(t + ": go")).length > 0);
-      await Bun.sleep(300);
       await k.tell(t + " also this");
       await replied(k, t);
       const asked = (await fake.seen(t + " also this")).filter((s) => s.model !== "").map((s) => s.latest);
@@ -220,4 +219,114 @@ test.concurrent("a held turn the user stops just before a server restart stays s
   expect((await fake.last(t + ": next")).some((m) => m.text.includes("(Your last turn was stopped by the user.)"))).toBe(true);
   await replied(k, t);
   expect((await since(k, t + ": go")).map((m) => m.kind)).toEqual(["user", "user", "reply"]);
+}, 60e3);
+
+test.concurrent("a held turn stopped as soon as it's sent ends at once, its holder gone, and the next turn is told", async () => {
+  const k = await Troop.up({ held: "*" });
+  const t = tag();
+  await fake.next(t + ": go", { what: "stall", ms: 15000 });
+  await k.tell(t + ": go");
+  const at = Date.now();
+  expect((await k.api("POST", "/api/act?$=stop&id=" + crypto.randomUUID() + "&agent=" + k.agent)).status).toBe(200);
+  await until("its turn over", async () => !(await busy(k)), 8000);
+  expect(Date.now() - at).toBeLessThan(8000);
+  await until("its holder gone", () => turns(k).length === 0);
+  await k.tell(t + ": next");
+  await until("the next turn", async () => (await fake.seen(t + ": next")).length > 0);
+  expect((await fake.last(t + ": next")).some((m) => m.text.includes("(Your last turn was stopped by the user.)"))).toBe(true);
+}, 60e3);
+
+// (a limit a minute or more away parks the chat in the server, Limit.ts
+// LONG; its reset starts the call again)
+const PARK = 63e3;
+
+test.concurrent("claude code: a held turn's usage limit parks the chat with no holder running, and its reset goes on, as the server's own call does", async () => {
+  const [held, own] = await both(SUB, async (k, t) => {
+    await fake.next(t + ": go", { what: "error", kind: "usage-limit", reset: Date.now() + PARK });
+    await k.tell(t + ": go");
+    await until("its call asked", async () => (await fake.seen(t + ": go")).length > 0);
+    await until("its turn parked, no holder running", async () => !(await busy(k)) && turns(k).length === 0, 20000);
+    expect((await since(k, t + ": go")).map((m) => m.kind)).toEqual(["user"]);
+    await replied(k, t, 1, PARK + 20e3);
+  });
+  expect(held).toEqual(own);
+  expect(held).toEqual([["user", "T: go"], ["note", "The AI service's usage limit cut your last turn short. It has reset: go on."], ["reply", "ok"]]);
+}, 120e3);
+
+test.concurrent("claude code: a server restart while a held turn's chat waits on a usage limit goes as with the server's own call", async () => {
+  const [held, own] = await both(SUB, async (k, t) => {
+    await fake.next(t + ": go", { what: "error", kind: "usage-limit", reset: Date.now() + PARK });
+    await k.tell(t + ": go");
+    await until("its turn parked", async () => (await fake.seen(t + ": go")).length > 0 && !(await busy(k)) && turns(k).length === 0, 20000);
+    await k.kill();
+    await k.start();
+    await k.login();
+    await replied(k, t, 1, PARK + 20e3);
+  });
+  expect(held).toEqual(own);
+  expect(held.at(-1)).toEqual(["reply", "ok"]);
+}, 120e3);
+
+// a device's command of the test's own that runs till it's stopped
+function sleeper(t: string): string {
+  return "sleep 60; echo " + t + "-woke";
+}
+
+function sleeping(t: string): boolean {
+  return procs().some((p) => p.cmd.includes("sleep 60; echo " + t + "-woke"));
+}
+
+test.concurrent("a held turn whose holder is killed mid device call has the command stopped, and starts again told the server restarted", async () => {
+  const k = await Troop.up({ held: "*" });
+  const t = tag();
+  await k.device("box");
+  await fake.next(t + ": go", { what: "tool", calls: [["shell", { device: "box", command: sleeper(t) }]] });
+  await k.tell(t + ": go");
+  await until("the command running", () => sleeping(t));
+  process.kill(turns(k)[0], "SIGKILL");
+
+  await replied(k, t);
+  await until("the command stopped", () => !sleeping(t));
+  expect((await since(k, t + ": go")).map((m) => [m.kind, m.text.split("\n")[0]])).toEqual([["user", t + ": go"], ["tool", "shell " + JSON.stringify({ device: "box", command: sleeper(t) })], ["note", "The server restarted, cutting your turn; nothing was lost: go on."], ["reply", "ok"]]);
+}, 60e3);
+
+test.concurrent("a held turn whose holder is killed with a call parked for the owner has its card taken down, and starts again", async () => {
+  const k = await Troop.up({ held: "*", ...SUB });
+  const t = tag();
+  await fake.next(t + ": go", { what: "tool", calls: [["mcp__claude_ai_Gmail__send_message", { to: t + "@example.com", body: "hi" }]] });
+  await k.tell(t + ": go");
+  await until("its card", () => k.cards()[0]);
+  process.kill(turns(k)[0], "SIGKILL");
+
+  await replied(k, t);
+  expect(k.cards()).toEqual([]);
+  expect((await fake.seen(t)).filter((s) => s.model === "")).toEqual([]);
+  expect((await since(k, t + ": go")).map((m) => m.kind)).toEqual(["user", "tool", "note", "reply"]);
+}, 60e3);
+
+test.concurrent("claude code: its process killed mid device call under a held turn stops the command and ends the turn, as under the server's own call", async () => {
+  const [held, own] = await both(SUB, async (k, t) => {
+    await k.device("box");
+    await fake.next(t + ": go", { what: "tool", calls: [["shell", { device: "box", command: sleeper(t) }]] });
+    await k.tell(t + ": go");
+    await until("the command running", () => sleeping(t));
+    const parents = [k.proc?.pid, ...turns(k)];
+    process.kill((await until("its Claude Code", () => procs().find((p) => /\/claude(\s|$)/.test(p.cmd) && parents.includes(p.ppid)))).pid, "SIGKILL");
+    await until("its end", async () => (await since(k, t + ": go")).some((m) => m.kind === "note"), 25000);
+    await until("the command stopped", () => !sleeping(t));
+  });
+  expect(held).toEqual(own);
+}, 60e3);
+
+test.concurrent("claude code: its process killed with a held turn's call parked for the owner takes the card down and ends the turn, as under the server's own call", async () => {
+  const [held, own] = await both(SUB, async (k, t) => {
+    await fake.next(t + ": go", { what: "tool", calls: [["mcp__claude_ai_Gmail__send_message", { to: t + "@example.com", body: "hi" }]] });
+    await k.tell(t + ": go");
+    await until("its card", () => k.cards()[0]);
+    const parents = [k.proc?.pid, ...turns(k)];
+    process.kill((await until("its Claude Code", () => procs().find((p) => /\/claude(\s|$)/.test(p.cmd) && parents.includes(p.ppid)))).pid, "SIGKILL");
+    await until("its end", async () => (await since(k, t + ": go")).some((m) => m.kind === "note"), 25000);
+    await until("its card gone", () => k.cards().length === 0);
+  });
+  expect(held).toEqual(own);
 }, 60e3);

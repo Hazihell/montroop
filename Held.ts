@@ -52,17 +52,18 @@ export type Port = {
 // a chat's held call as held.json keeps it: its holder, the last event
 // acked, the memory's count as it started, its model, and whether the user
 // stopped it
-type Rec = { holder: Holder; ack: number; from: number; model: string; stopped: boolean };
+type Kept = { holder: Holder; ack: number; from: number; model: string; stopped: boolean };
 
 // a held call in this server: its chat, record and events' sink; done
 // once ended; the last event taken in; the messages sent it and not yet
 // heard, by act; the owner's answers it hasn't taken, by parked call; the
 // cards of its parked calls; the calls of Montroop's tools it sent, with
 // their results once in (null: running here; kept from a server before:
-// started there, no result); the chain its events are taken in on
-type Try = {
+// started there, no result); the chain its events are taken in on; the
+// timer that halts it once stopped; when held.json was last written
+type Doing = {
   port    : Port;
-  rec     : Rec;
+  rec     : Kept;
   on      : (ev: Event) => void;
   done    : (end: End) => void;
   ended   : boolean;
@@ -92,7 +93,7 @@ const SAVE = 1000;
 // the cards' asker (the owner told of a new card)
 const HOOKS = { asked: (_: Asked) => {} };
 
-const TRIES = new Map<string, Try>();
+const DOING = new Map<string, Doing>();
 
 // the calls made held, so the server's exit leaves them to their holders
 const MADE = new WeakSet<Call>();
@@ -106,40 +107,42 @@ export namespace Held {
       mine    : (id) => id.startsWith(ID),
       acks    : true,
       held    : (id) => {
-        const t = TRIES.get(id);
+        const t = DOING.get(id);
         return t === undefined ? null : { holder: t.rec.holder, ack: t.rec.ack };
       },
       told    : (id, told) => {
-        const t = TRIES.get(id);
+        const t = DOING.get(id);
         if (t !== undefined) {
           t.chain = t.chain.then(() => take(t, told)).catch((err: unknown) => console.error("troop: " + t.port.name + "'s held call: " + err_why(err)));
         }
         return () => {};
       },
       welcome : (id) => {
-        const t = TRIES.get(id);
-        [...(t?.says.values() ?? []), ...(t?.answers.values() ?? [])].forEach((msg) => Holders.send(id, msg));
+        const t = DOING.get(id);
+        const stop: ToHold[] = t?.rec.stopped === true ? [{ $: "stop" }] : [];
+        [...(t?.says.values() ?? []), ...(t?.answers.values() ?? []), ...stop].forEach((msg) => Holders.send(id, msg));
       },
-      gone    : (id, holder) => {
-        const t = TRIES.get(id);
+      gone    : (id) => {
+        const t = DOING.get(id);
         if (t !== undefined) {
-          t.chain = t.chain.then(() => gone(t, holder));
+          t.chain = t.chain.then(() => gone(t));
         }
       },
       call    : (id, c, tool, input) => {
-        const t = TRIES.get(id);
+        const t = DOING.get(id);
         if (t !== undefined) {
           call(t, tools, c, tool, input);
         }
       },
       took    : (id, c) => {
-        const t = TRIES.get(id);
+        const t = DOING.get(id);
         if (t?.calls.get(c)?.out !== null) {
           t?.calls.delete(c);
         }
       },
+      cancel  : (id, c) => DOING.get(id)?.calls.get(c)?.stop?.abort(),
       live    : (id, ev) => {
-        const t = TRIES.get(id);
+        const t = DOING.get(id);
         if (t !== undefined && !t.ended) {
           t.on(ev);
         }
@@ -156,13 +159,13 @@ export namespace Held {
   // a held call, as AskAI.ask makes one in the server
   export function asker(port: Port): (ask: Ask, on: (ev: Event) => void) => Call {
     return (ask, on) => {
-      const { promise, resolve } = Promise.withResolvers<End>();
       const n = Date.now();
       const holder = Holders.named(ID + port.id + "-" + n, path.join(port.dir, "held", String(n)), n);
-      const t: Try = { port, rec: { holder, ack: 0, from: port.count(), model: ask.model, stopped: false }, on, done: resolve, ended: false, last: 0, says: new Map(), answers: new Map(), cards: new Map(), calls: new Map(), chain: Promise.resolve(), halt: null, saved: 0 };
-      const call: Call = { wake: () => wake(t), stop: () => stop(t), done: promise };
-      MADE.add(call);
-      void launch(t, ask).catch((err: unknown) => finish(t, { ok: false, text: err_why(err) }));
+      const { t, call } = doing(port, { holder, ack: 0, from: port.count(), model: ask.model, stopped: false }, on, new Map());
+      void launch(t, ask).catch((err: unknown) => {
+        finish(t, { ok: false, text: err_why(err) });
+        drop(t);
+      });
       return call;
     };
   }
@@ -178,11 +181,8 @@ export namespace Held {
       return null;
     }
     const made = (on: (ev: Event) => void): Call => {
-      const { promise, resolve } = Promise.withResolvers<End>();
-      const t: Try = { port, rec: kept, on, done: resolve, ended: false, last: 0, says: new Map(), answers: new Map(), cards: new Map(), calls: calls_of(kept.holder.dir), chain: Promise.resolve(), halt: null, saved: 0 };
-      const call: Call = { wake: () => wake(t), stop: () => stop(t), done: promise };
-      MADE.add(call);
-      TRIES.set(kept.holder.id, t);
+      const { t, call } = doing(port, kept, on, calls_of(kept.holder.dir));
+      DOING.set(kept.holder.id, t);
       port.begin(kept.from);
       arm_parked(t);
       for (const [id, c] of t.calls) {
@@ -199,7 +199,15 @@ export namespace Held {
     return { made, stopped: kept.stopped };
   }
 
-  async function launch(t: Try, ask: Ask): Promise<void> {
+  function doing(port: Port, rec: Kept, on: (ev: Event) => void, calls: Doing["calls"]): { t: Doing; call: Call } {
+    const { promise, resolve } = Promise.withResolvers<End>();
+    const t: Doing = { port, rec, on, done: resolve, ended: false, last: 0, says: new Map(), answers: new Map(), cards: new Map(), calls, chain: Promise.resolve(), halt: null, saved: 0 };
+    const call: Call = { wake: () => wake(t), stop: () => stop(t), done: promise };
+    MADE.add(call);
+    return { t, call };
+  }
+
+  async function launch(t: Doing, ask: Ask): Promise<void> {
     const port = t.port;
     const picks = AskAI.falls(ask);
     const first = picks[AskAI.up(picks, 0, ask.account)];
@@ -210,13 +218,14 @@ export namespace Held {
     }
     const holder = t.rec.holder;
     fs.mkdirSync(holder.dir, { recursive: true, mode: 0o700 });
-    TRIES.set(holder.id, t);
+    DOING.set(holder.id, t);
     save(t);
     port.begin(t.rec.from);
     const { steer: _steer, used: _used, repick: _repick, server: _server, cached: _cached, ...plain } = ask;
     const why = Holders.launch(holder, "Montroop turn of " + port.name, { rules: config.ASK, scratch: Tools.scratch(port.tools), tools: kit, turn: { ask: plain, notes, shared: { ai: AskAI.shared(), limits: Limit.shared() } } });
     if (why !== null) {
       finish(t, { ok: false, text: "its holder didn't start: " + why });
+      drop(t);
       return;
     }
     wake(t);
@@ -224,7 +233,7 @@ export namespace Held {
 
   // an event of the holder's, taken in once, in order; acked as far as the
   // memory has all the chat took in
-  async function take(t: Try, told: Told): Promise<void> {
+  async function take(t: Doing, told: Told): Promise<void> {
     if (told.seq <= t.last || t.ended) {
       return;
     }
@@ -243,6 +252,8 @@ export namespace Held {
     } else if (ev.k === "shared") {
       AskAI.share(ev.ai, false);
       Limit.share(ev.limits, false);
+    } else if (ev.k === "listed") {
+      await Tools.turn_listed(t.port.tools, t.port.id, ev.prefix);
     } else if (ev.k === "ask") {
       arm(t, ev);
     } else if (ev.k === "answered" || ev.k === "dropped") {
@@ -264,16 +275,22 @@ export namespace Held {
 
   // the holder gone (its log taken in): a call it didn't end is to be
   // made again, by its chat (End.gone)
-  function gone(t: Try, holder: Holder): void {
+  function gone(t: Doing): void {
     finish(t, { ok: false, text: "its holder ended before the call did", gone: true });
-    TRIES.delete(holder.id);
+    drop(t);
+  }
+
+  // a call over, its holder ended or halted: forgotten, its folder removed
+  function drop(t: Doing): void {
+    const holder = t.rec.holder;
+    DOING.delete(holder.id);
     Holders.forget(holder);
     fs.rmSync(holder.dir, { recursive: true, force: true });
   }
 
   // the call's end: its cards taken down, its calls here stopped, all it
   // told acked, its record dropped
-  function finish(t: Try, end: End): void {
+  function finish(t: Doing, end: End): void {
     if (t.ended) {
       return;
     }
@@ -289,7 +306,7 @@ export namespace Held {
 
   // the messages waiting sent to the holder, each once (again after each
   // link, till heard), and its wait for a busy service woken
-  function wake(t: Try): void {
+  function wake(t: Doing): void {
     if (t.ended) {
       return;
     }
@@ -305,32 +322,34 @@ export namespace Held {
 
   // the user's stop: the holder stops the call, which tells what it had
   // said so far cut off, and ends; one that doesn't end in time is halted
-  function stop(t: Try): void {
+  function stop(t: Doing): void {
     if (t.ended || t.halt !== null) {
       return;
     }
     t.rec.stopped = true;
     // one not launched yet ends as it would have launched (launch)
-    if (!TRIES.has(t.rec.holder.id)) {
+    if (!DOING.has(t.rec.holder.id)) {
       return;
     }
     save(t);
     t.calls.forEach((c) => c.stop?.abort());
     Holders.send(t.rec.holder.id, { $: "stop" });
+    const halted = () => {
+      Holders.stop(t.rec.holder);
+      finish(t, { ok: false, text: "stopped" });
+      drop(t);
+    };
     t.halt = setTimeout(() => {
-      t.chain = t.chain.then(() => {
-        Holders.stop(t.rec.holder);
-        finish(t, { ok: false, text: "stopped" });
-      });
+      t.chain = t.chain.then(halted);
     }, STOPPING);
     if (!Holders.alive(t.rec.holder)) {
-      t.chain = t.chain.then(() => finish(t, { ok: false, text: "stopped" }));
+      t.chain = t.chain.then(halted);
     }
   }
 
   // a parked call shown as the owner's card in the chat; the answer goes
   // to the holder, and again after each link till it took it
-  function arm(t: Try, ask: Parked): void {
+  function arm(t: Doing, ask: Parked): void {
     if (t.cards.has(ask.id) || t.ended) {
       return;
     }
@@ -348,7 +367,7 @@ export namespace Held {
 
   // the cards of the calls the holder's log has parked and not answered,
   // waiting again, so an answer given at once finds them
-  function arm_parked(t: Try): void {
+  function arm_parked(t: Doing): void {
     const open = new Map<string, Parked>();
     for (const { ev } of Hold.told(t.rec.holder.dir)) {
       if (ev.k === "ask") {
@@ -364,13 +383,18 @@ export namespace Held {
   // as soon as it's in, and again each time the holder tells the call again
   // till it took it; one a server before this one started runs again as
   // Tools.held_call says
-  function call(t: Try, tools: Tools, c: string, tool: string, input: Record<string, unknown>): void {
+  function call(t: Doing, tools: Tools, c: string, tool: string, input: Record<string, unknown>): void {
     const kept = t.calls.get(c);
     if (kept?.out !== null && kept !== undefined) {
       Holders.send(t.rec.holder.id, { $: "result", id: c, out: kept.out });
       return;
     }
     if (kept?.stop !== null && kept !== undefined) {
+      return;
+    }
+    // a stopped call's holder runs no more of them (Run.stop in the server)
+    if (t.rec.stopped) {
+      Holders.send(t.rec.holder.id, { $: "result", id: c, out: { text: "Stopped.", fail: true } });
       return;
     }
     const stop = new AbortController();
@@ -389,8 +413,8 @@ export namespace Held {
 
   // the calls a server before this one was sent: each with its result, or
   // none (started there, cut by its end)
-  function calls_of(dir: string): Try["calls"] {
-    const out: Try["calls"] = new Map();
+  function calls_of(dir: string): Doing["calls"] {
+    const out: Doing["calls"] = new Map();
     for (const x of lines(dir)) {
       if (typeof x.id === "string") {
         out.set(x.id, { out: x.out === undefined ? null : Wire.out(x.out), stop: null });
@@ -415,17 +439,17 @@ export namespace Held {
     });
   }
 
-  function save(t: Try): void {
+  function save(t: Doing): void {
     t.saved = Date.now();
     const file = path.join(t.port.dir, FILE);
     fs.writeFileSync(file + ".new", JSON.stringify(t.rec) + "\n");
     fs.renameSync(file + ".new", file);
   }
 
-  function read(dir: string): Rec | null {
+  function read(dir: string): Kept | null {
     try {
       const x = parse(fs.readFileSync(path.join(dir, FILE), "utf8"));
-      return rec(x) && rec(x.holder) && typeof x.ack === "number" && typeof x.from === "number" ? (x as Rec) : null;
+      return rec(x) && rec(x.holder) && typeof x.ack === "number" && typeof x.from === "number" ? (x as Kept) : null;
     } catch {
       return null;
     }

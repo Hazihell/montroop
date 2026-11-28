@@ -14,6 +14,9 @@ export type Limit = {
 
 export type Off = { why: string; say: string; until?: number; limits: number };
 
+// the accounts known limited, each till when (null: lifted)
+export type Limits = Array<[string, number | null]>;
+
 const LONG  = 60e3;
 export const LIMIT = 1800e3;
 
@@ -122,13 +125,13 @@ export namespace Limit {
   }
 
   // the accounts known limited, till when, for a holder to start with
-  export function shared(): Array<[string, number | null]> {
+  export function shared(): Limits {
     return [...LIMITS];
   }
 
   // what another process knew or changed, taken in; track: this one keeps
   // track of its own changes from now on (changed)
-  export function share(limits: Array<[string, number | null]>, track: boolean): void {
+  export function share(limits: Limits, track: boolean): void {
     for (const [key, until] of limits) {
       if (until === null) {
         LIMITS.delete(key);
@@ -139,7 +142,7 @@ export namespace Limit {
     MOVED.on ||= track;
   }
 
-  export function changed(): Array<[string, number | null]> {
+  export function changed(): Limits {
     return [...MOVED.limits];
   }
 

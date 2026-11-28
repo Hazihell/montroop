@@ -16,12 +16,12 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import type { Out } from "./Agent.ts";
-import { AskAI, type Ask as Asked, type End as Ended, type Img, type Said, type Shared, type Steer } from "./AskAI.ts";
+import { AskAI, type Ask as Given, type End as Ended, type Img, type Said, type Shared, type Steer } from "./AskAI.ts";
 import type { Call, End, Gated, Inbox, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
 import { get, rec, str, text_of } from "./Json.ts";
 import { Machine, SCRATCH, spec, STR, type Spec as Tool } from "./Machine.ts";
-import { Limit } from "./Limit.ts";
+import { Limit, type Limits } from "./Limit.ts";
 import { NAME_MOST } from "./Mcp.ts";
 import { Providers } from "./Providers.ts";
 import { QUESTION, Question, type Answers } from "./Question.ts";
@@ -34,7 +34,7 @@ import { TOOLS, VERSION, Wire, type Ask, type Asking, type Calling, type Ev, typ
 // its closures and its tools' endpoint), the tools' notes for its first
 // listing, and the server's per-process state it reads (AskAI.shared,
 // Limit.shared)
-type Turn = { ask: Omit<Asked, "server" | "steer" | "used" | "repick" | "cached">; notes: string[]; shared: { ai: Shared; limits: Array<[string, number | null]> } };
+type Turn = { ask: Omit<Given, "server" | "steer" | "used" | "repick" | "cached">; notes: string[]; shared: { ai: Shared; limits: Limits } };
 
 // what one holder starts with: the job its provider's driver runs and its
 // first message, or a main turn; the rules that ask the owner first and
@@ -368,15 +368,21 @@ export namespace Hold {
   // Montroop's tools for a main turn's call, as the server's endpoint
   // answers them (Tools.answer) but with each call run through the holder
   // (call), and a call of Claude Code's own asked about at the holder's
-  // gate (gate); notes: the first listing that asks for notes gets them
+  // gate (gate); notes: the first listing that asks for notes gets them,
+  // and the server counts them told; a call its caller gives up on
+  // (notifications/cancelled) the server stops
   function endpoint(h: Held, kit: Kit[], notes: string[]): { url: string; stop: () => void } {
     const key = crypto.randomUUID();
     let told = false;
-    const said = (): string[] => {
-      const out = told ? [] : notes;
+    const said = (prefix: string): string[] => {
+      if (told) {
+        return [];
+      }
       told = true;
-      return out;
+      h.emit({ k: "listed", prefix });
+      return notes;
     };
+    const asked = new Map<string, string>();
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async (req) => {
       const url = new URL(req.url);
       if (url.pathname !== "/" + key + "/") {
@@ -386,40 +392,44 @@ export namespace Hold {
         return new Response(null, { status: 405 });
       }
       const msg: unknown = await req.json().catch(() => ({}));
-      const [asked, method, params] = [get(msg, "id"), get(msg, "method"), get(msg, "params")];
-      if (asked === undefined) {
+      const [rpc, method, params] = [get(msg, "id"), get(msg, "method"), get(msg, "params")];
+      if (rpc === undefined) {
+        const gave = method === "notifications/cancelled" ? asked.get(JSON.stringify(get(params, "requestId"))) : undefined;
+        if (gave !== undefined) {
+          Wire.send(h.conn, { $: "cancel", id: gave });
+        }
         return new Response(null, { status: 202 });
       }
+      const id = crypto.randomUUID();
+      asked.set(JSON.stringify(rpc), id);
       const no = { error: { code: -32601, message: "no method " + String(method) } };
-      const out = await answered(h, kit, String(method), rec(params) ? params : {}, url.searchParams.get("prefix") ?? "", req.signal, said).then(
+      const out = await answered(h, kit, id, String(method), rec(params) ? params : {}, url.searchParams.get("prefix") ?? "", req.signal, said).then(
         (result) => (result === null ? no : { result }),
         (err: unknown) => ({ error: { code: -32603, message: err_why(err) } }),
-      );
-      return Response.json({ jsonrpc: "2.0", id: asked, ...out });
+      ).finally(() => asked.delete(JSON.stringify(rpc)));
+      return Response.json({ jsonrpc: "2.0", id: rpc, ...out });
     } });
     return { url: "http://127.0.0.1:" + String(server.port) + "/" + key + "/", stop: () => void server.stop(true) };
   }
 
-  async function answered(h: Held, kit: Kit[], method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: () => string[]): Promise<object | null> {
+  async function answered(h: Held, kit: Kit[], id: string, method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: (prefix: string) => string[]): Promise<object | null> {
     switch (method) {
       case "initialize": {
         return { protocolVersion: params.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "montroop", version: "1" } };
       }
       case "tools/list": {
-        const list = kit.filter((t) => t.name.length <= NAME_MOST - prefix.length).map((t) => ({ name: t.name, description: t.info, inputSchema: t.schema, ...(t.defer === true ? { _meta: { "anthropic/alwaysLoad": false } } : {}) }));
-        return params.notes === true ? { tools: list, notes: notes() } : { tools: list };
+        const list = kit.filter((t) => t.name.length <= NAME_MOST - prefix.length).map(Wire.listed);
+        return params.notes === true ? { tools: list, notes: notes(prefix) } : { tools: list };
       }
       case "tools/call": {
         const name = String(params.name);
         const args = rec(params.arguments) ? params.arguments : {};
-        const out = await call(h, kit, { id: crypto.randomUUID(), tool: name, args, native: name, input: args }, signal);
-        const imgs = (out.imgs ?? []).map((img) => ({ type: "image", data: img.data, mimeType: img.type }));
-        return { content: [{ type: "text", text: out.text }, ...imgs], isError: out.fail };
+        return Wire.content(await call(h, kit, { id, tool: name, args, native: name, input: args }, signal));
       }
       case "gate": {
         const name = String(params.name);
         const args = rec(params.arguments) ? params.arguments : {};
-        const said = await gate(h, Rules.montroop(h.rules, name, args, null, h.scratch), { id: crypto.randomUUID(), tool: name, args, native: name, input: args }, signal, name);
+        const said = await gate(h, Rules.montroop(h.rules, name, args, null, h.scratch), { id, tool: name, args, native: name, input: args }, signal, name);
         return { ok: said.ok, text: said.ok && said.note !== "" ? "(" + said.note + ")" : said.note };
       }
       case "ping": {
@@ -488,7 +498,8 @@ export namespace Hold {
         end = { ok: false, text: err_why(err) };
       }
     }
-    inbox(h.box).close();
+    h.box.shut = true;
+    h.box.wake();
     h.emit({ k: "end", ...end });
     for (const at = Date.now(); h.out.kept.length > 0 && Date.now() - at < LINGER; ) {
       await Bun.sleep(200);

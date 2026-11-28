@@ -99,7 +99,8 @@ type Turn = {
   gist  : number;
   stopped: boolean;
   leader: string | null;
-  keyed : Set<string> | null;
+  keyed : Map<string, number> | null;
+  gone  : number[];
 };
 
 type Chat = Parts & Doing & Turn;
@@ -130,6 +131,11 @@ const RING       = 60000;
 const WAKE       = 60000;
 
 const QUEUED_TEXT = 4000;
+
+// a held call's holder that dies is made again this many times in this
+// long at most, as a subagent's is (Sessions)
+const GONE    = 3;
+const GONE_IN = 5 * 60e3;
 
 const DIFF_LINES = 120;
 
@@ -179,7 +185,7 @@ export namespace Chat {
     const pick = Pick.load(mem.pick, config.OFFER, config.PICK);
     const chat: Chat = {
       id, who: id, mem, tools, pick, socks: new Set(), acts: new Map(), main, model: "", check: null, asked: false,
-      eye: { parts: [], from: 0 }, after: Promise.resolve(), batch: null, writes: Promise.resolve(), held: null, sums: null, resume: null, limits: null, bell: undefined, fresh: true, told: false, gist: -1, stopped: false, leader: null, keyed: null,
+      eye: { parts: [], from: 0 }, after: Promise.resolve(), batch: null, writes: Promise.resolve(), held: null, sums: null, resume: null, limits: null, bell: undefined, fresh: true, told: false, gist: -1, stopped: false, leader: null, keyed: null, gone: [],
     };
     const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text, true), timed: () => Chat.timed(chat), message: (to, text) => Chat.message(chat, to, text), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
     tools.seats.set(id, seat);
@@ -376,7 +382,7 @@ export namespace Chat {
       hear   : async (act) => {
         await Run.hear(chat.main, (q) => q.act === act);
       },
-      idle   : () => chat.held === null && chat.main.later.length === 0 && [...chat.main.calls.values()].every((c) => c.logged),
+      idle   : () => chat.held === null && Run.settled(chat.main),
       used   : (model, tokens) => {
         if (Pick.ask(chat.pick).model === model) {
           Chat.used(chat, tokens);
@@ -385,13 +391,14 @@ export namespace Chat {
     };
   }
 
-  // the keys of the memory's messages from from on (Msg's held)
-  function keyed(chat: Chat, from: number): Set<string> {
-    const keys = new Set<string>();
+  // the keys of the memory's messages from from on (Msg's held), each
+  // with its message's id
+  function keyed(chat: Chat, from: number): Map<string, number> {
+    const keys = new Map<string, number>();
     for (let i = from; i < chat.mem.count; i++) {
       const key = Memory.message(chat.mem, i)?.held;
       if (key !== undefined) {
-        keys.add(key);
+        keys.set(key, i);
       }
     }
     return keys;
@@ -524,9 +531,18 @@ export namespace Chat {
   export async function ended(chat: Chat, end: End): Promise<boolean> {
     const main = chat.main;
     const halt = main.halt;
-    // a held call whose holder died: the turn goes on as after a restart
-    if (end.gone === true && !halt.signal.aborted) {
-      void Run.take(main, { kind: "note", text: Prompts.prompt("restarted"), images: [] });
+    // a held call whose holder died: the turn goes on as after a restart,
+    // GONE times in GONE_IN at most, then it fails
+    const now = Date.now();
+    chat.gone = chat.gone.filter((at) => now - at < GONE_IN);
+    if (end.gone === true && !halt.signal.aborted && chat.gone.length < GONE) {
+      chat.gone.push(now);
+      const note: Pending = { kind: "note", text: Prompts.prompt("restarted"), images: [] };
+      if (Chat.archived(chat)) {
+        Chat.held(chat, note);
+      } else {
+        void Run.take(main, note);
+      }
       return true;
     }
     if (end.ok) {
@@ -742,12 +758,13 @@ export namespace Chat {
     const queued = sent ? { sent } : {};
     const first = chat.mem.open === 0;
     const held = chat.keyed === null ? undefined : msg.of !== undefined && (msg.kind === "tool" || msg.kind === "echo") ? "call:" + msg.of : msg.held;
-    if (held !== undefined && chat.keyed?.has(held) === true) {
-      return { id: chat.mem.count - 1, end: chat.mem.count };
+    const had = held === undefined ? undefined : chat.keyed?.get(held);
+    if (had !== undefined) {
+      return { id: had, end: chat.mem.count };
     }
     const roots = Memory.push(chat.mem, [{ ...msg, held }]);
     if (held !== undefined) {
-      chat.keyed?.add(held);
+      chat.keyed?.set(held, roots[0].i);
     }
     if (msg.kind === "reply" && chat.mem.origin === null && msg.imported !== true && !Chat.seen(chat)) {
       Team.unread(chat.id, null);
@@ -1267,10 +1284,9 @@ export namespace Chat {
     return {};
   }
 
-  // an archived agent's cut turn and inbox wait with what it holds, for
-  // its restore
-  // a held call its holder still runs goes on (Held), and one the user
-  // stopped is stopped
+  // a held call its holder still runs goes on (Held), one the user stopped
+  // stopped; an archived agent's cut turn and inbox wait with what it
+  // holds, for its restore
   export function resume(chat: Chat, work: string[]): void {
     const text = Prompts.prompt("restarted");
     const queued = chat.mem.queue.filter((post) => post.act === undefined || Owner.act_get(post.act) === null);

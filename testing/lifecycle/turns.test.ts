@@ -1,5 +1,5 @@
 import { DIR } from "../home.ts";
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -13,6 +13,10 @@ import { connect, fake, ROOT, signed, tag, until } from "../rig.ts";
 
 signed(DIR);
 config.config_reload();
+
+// the endpoints the tests start, stopped after them
+const SERVED: Array<ReturnType<typeof Bun.serve>> = [];
+afterAll(() => SERVED.forEach((s) => void s.stop(true)));
 
 // what both paths' tools' listing notes
 const NOTE = "MCP server box_files works again.";
@@ -34,6 +38,7 @@ function endpoint(tools: Spec[], prefix: string, out: string): string {
       : msg.method === "tools/call" ? { content: [{ type: "text", text: out }], isError: false } : {};
     return Response.json({ jsonrpc: "2.0", id: msg.id, result });
   } });
+  SERVED.push(server);
   return "http://127.0.0.1:" + server.port + "/";
 }
 

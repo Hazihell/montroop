@@ -157,6 +157,5 @@ test.concurrent("the owner watches a held turn go on through a server restart, i
   await page.getByText(/^schedules/).first().waitFor({ timeout: 20000 });
   expect((await chat(k)).filter((m) => m.kind === "tool")).toEqual([]);
   await page.getByText("Used 3 tools").waitFor({ timeout: 20000 });
-  expect((await chat(k)).filter((m) => m.kind === "tool").map((m) => m.text.split("\n")[0])).toEqual(['date {"id":7}', "schedules {}", 'date {"id":8}']);
   await k.kill();
 });

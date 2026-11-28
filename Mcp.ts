@@ -171,20 +171,25 @@ export namespace Mcp {
     }
   }
 
-  export function heard(servers: Servers, off: string[], who: string, viewed = false): string[] {
+  // peek: told, not yet counted heard
+  export function heard(servers: Servers, off: string[], who: string, viewed = false, peek = false): string[] {
     const notes: string[] = [];
     for (const s of servers.all.values()) {
       if (s.gone || off.includes(s.conf.name) || s.said === (s.heard.get(who) ?? null) || (viewed && !s.shown)) {
         continue;
       }
-      s.heard.set(who, s.said);
+      if (!peek) {
+        s.heard.set(who, s.said);
+      }
       notes.push(s.said ?? "MCP server " + s.conf.name + " works again.");
     }
     for (const s of servers.all.values()) {
       if (s.gone || off.includes(s.conf.name) || s.left === (s.lefts.get(who) ?? "")) {
         continue;
       }
-      s.lefts.set(who, s.left);
+      if (!peek) {
+        s.lefts.set(who, s.left);
+      }
       notes.push(...(s.left === "" ? [] : [Mcp.left_note(s)]));
     }
     return notes;

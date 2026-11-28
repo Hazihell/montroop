@@ -23,6 +23,7 @@ import type * as net from "node:net";
 import type { Out } from "./Agent.ts";
 import type { End, Event, Img, Shared } from "./AskAI.ts";
 import { get, list, rec, text_of } from "./Json.ts";
+import type { Limits } from "./Limit.ts";
 import type { Spec } from "./Machine.ts";
 import type { Answers } from "./Question.ts";
 import type { Rule } from "./Rules.ts";
@@ -78,7 +79,8 @@ export type Ev =
   | { k: "used"; tokens: number; line?: string }
   | { k: "setup"; ok: boolean | null; text: string }
   | { k: "event"; ev: Exclude<Event, { $: "Delta" }> }
-  | { k: "shared"; ai: Shared; limits: Array<[string, number | null]> }
+  | { k: "shared"; ai: Shared; limits: Limits }
+  | { k: "listed"; prefix: string }
   | ({ k: "end" } & End);
 
 export type Told = { seq: number; at: number; ev: Ev };
@@ -111,13 +113,15 @@ export type ToHold =
 
 // call: told when made and again after each welcome till its result comes;
 // took: a result is in, the server forgets it; live: a main turn's text as
-// it comes, sent only while linked, never kept
+// it comes, sent only while linked, never kept; cancel: a main turn's
+// caller gave up on a call
 export type FromHold =
   | { $: "welcome"; v: number; seq: number; asks: Ask[]; questions: Asking[] }
   | ({ $: "ev" } & Told)
   | ({ $: "call" } & Calling)
   | { $: "took"; id: string }
-  | { $: "live"; ev: Extract<Event, { $: "Delta" }> };
+  | { $: "live"; ev: Extract<Event, { $: "Delta" }> }
+  | { $: "cancel"; id: string };
 
 export type Outbox = { seq: number; kept: Told[] };
 
@@ -163,6 +167,18 @@ export namespace Wire {
       return typeof type === "string" && typeof data === "string" ? [{ type, data }] : [];
     });
     return { text: text_of(get(x, "text")), fail: get(x, "fail") === true, ...(get(x, "imgs") === undefined ? {} : { imgs }) };
+  }
+
+  // one of Montroop's tools as an MCP listing gives it (a deferred one
+  // overrides alwaysLoad on Montroop's server, tested 20 Nov 2026)
+  export function listed(t: Spec): object {
+    return { name: t.name, description: t.info, inputSchema: t.schema, ...(t.defer === true ? { _meta: { "anthropic/alwaysLoad": false } } : {}) };
+  }
+
+  // what a call did, as an MCP call's result gives it
+  export function content(out: Out): object {
+    const imgs = (out.imgs ?? []).map((img) => ({ type: "image", data: img.data, mimeType: img.type }));
+    return { content: [{ type: "text", text: out.text }, ...imgs], isError: out.fail };
   }
 
   export function outbox(seq: number): Outbox {

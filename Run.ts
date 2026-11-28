@@ -233,6 +233,11 @@ export namespace Run {
     run.kind.on(run, ev);
   }
 
+  // whether each call heard so far is logged, with nothing waiting for one
+  export function settled<Q, M>(run: Run<Q, M>): boolean {
+    return run.later.length === 0 && [...run.calls.values()].every((c) => c.logged);
+  }
+
   // anything it hasn't answered yet: queued, or logged and sent to a model
   // that hasn't started answering
   export function waiting<Q, M>(run: Run<Q, M>): boolean {

@@ -21,7 +21,7 @@ import { PING, type BgJob } from "./View.ts";
 import { err_why } from "./Err.ts";
 import { get, list as items, rec, text_of } from "./Json.ts";
 import { wake_relayed, wake_text } from "./Wake.ts";
-import { HELD, type Kit, type Scratch } from "./Wire.ts";
+import { HELD, Wire, type Kit, type Scratch } from "./Wire.ts";
 
 type Device = {
   who    : string;
@@ -317,15 +317,9 @@ export namespace Tools {
       // notes only for a caller that puts them in the model's request
       // (Agent.notes), heard only then: Claude Code drops them (#190)
       case "tools/list": {
-        const all = await Mcp.list(tools.mcp, Tools.held(tools, who));
-        const theirs = all.filter((t) => t.name.length <= NAME_MOST - prefix.length);
-        // a deferred tool overrides alwaysLoad on Montroop's server, tested 20 Nov 2026
-        const list = [...Tools.listed(tools, who), ...theirs].map((t) => ({ name: t.name, description: t.info, inputSchema: t.schema, ...(t.defer === true ? { _meta: { "anthropic/alwaysLoad": false } } : {}) }));
-        if (params.notes !== true) {
-          return { tools: list };
-        }
-        const short = Tools.shortened(tools, who, all.filter((t) => !theirs.includes(t)).map((t) => t.name), prefix);
-        return { tools: list, notes: [...Mcp.heard(tools.mcp, Tools.off(tools), who), ...short] };
+        const got = await listing(tools, who, prefix, params.notes === true ? "count" : "none");
+        const list = [...Tools.listed(tools, who), ...got.theirs].map(Wire.listed);
+        return params.notes !== true ? { tools: list } : { tools: list, notes: got.notes };
       }
       case "tools/call": {
         const name = String(params.name);
@@ -336,8 +330,7 @@ export namespace Tools {
         const no: Out = { text: "No tool " + name + ".", fail: true };
         const run = () => (has ? Tools.call(tools, who, name, args, signal, id) : mcp !== null ? Mcp.call(tools.mcp, mcp, name, args, signal) : Promise.resolve(no));
         const out = has || mcp !== null ? await Tools.gated(tools, who, name, args, mcp?.conf.device ?? null, signal, run) : no;
-        const imgs = (out.imgs ?? []).map((img) => ({ type: "image", data: img.data, mimeType: img.type }));
-        return { content: [{ type: "text", text: out.text }, ...imgs], isError: out.fail };
+        return Wire.content(out);
       }
       // a call the caller's harness runs itself (ClaudeSub): may it run
       case "gate": {
@@ -391,20 +384,38 @@ export namespace Tools {
     return null;
   }
 
+  // the devices' MCP tools who's turn holds (all), those that fit a name
+  // with the caller's prefix (theirs), and the notes the listing gives:
+  // none, or counted told (and those left out told in the chat), or as they
+  // would be (peek)
+  async function listing(tools: Tools, who: string, prefix: string, notes: "none" | "count" | "peek"): Promise<{ all: Spec[]; theirs: Spec[]; notes: string[] }> {
+    const all = await Mcp.list(tools.mcp, Tools.held(tools, who));
+    const theirs = all.filter((t) => t.name.length <= NAME_MOST - prefix.length);
+    if (notes === "none") {
+      return { all, theirs, notes: [] };
+    }
+    const short = shortened(tools, who, all.filter((t) => !theirs.includes(t)).map((t) => t.name), prefix, notes === "peek");
+    return { all, theirs, notes: [...Mcp.heard(tools.mcp, Tools.off(tools), who, false, notes === "peek"), ...short] };
+  }
+
   // the agent is told of the tools its turn leaves out for a name too long
   // with the caller's prefix, when they change: in the turn's request, and
-  // in its chat
-  export function shortened(tools: Tools, who: string, names: string[], prefix: string): string[] {
+  // in its chat (peek: neither yet)
+  function shortened(tools: Tools, who: string, names: string[], prefix: string, peek: boolean): string[] {
     const now = names.join(", ");
     if (now === (tools.short.get(who) ?? "")) {
       return [];
     }
-    tools.short.set(who, now);
+    if (!peek) {
+      tools.short.set(who, now);
+    }
     if (now === "") {
       return [];
     }
     const note = "MCP tools left out, their names over the " + (NAME_MOST - prefix.length) + " characters this model takes (" + NAME_MOST + ", with " + prefix + " before each): " + now + ".";
-    tools.seats.get(who)?.note(note);
+    if (!peek) {
+      tools.seats.get(who)?.note(note);
+    }
     return [note];
   }
 
@@ -546,15 +557,17 @@ export namespace Tools {
   // Montroop's tools a main turn of who's is offered in a holder (Held),
   // each with the device it runs on, as the endpoint lists them (answer):
   // its own, then the devices' MCP tools (all of them: the holder leaves out
-  // those too long for its caller's prefix); and the notes the listing
-  // gives, for prefix, each told once
+  // those too long for its caller's prefix); and the notes its listing
+  // gives, for prefix, counted told once it gives them (turn_listed)
   export async function turn_kit(tools: Tools, who: string, prefix: string): Promise<{ kit: Kit[]; notes: string[] }> {
     const held = Tools.held(tools, who);
-    const all = await Mcp.list(tools.mcp, held);
-    const theirs = all.filter((t) => t.name.length <= NAME_MOST - prefix.length);
-    const short = Tools.shortened(tools, who, all.filter((t) => !theirs.includes(t)).map((t) => t.name), prefix);
-    const kit = [...Tools.listed(tools, who).map((t) => ({ ...t, device: null })), ...all.map((t) => ({ ...t, device: Mcp.find(held, t.name)?.conf.device ?? null }))];
-    return { kit, notes: [...Mcp.heard(tools.mcp, Tools.off(tools), who), ...short] };
+    const got = await listing(tools, who, prefix, "peek");
+    return { kit: [...Tools.listed(tools, who).map((t) => ({ ...t, device: null })), ...got.all.map((t) => ({ ...t, device: Mcp.find(held, t.name)?.conf.device ?? null }))], notes: got.notes };
+  }
+
+  // a main turn's holder gave its listing's notes, for prefix
+  export async function turn_listed(tools: Tools, who: string, prefix: string): Promise<void> {
+    await listing(tools, who, prefix, "count");
   }
 
   // each open device's scratch folder
@@ -573,15 +586,15 @@ export namespace Tools {
   // the server, so a call soon after the server started waits a while for
   // its device to be back
   export async function held_call(tools: Tools, who: string, name: string, args: Record<string, unknown>, id: string, again: boolean, signal: AbortSignal, main = false): Promise<Out> {
-    const device = name === SKILL.name || KIT.some((t) => t.name === name);
-    if (device) {
+    const devices = name === SKILL.name || KIT.some((t) => t.name === name);
+    if (devices) {
       const { device } = job_of(who, name, args);
       while (!Tools.live(tools.devices.get(device)) && Date.now() - tools.since < GRACE && !signal.aborted) {
         await Bun.sleep(100);
       }
     }
     if ((main ? Tools.listed(tools, who) : Tools.list(true)).some((t) => t.name === name)) {
-      return again && !device && !READS.includes(name) ? UNKNOWN : await Tools.call(tools, who, name, args, signal, id);
+      return again && !devices && !READS.includes(name) ? UNKNOWN : await Tools.call(tools, who, name, args, signal, id);
     }
     const mcp = Mcp.find(Tools.held(tools, who), name);
     if (mcp === null) {
