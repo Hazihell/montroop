@@ -8,6 +8,9 @@ afterAll(down);
 
 const AGAIN = "A message with this request was sent already: not sent twice.";
 
+// what waits for the owner in the runs that need it: a push and a delete
+const ASK = [{ what: "Push or delete", tools: "shell", args: String.raw`\bgit push\b|\brm\b` }];
+
 for (const via of VIAS) {
   test.concurrent(via + ": a message sent twice with the same request goes in once, to a running one and to a done one", async () => {
     const k = await Troop.on(via);
@@ -53,7 +56,7 @@ for (const via of VIAS) {
   });
 
   test.concurrent(via + ": a call that asks first waits across a server restart, runs once when approved, and not when denied", async () => {
-    const k = await Troop.on(via);
+    const k = await Troop.on(via, { ask: ASK });
     const r = repo();
     const canary = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "outside-")), "canary.txt");
     fs.writeFileSync(canary, "keep\n");
@@ -80,7 +83,7 @@ for (const via of VIAS) {
   });
 
   test.concurrent(via + ": the owner's note to an approved call, and to a denied one, reaches it with the call's result", async () => {
-    const k = await Troop.on(via);
+    const k = await Troop.on(via, { ask: ASK });
     const t = tag();
     await fake.next(t + ": work", { what: "tool", calls: [shell(via, "git push -q --force origin HEAD:" + t + " && echo " + t + "-pushed")] });
     await fake.next(t + "-pushed", { what: "tool", calls: [shell(via, "git push -q --force origin HEAD:" + t + "-2")] });

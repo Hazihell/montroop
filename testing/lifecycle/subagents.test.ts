@@ -258,7 +258,7 @@ test.concurrent("one on an API key runs Montroop's loop, and its calls of Montro
 
 for (const via of VIAS) {
   test.concurrent(via + ": <scratch> in a rule is the scratch folder of the computer its own tools run on: a delete there (its worktree too) asks no one, one outside it asks", async () => {
-    const k = await Troop.on(via);
+    const k = await Troop.on(via, { ask: [{ what: "Delete outside the scratch folder", tools: "shell", args: String.raw`\brm\b[^\n]*\s(?!<scratch>)/` }] });
     const t = tag();
     const elsewhere = path.join(k.dir, "scratch", "elsewhere-" + t);
     fs.mkdirSync(elsewhere, { recursive: true });

@@ -79,7 +79,7 @@ Yes, with [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/). Run `troop 
 
 **I don't trust its unlimited tool calling. Can I make it ask for permission on tool calls?**
 
-For the risky ones, yes: sending messages as you, payments, deletes outside scratch, logins and publishing wait for your Approve or Deny in the web app, with a phone notification. Settings → Ask first lists the rules; add or remove them there.
+For the risky ones, yes: sending messages as you, payments, logins, publishing, deletes outside a project or scratch, database deletes, force pushes to a main branch and downloaded scripts piped into a shell wait for your Approve or Deny in the web app, with a phone notification. Settings → Ask first lists the rules; add or remove them there.
 
 **How can I reach Montroop from outside my home network?**
 

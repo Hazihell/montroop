@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { Gate, type Asked } from "../../Gate.ts";
 
 const PUSH = { command: "git push --force origin main" };
-const WHAT = "Delete files or data outside the scratch folder";
+const WHAT = "Force push to a main branch";
 
 function opened(): { file: string; gate: Gate } {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gate-")), "asks.json");

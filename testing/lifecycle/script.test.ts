@@ -238,15 +238,26 @@ test.concurrent("a run timer's run its device is offline for runs once the devic
   await until("its run no longer owed", () => timers(k)[0].run.owed === null);
 });
 
-test.concurrent("a run timer whose runs keep failing tells its mon once", async () => {
+// the timer's failures in a row come to n as saved, watched closely, so
+// that the server killed next dies right after the save
+async function failed(k: Troop, n: number): Promise<void> {
+  for (const end = Date.now() + 20000; Date.now() < end; await Bun.sleep(1)) {
+    if (timers(k)[0]?.run.failed === n) {
+      return;
+    }
+  }
+  throw new Error("timed out waiting for failure " + n);
+}
+
+test.concurrent("a run timer whose runs keep failing tells its mon once, though the server dies as the failure that tells it is saved", async () => {
   const k = await Troop.up();
   const t = tag();
   await k.device("box");
   const id = await scheduled(k, t, "echo " + t + "-broke; exit 3", { failures: 1 });
   await due(k, id);
-  await until("its first failure", () => timers(k)[0].run.failed === 1);
+  await failed(k, 1);
   await due(k, id);
-  await until("its second failure", () => timers(k)[0].run.failed === 2);
+  await failed(k, 2);
 
   await until("its mon told", async () => await said(k, "[Timer " + id + "]") === 1);
   await settled(k, t);
@@ -324,7 +335,7 @@ test.concurrent("a run timer's command an ask rule names waits for the owner as 
   const k = await Troop.up({ ask: [{ what: "Run a risky command", tools: "shell", args: "risky-" }] });
   const t = tag();
   await k.device("box");
-  await fake.next(t + ": schedule", { what: "tool", calls: [["schedule", { action: "run", cron: "* * * * *", zone: "UTC", device: "box", command: "echo risky-" + t }]] });
+  await fake.next(t + ": schedule", { what: "tool", calls: [["schedule", { action: "run", cron: "* * * * *", zone: "UTC", device: "box", command: "touch risky-" + t }]] });
   await k.tell(t + ": schedule");
   const card = await until("its card", () => k.cards().find((c) => c.input.includes("risky-" + t)));
   expect(card.tool).toBe("shell");
