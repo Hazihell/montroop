@@ -671,12 +671,13 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     }
   }
   // a download saves where it's told, or wget's (curl's told so) under its
-  // address's last name; what a download pipes in, a redirection, tee or
-  // dd saves
+  // address's last name; what a download pipes in, a redirection, tee, dd
+  // or a copy from stdin saves
   const fetches = DOWNLOADS.has(name);
   if (fetches || stages.slice(0, k).some((s) => s.k === "cmd" && DOWNLOADS.has(base(s.words.map((w) => value(w, st).v).find((v) => !WRAPS.has(base(v)) && !/^(-|\d|[A-Za-z_]\w*=)/.test(v)) ?? "")))) {
     const by_name = name === "wget" || argv.some((a) => /^(-[a-zA-Z]*O[a-zA-Z]*|--remote-name(-all)?)$/.test(a));
-    const saved = fetches ? [...named, ...(by_name ? named.map(base) : [])] : name === "tee" ? named : name === "dd" ? named.map((x) => x.replace(/^of=/, "")) : [];
+    const stdin = (name === "install" || name === "cp") && argv.some((a) => a === "/dev/stdin" || a === "-");
+    const saved = fetches ? [...named, ...(by_name ? named.map(base) : [])] : name === "tee" ? named : name === "dd" ? named.map((x) => path_of(x.replace(/^of=/, ""))) : stdin ? named.slice(-1) : [];
     const to = c.redirs.filter((r) => /^(>|>>|>\||&>|&>>)$/.test(r.op)).map((r) => path_of(value(r.to, st).v));
     for (const f of [...saved, ...to]) {
       st.files.set(f, null);
@@ -762,9 +763,9 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   return QUIET.has(name) ? quiet : keep;
 }
 
-// a command's words as its line shows them, but for what git (committing,
-// tagging, merging) or gh is given as a message, a title, a body or notes:
-// text no command of the line runs
+// a command's words as its line shows them, but for what gh, or git
+// writing a commit, tag, note or stash, is given as a message, a title, a
+// body or notes: text no command of the line runs
 function said(words: { v: string; shown: string }[]): string[] {
   const at = words.findIndex((x) => base(x.v) === "gh" || (base(x.v) === "git" && words.some((y) => /^(commit|tag|merge|notes|stash)$/.test(y.v))));
   return words.map((x, n) => (at === -1 || n <= at ? x.shown : MESSAGE.test(words[n - 1]?.v ?? "") ? "''" : /^--(message|title|body|notes)=/.test(x.v) ? x.v.replace(/=[\s\S]*/, "=''") : x.shown));
