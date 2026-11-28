@@ -175,7 +175,7 @@ export namespace Machine {
   }
 
   // ms: how long the call waits for it before it moves to the background
-  // as a job (0: at once, a run timer's, run with its own variables)
+  // as a job; run: a run timer's, a job at once, with its own variables
   export async function shell(cwd: string, command: string, ms: number, signal: AbortSignal, run: { env: Record<string, string>; tag: string } | null = null): Promise<Out> {
     SHELLS.forEach((_, p) => Machine.group_may_hold_job(p) || SHELLS.delete(p));
     const agent = path.basename(cwd);
@@ -212,7 +212,7 @@ export namespace Machine {
       }
     };
     const read = Machine.read_into(readers, { add }).then(() => proc.exited);
-    const ended = ms === 0 ? "late" : await Machine.within(read, ms);
+    const ended = run !== null ? "late" : await Machine.within(read, ms);
     signal.removeEventListener("abort", kill);
     const shown = () => {
       const text = (WIN ? out.text().replace(/\r\n/g, "\n") : out.text()).replace(/\n$/, "");

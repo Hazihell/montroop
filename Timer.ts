@@ -1,4 +1,4 @@
-import { text_of } from "./Json.ts";
+import { parse, rec, text_of } from "./Json.ts";
 import { wake_text } from "./Wake.ts";
 
 // a run timer's job: its command, run on device as a background job with
@@ -253,6 +253,39 @@ export function timer_say(t: Timer, now: number): string {
   const due = Date.parse(t.at);
   const late = now - due > LATE ? "\n\n(Due " + wall_show(due, t.zone) + " " + t.zone + "; it came late, at " + wall_show(now, t.zone) + ".)" : "";
   return wake_text("timer", t.id, t.text + late);
+}
+
+// a run timer's job's tag: the timer, its run's token, whether it runs
+// once, its device; told back by the device as the job ends
+export type Tag = { timer: string; run: string; once: boolean; device: string };
+
+export function tag_read(text: string): Tag | null {
+  const x = parse(text);
+  return rec(x) && typeof x.timer === "string" && typeof x.run === "string" && typeof x.device === "string" ? { timer: x.timer, run: x.run, once: x.once === true, device: x.device } : null;
+}
+
+// a once run timer whose run waits for its device: due no more
+export function timer_waits(t: Timer): boolean {
+  return t.cron === null && t.run !== undefined && t.run.owed !== null;
+}
+
+// a timer that came due at at, as it's kept: a wake timer's next time
+// (null: none); a run timer's too, owing the run due now (fresh: not
+// started before) or the one it owed; a once run timer stays till its run
+export function timer_fired(t: Timer, at: number, fresh: boolean): Timer | null {
+  const next = timer_after(t, at);
+  if (t.run === undefined) {
+    return next;
+  }
+  const owed = fresh ? t.at : t.run.owed;
+  const kept = next ?? (owed === null ? null : t);
+  return kept === null ? null : { ...kept, run: { ...t.run, owed } };
+}
+
+// a run timer whose owed run started, or was skipped: a cron's owes none,
+// a once one is gone
+export function timer_started(t: Timer & { run: Run }): Timer | null {
+  return t.cron === null ? null : { ...t, run: { ...t.run, owed: null } };
 }
 
 // a run timer's run ended: ok, or failed; tell: its mon is told now, its

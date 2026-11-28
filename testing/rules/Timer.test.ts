@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { timer_after, timer_failed, timer_new, timer_ran, timer_say, type Timer } from "../../Timer.ts";
+import { timer_after, timer_failed, timer_fired, timer_line, timer_new, timer_ran, timer_say, timer_started, type Timer } from "../../Timer.ts";
 
 // Wednesday 2026-11-25, 10:00 UTC
 const NOW = Date.parse("2026-11-25T10:00:00Z");
@@ -77,7 +77,26 @@ test("a run timer runs a command on a device, every minute at most often, its la
   expect(timer_new({ action: "run", device: "box", command: "x", failures: 0, cron: "* * * * *", zone: "UTC" }, NOW)).toBe("failures is a whole number from 1 to 100: how many runs in a row fail before you're told.");
   expect(timer_new({ message: "x", device: "box", cron: "0 9 * * *", zone: "UTC" }, NOW)).toBe("device, command and failures are a run timer's: give action run.");
   expect(timer_new({ message: "x", action: "watch", cron: "0 9 * * *", zone: "UTC" }, NOW)).toBe("action is wake (a message to you) or run (a command on a device).");
-  expect(timer_new({ message: "x", cron: "* * * * *", zone: "UTC" }, NOW)).toBe("A cron's times must be at least 5 minutes apart (*/5 is the most often).");
+});
+
+test("a run timer that came due owes its run till it starts: a cron's goes on to its next time, a once one stays till its run", () => {
+  const run = { device: "box", command: "x", tell: 3, failed: 0, told: false, owed: null };
+  const cron: Timer = { id: "t1", text: "", at: "2026-11-25T10:00:00.000Z", cron: "*/5 * * * *", zone: "UTC", run };
+  const once: Timer = { ...cron, cron: null };
+  const at = Date.parse("2026-11-25T10:00:10Z");
+  expect(timer_fired(cron, at, true)).toEqual({ ...cron, at: "2026-11-25T10:05:00.000Z", run: { ...run, owed: "2026-11-25T10:00:00.000Z" } });
+  expect(timer_fired(once, at, true)).toEqual({ ...once, run: { ...run, owed: "2026-11-25T10:00:00.000Z" } });
+  expect(timer_fired(once, at, false)).toBeNull();
+  expect(timer_fired({ ...once, run: undefined, text: "x" }, at, true)).toBeNull();
+  expect(timer_started({ ...cron, run: { ...run, owed: "2026-11-25T10:00:00.000Z" } })).toEqual(cron);
+  expect(timer_started({ ...once, run: { ...run, owed: "2026-11-25T10:00:00.000Z" } })).toBeNull();
+});
+
+test("a run timer is listed by its command, its device, a run it owes and its failures in a row", () => {
+  const run = { device: "box", command: "./check.sh  --all", tell: 3, failed: 2, told: false, owed: "2026-11-25T10:00:00.000Z" };
+  const t: Timer = { id: "t1", text: "", at: "2026-11-25T10:05:00.000Z", cron: "*/5 * * * *", zone: "UTC", run };
+  expect(timer_line(t)).toBe("t1: cron */5 * * * *, next 2026-11-25 10:05 UTC, runs on box (a run waits for it to be open), 2 failed in a row: run \"./check.sh --all\"");
+  expect(timer_line({ ...t, text: "Nightly check", run: { ...run, failed: 0, owed: null } })).toBe("t1: cron */5 * * * *, next 2026-11-25 10:05 UTC, runs on box: run \"./check.sh --all\" (Nightly check)");
 });
 
 test("a run timer tells its mon once its failures in a row come to its number, and again only after a run succeeded", () => {

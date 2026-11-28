@@ -48,8 +48,9 @@ export type Waits = "approval" | "question" | "answer" | "limit" | null;
 // was at its latest request (null: none yet); last, its latest line;
 // started and ended, its latest run's; at, when its record last changed;
 // unseen, its run ended since the owner last looked
+// script: the token's name of the script that started it ("": its agent)
 export type SessionRow = {
-  id: string; name: string; who: string; agent: string; branch: string; task: string; model: string; effort: string;
+  id: string; name: string; who: string; agent: string; branch: string; task: string; model: string; effort: string; script: string;
   status: Status; waits: Waits; until: number | null; meter: Meter | null; last: string; started: number; ended: number | null; at: number; unseen: boolean;
 };
 

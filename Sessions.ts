@@ -655,7 +655,7 @@ export namespace Sessions {
     // one Claude Code names on its own (opus, its default): the least window
     const window = model?.window ?? Math.min(...models.map((m) => m.window));
     return {
-      id: s.id, name: s.name, who: Session.label(s), agent: s.agent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort,
+      id: s.id, name: s.name, who: Session.label(s), agent: s.agent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort, script: s.script,
       status: s.status, waits, until: waits === "limit" ? told.until : null, meter: told.used === null ? null : { tokens: told.used, window },
       last: told.last, started: run?.started ?? s.made, ended, at: s.at, unseen: ended !== null && ended > s.seen,
     };

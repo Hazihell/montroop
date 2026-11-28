@@ -80,8 +80,8 @@ export namespace Subagents {
   }
 
   // the subagent tool, for its agent, or for the script whose token calls
-  // it as that agent's (script: the token's name)
-  export async function tool(agent: string, args: Record<string, unknown>, script: string | null): Promise<Out> {
+  // it as that agent's (script: the token's name; "": the agent)
+  export async function tool(agent: string, args: Record<string, unknown>, script: string): Promise<Out> {
     if (text_of(args.action, "") !== "start") {
       return Sessions.act(agent, args);
     }
@@ -97,14 +97,15 @@ export namespace Subagents {
     if (no !== null) {
       return { text: no, fail: true };
     }
-    const made = tasks.map((t) => start(agent, t, t.parts.has("view") ? view : [], script ?? ""));
+    const made = tasks.map((t) => start(agent, t, t.parts.has("view") ? view : [], script));
     const ids = made.flatMap((m) => (typeof m === "string" ? [] : [m.id]));
     Sessions.begin(ids);
     const said = made.map((m, k) => {
       const t = tasks[k];
       const s = typeof m === "string" ? null : Session.get(m.id);
-      const lean = t.parts.size === 0 ? "bare" : PARTS.some((p) => !t.parts.has(p) && (p !== "view" || t.repo === "")) ? "context: " + PARTS.filter((p) => t.parts.has(p)).join(", ") : null;
-      const knobs = [t.pick.model, t.pick.effort === "" ? null : "effort " + t.pick.effort, t.parts.has("view") ? "your view" : null, lean, t.repo === "" ? null : (t.branch === "" ? "read-only" : "branch " + t.branch) + " in " + t.repo, t.report === "none" ? "reports to no one" : null, t.ephemeral ? "ephemeral" : null].filter((x) => x !== null);
+      // its context, said when it isn't the default's
+      const context = t.parts.size === 0 ? "bare" : PARTS.some((p) => !t.parts.has(p) && (p !== "view" || t.repo === "")) ? "context: " + PARTS.filter((p) => t.parts.has(p)).join(", ") : null;
+      const knobs = [t.pick.model, t.pick.effort === "" ? null : "effort " + t.pick.effort, t.parts.has("view") ? "your view" : null, context, t.repo === "" ? null : (t.branch === "" ? "read-only" : "branch " + t.branch) + " in " + t.repo, t.report === "none" ? "reports to no one" : null, t.ephemeral ? "ephemeral" : null].filter((x) => x !== null);
       return typeof m === "string" ? t.name + " not started: " + m : s?.status === "failed" ? t.name + " didn't start: " + (Session.run(m.id)?.why ?? "") : t.name + " (" + knobs.join(", ") + ")";
     });
     const live = made.flatMap((m) => (typeof m === "string" || Session.get(m.id)?.status === "failed" ? [] : [m]));
@@ -116,19 +117,19 @@ export namespace Subagents {
     return { text: (any ? "Started " : "") + said.join("; ") + "." + (any ? told + " This computer now: " + Room.said(Room.now(agent)) + "." : "") + asks.join(""), fail: !any, data: { started } };
   }
 
-  // the parts of its context a task starts with: those context names (an
-  // array of them; "bare": none), else today's, which memory (its agent's
-  // view: by default only without a repo), mcp and browser pick; or why not
+  // the parts of its context a task starts with: those context names ([]:
+  // none, a bare worker), else today's, which memory (its agent's view: by
+  // default only without a repo), mcp and browser pick; or why not
   function parts_of(t: Record<string, unknown>, repo: boolean): Set<Part> | string {
     const one = (["memory", "mcp", "browser"] as const).find((k) => t[k] !== undefined);
     if (t.context !== undefined && one !== undefined) {
       return "give context or " + one + ", not both: context names every part it starts with";
     }
     if (t.context !== undefined) {
-      const named = t.context === "bare" ? [] : Array.isArray(t.context) ? t.context.map((x) => text_of(x)) : null;
+      const named = Array.isArray(t.context) ? t.context.map((x) => text_of(x)) : null;
       const bad = named?.find((p) => !(PARTS as readonly string[]).includes(p));
       if (named === null || bad !== undefined) {
-        return (bad === undefined ? "context is a list of parts" : "no context part " + JSON.stringify(bad)) + ": of " + PARTS.join(", ") + "; [] or \"bare\" for none";
+        return (bad === undefined ? "context is a list of parts" : "no context part " + JSON.stringify(bad)) + ": of " + PARTS.join(", ") + "; [] for none";
       }
       return new Set(named as Part[]);
     }
@@ -138,7 +139,7 @@ export namespace Subagents {
   }
 
   // the tasks given, each checked, or why one can't start (then none does)
-  function checked(agent: string, given: unknown, script: string | null): Task[] | string {
+  function checked(agent: string, given: unknown, script: string): Task[] | string {
     const a = Team.get(agent);
     const base = HOOKS.pick(agent);
     if (a === null || base === null) {
@@ -174,10 +175,9 @@ export namespace Subagents {
         return refused(k, task, bad ?? "");
       }
       const parts = parts_of(t, top.dir !== "");
-      const report = t.report === undefined ? (script === null ? "agent" : "none") : t.report === "agent" || t.report === "none" ? t.report : null;
-      const knob = typeof parts === "string" ? parts : report === null ? "report is agent or none" : t.ephemeral !== undefined && typeof t.ephemeral !== "boolean" ? "ephemeral is true or false" : null;
-      if (knob !== null || typeof parts === "string" || report === null) {
-        return refused(k, task, knob ?? "");
+      const report = t.report === undefined ? (script === "" ? "agent" : "none") : t.report === "agent" || t.report === "none" ? t.report : null;
+      if (typeof parts === "string" || report === null || (t.ephemeral !== undefined && typeof t.ephemeral !== "boolean")) {
+        return refused(k, task, typeof parts === "string" ? parts : report === null ? "report is agent or none" : "ephemeral is true or false");
       }
       const write = t.write !== false;
       const named = text_of(t.branch, "").trim();

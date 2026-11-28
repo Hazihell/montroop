@@ -17,7 +17,7 @@ import { write_whole } from "./Write.ts";
 import { rec } from "./Json.ts";
 import { QUESTION, type Answers } from "./Question.ts";
 import type { Rule } from "./Rules.ts";
-import { SUBAGENT } from "./View.ts";
+import { SCRIPT, SUBAGENT } from "./View.ts";
 
 // a waiting call as the chat shows it: agent is the chat it shows in, who
 // the subagent that called ("" for the agent itself), input its arguments
@@ -43,9 +43,8 @@ const KEPT = 24 * 60 * 60 * 1000;
 export namespace Gate {
 
   // the rules that make a runner's calls wait on the owner: the owner's
-  // ask rules, for every runner alike. A mon's calls, its subagents' and a
-  // script's all take theirs here, so a policy of a run's own (a token's,
-  // a brief's) goes here alone
+  // ask rules, for every runner alike; every gate (a mon's calls, its
+  // subagents' holders, a script's) takes its rules from here
   export function rules(_: Runner): Rule[] {
     return config.ASK;
   }
@@ -61,7 +60,7 @@ export namespace Gate {
       const kept: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
       // a card of a call that can't come again (a subagent's that ran in
       // its agent's chat, a work session's), told by who asked, dropped
-      held = (Array.isArray(kept) ? kept : []).filter((h): h is Held => rec(h) && typeof h.id === "string" && typeof h.key === "string" && typeof h.agent === "string" && typeof h.who === "string" && (h.who === "" || h.who.startsWith(SUBAGENT)));
+      held = (Array.isArray(kept) ? kept : []).filter((h): h is Held => rec(h) && typeof h.id === "string" && typeof h.key === "string" && typeof h.agent === "string" && typeof h.who === "string" && (h.who === "" || h.who.startsWith(SUBAGENT) || h.who.startsWith(SCRIPT)));
     } catch {}
     const gate = { file, held, waits: new Map(), change };
     prune(gate, Date.now());

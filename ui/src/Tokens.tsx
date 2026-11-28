@@ -1,12 +1,9 @@
 import { KeyIcon } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { text_of } from "../../Json.ts";
+import type { Listed as Row } from "../../Token.ts";
 import * as View from "../../View.ts";
 import { note, useMontroop } from "./Montroop.ts";
-
-// a token as the server lists it: its mon by name, when it was made and
-// last signed a request in (0: never)
-type Row = { id: string; name: string; mon: string; made: number; used: number };
 
 function day(at: number): string {
   return new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });

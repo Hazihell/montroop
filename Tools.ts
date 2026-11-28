@@ -49,8 +49,8 @@ type Kept = { device: string; job: Job; out: Promise<Out>; end: (out: Out) => vo
 type Link = { send: (msg: object) => void; live: () => boolean; work: string; scratch: string | null; shell: string | null };
 
 // a call's caller beside its agent: the name of the token whose script
-// calls as the agent (Script); null: the agent itself
-type By = string | null;
+// calls as the agent (Script); "": the agent itself
+type By = string;
 
 // what became of a run timer's run: its command ended, exit 0 or not, or
 // it was killed with its device
@@ -376,15 +376,15 @@ export namespace Tools {
 
   // a call a rule names runs once the owner approves it; by: a script's
   // call as who's, its card saying so
-  export async function gated(tools: Tools, who: string, name: string, args: Record<string, unknown>, device: string | null, signal: AbortSignal, run: () => Promise<Out>, by: By = null): Promise<Out> {
-    const rule = Rules.montroop(Gate.rules({ agent: who, script: by ?? "" }), name, args, device, Tools.scratch(tools));
+  export async function gated(tools: Tools, who: string, name: string, args: Record<string, unknown>, device: string | null, signal: AbortSignal, run: () => Promise<Out>, by: By = ""): Promise<Out> {
+    const rule = Rules.montroop(Gate.rules({ agent: who, script: by }), name, args, device, Tools.scratch(tools));
     if (rule === null) {
       return await run();
     }
     if (!tools.seats.has(who)) {
       return { text: "No agent " + who + ".", fail: true };
     }
-    const said = await Gate.wait(tools.gate, who, by === null ? "" : SCRIPT + by, name, args, rule.what, signal, (a) => tools.hub.asked(a));
+    const said = await Gate.wait(tools.gate, who, by === "" ? "" : SCRIPT + by, name, args, rule.what, signal, (a) => tools.hub.asked(a));
     if (said === null) {
       return { text: "Stopped.", fail: true };
     }
@@ -469,7 +469,7 @@ export namespace Tools {
     return await Tools.gated(tools, who, name, args, null, signal, () => Tools.call(tools, who, name, args, signal, id, by), by);
   }
 
-  export async function call(tools: Tools, who: string, name: string, args: Record<string, unknown>, signal: AbortSignal, id: string, by: By = null): Promise<Out> {
+  export async function call(tools: Tools, who: string, name: string, args: Record<string, unknown>, signal: AbortSignal, id: string, by: By = ""): Promise<Out> {
     const seat = tools.seats.get(who);
     if (seat === undefined) {
       return { text: "No agent " + who + ".", fail: true };
@@ -519,8 +519,13 @@ export namespace Tools {
       }
       case "schedule": {
         const timer = Timer.timer_new(args, Date.now());
-        const device = typeof timer === "string" || timer.run === undefined || tools.devices.has(timer.run.device) ? null : "No device " + timer.run.device + " is known: one of " + ([...tools.devices.keys()].join(", ") || "none") + ".";
-        return Tools.schedule(seat, device ?? timer);
+        const run = typeof timer === "string" ? undefined : timer.run;
+        if (run !== undefined && !tools.devices.has(run.device)) {
+          return { text: "No device " + run.device + " is known: one of " + ([...tools.devices.keys()].join(", ") || "none") + ".", fail: true };
+        }
+        // a run timer's command waits on the owner now, once, as a shell
+        // call of it on its device would
+        return run === undefined ? Tools.schedule(seat, timer) : await Tools.gated(tools, who, "shell", { device: run.device, command: run.command }, run.device, signal, () => Promise.resolve(Tools.schedule(seat, timer)), by);
       }
       case "pin": {
         return Pins.tool(args, who);
@@ -764,10 +769,10 @@ export namespace Tools {
     }
   }
 
-  // what the run timers' jobs of who's that run on its devices now were
-  // started with
-  export function tags(tools: Tools, who: string): string[] {
-    return [...tools.devices.values()].flatMap((d) => d.bg.jobs.flatMap((j) => (j.agent === who && j.tag !== undefined ? [j.tag] : [])));
+  // the run timers' jobs running on the devices now: each one's device,
+  // agent and what it was started with
+  export function tags(tools: Tools): Array<{ device: string; agent: string; tag: string }> {
+    return [...tools.devices].flatMap(([device, d]) => d.bg.jobs.flatMap((j) => (j.tag === undefined ? [] : [{ device, agent: j.agent, tag: j.tag }])));
   }
 
   // the jobs of the agents mine names that run on their devices now

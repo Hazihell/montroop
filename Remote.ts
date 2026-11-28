@@ -2,17 +2,16 @@
 // ======
 // The script door's CLI (Script): `troop message`, `troop notify` and
 // `troop subagent`, each one call of the token's mon's tool, as a client of
-// the server at TROOP_URL (by default this computer's, on its default
-// port), signed in with TROOP_TOKEN (Token). A text given as - is read
+// the server at TROOP_URL (by default this computer's device's, else this
+// computer's), signed in with TROOP_TOKEN (Token). A text given as - is read
 // from stdin. 0: done; 1: the server said no, or the subagent waited on
 // failed or was stopped; 2: not a command.
 
 import * as fs from "node:fs";
+import * as Client from "./Client.ts";
 import { get, list, str } from "./Json.ts";
 
 type Said = { status: number; body: unknown };
-
-const HERE = "http://127.0.0.1:8788";
 
 // how long one wait asks for, in s (the server answers by WAIT_MOST)
 const WAIT = 50;
@@ -47,14 +46,14 @@ function text(given: string): string {
 }
 
 async function call(method: "GET" | "POST", p: string, body?: object): Promise<Said> {
-  const base = (process.env.TROOP_URL ?? HERE).replace(/\/+$/, "");
+  const base = Client.server(undefined, Client.read("device"));
   const token = process.env.TROOP_TOKEN ?? "";
   if (token === "") {
     throw new Error("no TROOP_TOKEN: make one with `troop token create --agent <mon>`, or in the app's settings");
   }
   let res: Response;
   try {
-    res = await fetch(base + p, { method, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(base + p, { method, headers: { ...Client.auth(token), "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (err) {
     throw new Error("can't reach the server at " + base + " (TROOP_URL): " + (err instanceof Error ? err.message : String(err)), { cause: err });
   }

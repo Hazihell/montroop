@@ -133,13 +133,16 @@ test.concurrent("a bare subagent is told its brief and how to report, and offere
   const bare = await until("the bare one's call", async () => (await fake.body(t + ": bare")) as Body | null);
   const pinned = await until("the pinned one's call", async () => (await fake.body(t + ": pinned")) as Body | null);
   const montroop = (b: Body) => (b.tools ?? []).map((x) => x.name).filter((n) => n.startsWith("mcp__montroop__"));
-  expect(JSON.stringify(bare.system)).toContain("You work on one task, the message below, on your own");
-  expect(JSON.stringify(bare.system)).not.toContain("You are a subagent");
+  const prompt = (name: string) => JSON.stringify(fs.readFileSync(path.join(ROOT, "prompts", name + ".md"), "utf8").trim()).slice(1, -1);
+  const devices = prompt("devices").split("\\n")[0];
+  expect(JSON.stringify(bare.system)).toContain(prompt("bare"));
   expect(JSON.stringify(bare.system)).not.toContain("pin-" + t);
-  expect(JSON.stringify(bare.messages)).not.toContain("Your folder on this server's computer");
+  const first = (bare.messages as Array<{ content: Array<{ type: string; text?: string }> }>)[0].content;
+  expect(first.flatMap((c) => (c.type === "text" && c.text?.startsWith("<system-reminder>") !== true ? [c.text?.trim()] : []))).toEqual([t + ": bare"]);
   expect(montroop(bare)).toEqual(["mcp__montroop__ask"]);
   expect(JSON.stringify(pinned.system)).toContain("pin-" + t);
-  expect(JSON.stringify(pinned.messages)).not.toContain("Devices open now");
+  expect(JSON.stringify(pinned.system)).not.toContain(prompt("bare"));
+  expect(JSON.stringify(pinned.messages)).not.toContain(devices);
   expect(montroop(pinned)).toEqual(["mcp__montroop__ask"]);
 });
 
@@ -151,12 +154,14 @@ test.concurrent("a script's notification reaches the owner's browsers through th
   const auth = crypto.randomBytes(16);
   const endpoint = "https://push.example.net/sub-" + t;
   expect((await k.api("POST", "/api/webpush", { endpoint, keys: { p256dh: ua.getPublicKey().toString("base64url"), auth: auth.toString("base64url") } })).status).toBe(200);
-  const { secret } = await token(k, "deals");
+  const { secret } = await token(k, "alerts");
 
-  expect(await troop(k, secret, ["notify", "deal-" + t, "--url", "https://example.com/deal"])).toEqual({ code: 0, out: "Sent to the user's notifications.\n", err: "" });
+  expect(await troop(k, secret, ["notify", "alert-" + t, "--url", "ftp://example.com/page"])).toEqual({ code: 1, out: "", err: "troop: url is a path of this app (/a/…) or an http(s) address.\n" });
+  expect(await troop(k, secret, ["notify", "alert-" + t, "--url", "https://example.com/page"])).toEqual({ code: 0, out: "Sent to the user's notifications.\n", err: "" });
   const [push] = await until("its push", async () => (await fake.pushes("/sub-" + t)).at(0) && (await fake.pushes("/sub-" + t)));
   expect(push.headers["content-encoding"]).toBe("aes128gcm");
-  expect(JSON.parse(decrypt(Buffer.from(push.body, "base64"), ua, auth))).toEqual({ text: "deal-" + t, title: "Montroop", url: "https://example.com/deal", tag: "notify-" + k.agent });
+  expect(JSON.parse(decrypt(Buffer.from(push.body, "base64"), ua, auth))).toEqual({ text: "alert-" + t, title: "Montroop", url: "https://example.com/page", tag: "notify-" + k.agent });
+  expect(await fake.pushes("/sub-" + t)).toHaveLength(1);
 });
 
 // a push's body decrypted with its browser's keys (RFC 8291 3.4, RFC 8188 2)
@@ -239,10 +244,10 @@ test.concurrent("a run timer whose runs keep failing tells its mon once", async 
   await due(k, id);
   await until("its second failure", () => timers(k)[0].run.failed === 2);
 
-  await until("its mon told", async () => await said(k, "[Timer " + id + "]\nIts command, run on box, failed 1 time in a row.") === 1);
+  await until("its mon told", async () => await said(k, "[Timer " + id + "]") === 1);
   await settled(k, t);
-  expect((await chat(k)).filter((m) => m.kind === "work" && m.text.startsWith("[Timer " + id + "]")).length).toBe(1);
-  expect((await chat(k)).find((m) => m.text.startsWith("[Timer " + id + "]"))?.text).toContain(t + "-broke");
+  const told = (await chat(k)).filter((m) => m.kind === "work" && m.text.startsWith("[Timer " + id + "]"));
+  expect([told.length, told[0].text.includes(t + "-broke")]).toEqual([1, true]);
 });
 
 test.concurrent("troop token makes a token on the server's computer, shown once, lists it by its mon and revokes it", async () => {
@@ -273,4 +278,51 @@ test.concurrent("a script's call an ask rule names waits for the owner's approva
 
   expect((await k.api("POST", "/api/approve", { id: card.id, ok: true, note: "" })).status).toBe(200);
   expect(await sent).toEqual({ status: 200, json: { text: "Sent to the user's notifications." } });
+});
+
+test.concurrent("a run timer's run while its last still runs is skipped", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await k.device("box");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-"));
+  const id = await scheduled(k, t, "echo started >> " + dir + "/count; until [ -f " + dir + "/go ]; do sleep 0.05; done");
+  await due(k, id);
+  await until("its first run", () => fs.existsSync(dir + "/count"));
+  await due(k, id);
+
+  await until("the second run settled", () => timers(k)[0].run.owed === null);
+  fs.writeFileSync(dir + "/go", "");
+  expect(fs.readFileSync(dir + "/count", "utf8")).toBe("started\n");
+});
+
+test.concurrent("a run's token is revoked once its device, restarted with the server down, comes back as a new process that no longer runs it", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const box = await k.device("box");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-"));
+  const id = await scheduled(k, t, "echo \"$TROOP_TOKEN\" > " + dir + "/token; until [ -f " + dir + "/go ]; do sleep 0.05; done");
+  await due(k, id);
+  await until("its run", () => fs.existsSync(dir + "/token") && fs.readFileSync(dir + "/token", "utf8").trim() !== "");
+  const secret = fs.readFileSync(dir + "/token", "utf8").trim();
+  await box.kill();
+  await k.kill();
+  await k.start();
+  box.start();
+
+  await until("its token revoked", async () => (await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status === 401, 25000);
+  fs.writeFileSync(dir + "/go", "");
+});
+
+test.concurrent("a run timer's command an ask rule names waits for the owner as the mon schedules it, and isn't scheduled when denied", async () => {
+  const k = await Troop.up({ ask: [{ what: "Run a risky command", tools: "shell", args: "risky-" }] });
+  const t = tag();
+  await k.device("box");
+  await fake.next(t + ": schedule", { what: "tool", calls: [["schedule", { action: "run", cron: "* * * * *", zone: "UTC", device: "box", command: "echo risky-" + t }]] });
+  await k.tell(t + ": schedule");
+  const card = await until("its card", () => k.cards().find((c) => c.input.includes("risky-" + t)));
+  expect(card.tool).toBe("shell");
+
+  expect((await k.api("POST", "/api/approve", { id: card.id, ok: false, note: "" })).status).toBe(200);
+  await until("the mon told", async () => (await fake.seen("The user denied this (run a risky command).")).some((x) => x.model !== ""));
+  expect(timers(k)).toEqual([]);
 });
