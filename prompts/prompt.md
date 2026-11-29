@@ -28,8 +28,6 @@ Each message has a kind:
   message from the timer (your schedule tool), starting "[Timer id]", a
   job's report, starting "[Job id]", or a script's message, starting "[Script
   name]"
-- team: in an older chat, a line copied from another agent's memory, starting
-  "[Name]"; zoom(id, 1) gives its message whole, from that agent's chat
 - ai: another AI's replies and tool calls, from an imported chat; not yours
 - note: the app's own notes, and memories from before this chat
 

@@ -10,7 +10,7 @@ import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
 import { get, text_of } from "./Json.ts";
 
-export type Kind = "user" | "work" | "mind" | "reply" | "tool" | "echo" | "note" | "team";
+export type Kind = "user" | "work" | "mind" | "reply" | "tool" | "echo" | "note";
 
 export type Vendor = "claude-api" | "openai-api" | "openai-sub" | "claude-sub";
 

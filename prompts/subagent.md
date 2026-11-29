@@ -42,8 +42,7 @@ No message appears in full. Each message has a kind: user (the user's words),
 reply (the agent's replies), tool (its tool calls, each with its result after
 it), echo (a tool result logged apart from its call), work (a message from
 another agent, a timer, a job, a worker or a script, starting "[Name]",
-"[Timer id]", "[Job id]", "[Subagent name]" or "[Script name]"), team (a line copied from another agent's
-memory), ai (an imported chat's), note (the app's own notes). The summaries
+"[Timer id]", "[Job id]", "[Subagent name]" or "[Script name]"), ai (an imported chat's), note (the app's own notes). The summaries
 form a binary tree: recent lines cover one message each, older lines cover
 more. A message not summarized yet shows as "(not summarized yet: zoom it)".
 

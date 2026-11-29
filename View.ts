@@ -1045,9 +1045,6 @@ function part_rows(v: View, id: number, n: number, t: number, drawn: Set<number>
   const at    = n === 1 ? v.firsts.get(id) ?? id : id;
   const entry = v.whole.get(at);
   const half  = n / 2;
-  if (n === 1 && entry?.kind === "team") {
-    return sum_rows(id, 1, 1, v.nodes.get(key));
-  }
   if (n === 1 && entry !== undefined) {
     const minds = id < t || v.thinking === false ? [] : v.minds.get(id) ?? [];
     const after = minds.flatMap((x) => entry_rows(null, "mind", x));

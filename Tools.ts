@@ -501,17 +501,6 @@ export namespace Tools {
         const id = Number(args.id);
         const n = Number(args.n ?? 1);
         const at = Number(args.at ?? 0);
-        const copy = n === 1 ? Memory.message(there.mem, id) : null;
-        const from = copy?.kind === "team" && copy.from !== undefined && copy.copy !== undefined ? Tools.seat(tools, copy.from) : undefined;
-        if (copy !== null && from !== undefined && copy.copy !== undefined) {
-          const imgs = at === 0 ? Memory.images(from.mem, copy.copy) : [];
-          return { text: (Team.get(copy.from ?? "")?.name ?? "") + "'s message " + copy.copy + ":\n" + Memory.zoom(from.mem, copy.copy, 1, at), fail: false, imgs };
-        }
-        const line = copy?.kind === "team" ? Memory.node(there.mem, { l: 0, i: id }) : null;
-        if (line !== null) {
-          // a deleted agent's message: its line is all that's left
-          return { text: id + "+1|" + line, fail: false };
-        }
         const imgs = n === 1 && at === 0 ? Memory.images(there.mem, id) : [];
         return { text: Memory.zoom(there.mem, id, n, at), fail: false, imgs };
       }

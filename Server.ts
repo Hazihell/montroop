@@ -1233,23 +1233,6 @@ export namespace Chat {
     }
   }
 
-  // a team line from before 41 (#168) still waiting for its line at a
-  // restart: that message's line, or its start
-  export function copies(): void {
-    for (const chat of Main.chats.values()) {
-      for (const at of chat.mem.ready.flatMap((side) => side[0] ?? [])) {
-        const m = Memory.message(chat.mem, at);
-        if (m?.kind !== "team") {
-          continue;
-        }
-        const from = m.from === undefined ? undefined : Main.chats.get(m.from);
-        const root = from === undefined || m.copy === undefined ? null : Memory.message(from.mem, m.copy);
-        const line = from === undefined || root === null ? null : Memory.node(from.mem, { l: 0, i: root.i }) ?? Memory.cut(Memory.show(root));
-        Memory.fill(chat.mem, at, line === null ? m.text : m.text + " " + Memory.flat(line));
-      }
-    }
-  }
-
   export function progress(chat: Chat): void {
     const batch = chat.batch;
     if (batch === null || chat.mem.done) {
@@ -2389,7 +2372,6 @@ export namespace Main {
       const why = await Memory.settle(chat.mem, chat.mem.count, chat.main.halt.signal);
       return why ?? Memory.view(chat.mem, chat.mem.count, Memory.fitted(chat.mem));
     }, (agent) => Main.chats.get(agent)?.pick ?? null);
-    Chat.copies();
     Main.watch();
     Main.pin_sweep();
     setInterval(() => Main.pin_sweep(), PIN_SWEEP).unref();

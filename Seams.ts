@@ -83,7 +83,7 @@ const LEGACY: Record<string, string[]> = {
     "Chat.report", "Chat.wake",
     "Chat.seen", "Chat.opened", "Chat.phone", "Chat.ring", "Chat.after", "Chat.ingest", "Chat.batch",
     "Chat.built", "Chat.time", "Chat.keep", "Chat.resumed", "Chat.reads", "Chat.fresh", "Chat.done",
-    "Chat.imported", "Chat.made", "Chat.copies", "Chat.progress", "Chat.digest", "Chat.go", "Chat.resume",
+    "Chat.imported", "Chat.made", "Chat.progress", "Chat.digest", "Chat.go", "Chat.resume",
     "Chat.timed", "Chat.fire", "Chat.running", "Chat.interrupt", "Chat.stop", "Chat.halted",
     "Chat.all", "Chat.send", "Chat.state", "Chat.sums", "Chat.waits", "Chat.offer", "Chat.change",
     "Chat.last", "Chat.real", "Chat.gist", "Chat.join", "Chat.greet", "Chat.opening", "Chat.answer",

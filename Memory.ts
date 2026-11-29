@@ -12,11 +12,10 @@ import { move_over } from "./Write.ts";
 
 type Root = Msg & { i: number; size: number; date: string };
 
-// from: the agent whose message it is, by id; copy: a team line's
-// message there (a copy made before 41)
+// from: the agent whose message it is, by id
 // held: what a held call's event that made it is known by (Held), so a
 // replay after a restart doesn't log it twice
-export type Msg = { kind: Kind; text: string; date?: string; images?: string[]; imported?: boolean; line?: string; more?: boolean; page?: boolean; act?: string; from?: string; copy?: number; held?: string } & Pair;
+export type Msg = { kind: Kind; text: string; date?: string; images?: string[]; imported?: boolean; line?: string; more?: boolean; page?: boolean; act?: string; from?: string; held?: string } & Pair;
 
 // result: a tool call's message holds its result too, after the newline
 // at result in its whole text (#188)
@@ -39,7 +38,7 @@ type End = [number, number];
 
 type Kept = { parts: Array<[number, number]>; batch: boolean };
 
-type Saved = Kept & { seen?: Kept; main: End; tree: End; pick: object | null; goal?: string | null; work?: string[]; timers?: Timer[]; talk?: number | null; leader?: boolean; lines?: number; manage?: boolean | null; used?: number | null; used_at?: number; origin?: string | null };
+type Saved = Kept & { seen: Kept; main: End; tree: End; pick: object | null; goal: string | null; work: string[]; timers: Timer[]; talk: number | null; leader: boolean; lines: number; manage: boolean | null; used: number | null; used_at: number; origin: string | null };
 
 // main: the run's inbox, as it was last; held: what came for an archived
 // agent, delivered on its restore
@@ -155,7 +154,6 @@ export namespace Memory {
     mem.used = saved?.used ?? null;
     mem.work = saved?.work ?? [];
     mem.timers = saved?.timers ?? [];
-    // a memory from before origin was kept: its turn counts as the user's (#178)
     mem.origin = saved?.origin ?? null;
     const queues = Memory.queues(dir);
     mem.queue = queues.main;
@@ -168,7 +166,7 @@ export namespace Memory {
     }
     mem.used_at = saved?.used_at ?? mem.count;
     Memory.open(mem, mem.view, saved);
-    Memory.open(mem, mem.seen, saved?.seen ?? saved);
+    Memory.open(mem, mem.seen, saved?.seen ?? null);
     Memory.roots(mem.count).flatMap((part) => Memory.todo(mem, part)).forEach((part) => Memory.ready(mem, part, true));
     Memory.fit(mem);
     Memory.save(mem);
@@ -200,8 +198,7 @@ export namespace Memory {
 
   export function queues(dir: string): Queues {
     try {
-      const got = JSON.parse(fs.readFileSync(dir + "/queue.json", "utf8")) as Partial<Queues>;
-      return { main: got.main ?? [], held: got.held ?? [] };
+      return JSON.parse(fs.readFileSync(dir + "/queue.json", "utf8")) as Queues;
     } catch {
       return { main: [], held: [] };
     }
@@ -356,11 +353,11 @@ export namespace Memory {
     const date   = msg.date ?? new Date().toISOString();
     const images = msg.images?.length ? msg.images : undefined;
     const root: Root = { ...msg, text: msg.text.toWellFormed(), i, size: 0, date, images };
-    root.size = Memory.bytes(Memory.show(root));
+    root.size = Memory.bytes(show(root));
     return root;
   }
 
-  export function show(root: Root): string {
+  function show(root: Root): string {
     const pics = (root.images ?? []).map((name) => "\n[image docs/images/" + name + "]");
     const who  = root.imported && (root.kind === "reply" || root.kind === "tool") ? "ai" : root.kind;
     return who + ": " + root.text + pics.join("");
@@ -575,11 +572,10 @@ export namespace Memory {
     return part.l === 0 ? [] : [{ l: part.l - 1, i: 2 * part.i }, { l: part.l - 1, i: 2 * part.i + 1 }];
   }
 
-  // a team message waits for its line from the agent's memory (fill)
   export function source(mem: Memory, l: number, i: number): string | null {
     if (l === 0) {
       const root = Memory.message(mem, i);
-      return root === null ? null : root.line ?? (root.kind === "team" ? null : Memory.part_of(mem, i) + Memory.show(root));
+      return root === null ? null : root.line ?? Memory.part_of(mem, i) + show(root);
     }
     const [a, b] = Memory.halves({ l, i }).map((half) => Memory.node(mem, half));
     return a === null || b === null ? null : Memory.flat(a) + "\n" + Memory.flat(b);
@@ -722,16 +718,6 @@ export namespace Memory {
     });
   }
 
-  // a message's line, made in another memory (a tag on it may go over NODE)
-  export function fill(mem: Memory, i: number, text: string): void {
-    if (mem.done || Memory.built(mem, 0, i) || Memory.message(mem, i) === null) {
-      return;
-    }
-    Memory.store(mem, [{ l: 0, i, text }]);
-    Memory.pump(mem);
-    Memory.fit(mem);
-  }
-
   export function stop(mem: Memory): void {
     mem.done = true;
     mem.calls.forEach((_, call) => call.stop());
@@ -750,7 +736,7 @@ export namespace Memory {
     if (lines.length === 0) {
       console.error("compactor: node " + l + "/" + i + ": " + (end.ok ? "an empty line" : end.text) + "; clipped");
     }
-    const line = lines.length === 0 ? Memory.cut(Memory.flat(text)) : Memory.shortest(lines);
+    const line = lines.length === 0 ? cut(Memory.flat(text)) : Memory.shortest(lines);
     Memory.store(mem, [{ l, i, text: line }]);
   }
 
@@ -840,12 +826,12 @@ export namespace Memory {
     return Prompts.prompt(l === 0 ? "leaf" : "merge", vars) + "\n";
   }
 
-  export function cut(text: string): string {
+  function cut(text: string): string {
     return Buffer.from(text, "utf8").subarray(0, NODE).toString("utf8").replace(/\uFFFD+$/, "");
   }
 
   export function over(line: string): string {
-    return Prompts.prompt("over", { bytes: String(Memory.bytes(line)), limit: String(NODE), cut: Memory.cut(line) });
+    return Prompts.prompt("over", { bytes: String(Memory.bytes(line)), limit: String(NODE), cut: cut(line) });
   }
 
   export function text(mem: Memory, part: Part): string {
@@ -1031,7 +1017,7 @@ export namespace Memory {
         up--;
       }
       const part = { l: up, i: end / 2 ** up - 1 };
-      out.push(Memory.line(part, Memory.node(mem, part) ?? Memory.cut(Memory.flat(Memory.show(Memory.at(mem, end - 1))))));
+      out.push(Memory.line(part, Memory.node(mem, part) ?? cut(Memory.flat(show(Memory.at(mem, end - 1))))));
       [end, l] = [end - 2 ** up, up];
     }
     return out.reverse();
@@ -1093,7 +1079,7 @@ export namespace Memory {
   export function talk_line(mem: Memory, i: number): string {
     const root = Memory.at(mem, i);
     const part = { l: 0, i };
-    return Memory.said(root) ? Memory.ref(part) + "|" + Memory.show(root).replace(/<\/chat>/gi, "<\\/chat>") : Memory.line(part, Memory.node(mem, part) ?? Prompts.prompt("not-summarized"));
+    return Memory.said(root) ? Memory.ref(part) + "|" + show(root).replace(/<\/chat>/gi, "<\\/chat>") : Memory.line(part, Memory.node(mem, part) ?? Prompts.prompt("not-summarized"));
   }
 
   export function talk_room(window: number): number {
@@ -1144,7 +1130,7 @@ export namespace Memory {
     }
     if (root !== null) {
       const images = at === 0 ? root.images : undefined;
-      return id + "+0|" + Memory.show({ ...root, text: clip_page(root.text, at), images });
+      return id + "+0|" + show({ ...root, text: clip_page(root.text, at), images });
     }
     return Memory.halves(part).map((half) => Memory.line(half, Memory.node(mem, half) ?? Prompts.prompt("not-summarized"))).join("\n");
   }

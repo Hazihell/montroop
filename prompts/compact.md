@@ -19,7 +19,6 @@ Each message has a kind:
   message from the timer (the agent's schedule tool), starting "[Timer id]", a
   job's report, starting "[Job id]", or a script's message, starting "[Script
   name]"
-- team: a line copied from another agent's memory, starting "[Name]"
 - ai: another AI's replies and tool calls, from an imported chat; not the agent's
 - note: the app's own notes, and memories from before this chat
 
