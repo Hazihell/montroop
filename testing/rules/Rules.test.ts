@@ -35,6 +35,8 @@ test("the folders a shell command deletes whole are named from home or the root,
   expect(felled("cd ~/Dev/99x && rm -rf *")).toEqual(["~/Dev/99x/*"]);
   expect(felled("cd ~/Dev/99x && find ola-ui -mindepth 1 -delete && find api -exec rm -rf {} +")).toEqual(["~/Dev/99x/ola-ui", "~/Dev/99x/api"]);
   expect(felled("cd ~/Dev/99x/ola-ui && find -delete")).toEqual(["~/Dev/99x/ola-ui"]);
+  expect(felled("cd ~/Dev/99x && find ola-ui -type d -exec rm -rf {} + ; find api -maxdepth 0 -exec rm -r {} ';'")).toEqual(["~/Dev/99x/ola-ui", "~/Dev/99x/api"]);
+  expect(felled("cd ~/Dev/99x && find . -name node_modules -exec rm -rf {} + ; find ola-ui -type d -delete; find api -maxdepth 1 -delete")).toEqual([]);
   expect(felled("cd ~/Dev/99x && echo ola-ui | xargs rm -rf")).toEqual(["~/Dev/99x/ola-ui"]);
   expect(felled("cd ~/Dev/99x && rm ola-ui/a.ts && rmdir ola-ui/empty && find ola-ui -name '*.log' -delete && find ola-ui -maxdepth 1 -type f -exec rm {} + && git clean -fdx")).toEqual([]);
   expect(felled(`cd "$REPO" && rm -rf node_modules; cd $(git rev-parse --show-toplevel) && rm -rf dist; rm -rf build`)).toEqual([]);

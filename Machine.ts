@@ -688,23 +688,28 @@ export namespace Machine {
 
 }
 
-// the folders a path names: itself, or what its pattern matches till until
+// the folders a path names: itself, or what its pattern matches till
+// until, a folder level at a time as a shell does (** as *)
 function expanded(p: string, until: number): string[] {
-  const steps = p.split(/[\\/]/);
-  const at = steps.findIndex((s) => /[*?[{]/.test(s));
-  if (at === -1) {
+  if (!/[*?[{]/.test(p)) {
     return [p];
   }
-  const from = steps.slice(0, at).join("/") || "/";
-  const found: string[] = [];
-  try {
-    for (const f of new Bun.Glob(steps.slice(at).join("/")).scanSync({ cwd: from, onlyFiles: false, dot: steps.slice(at).some((s) => s.startsWith(".")), followSymlinks: false })) {
-      if (Date.now() > until) {
-        break;
-      }
-      found.push(path.join(from, f));
+  const steps = p.split(/[\\/]/);
+  let found = [steps[0] === "" ? "/" : steps[0] ?? ""];
+  for (const step of steps.slice(1)) {
+    if (step === "" || !/[*?[{]/.test(step)) {
+      found = found.map((f) => path.join(f, step));
+      continue;
     }
-  } catch {}
+    const glob = new Bun.Glob(step.replace(/\*\*+/g, "*"));
+    found = found.flatMap((f) => {
+      try {
+        return Date.now() > until ? [] : fs.readdirSync(f).filter((name) => (step.startsWith(".") || !name.startsWith(".")) && glob.match(name)).map((name) => path.join(f, name));
+      } catch {
+        return [];
+      }
+    });
+  }
   return found;
 }
 
@@ -718,10 +723,12 @@ function is_dir(p: string, followed = false): boolean {
   }
 }
 
-// a folder in a repository: one of the folders it's in has a .git folder
-// with a HEAD, so a stray empty .git doesn't hide what's below it
+// a folder in a repository: one of the folders it's in, below home, has a
+// .git folder with a HEAD, so neither a repository of the home folder
+// itself nor a stray empty .git hides what's below it
 function inside_repo(dir: string): boolean {
-  for (let up = path.dirname(dir); up !== path.dirname(up); up = path.dirname(up)) {
+  const home = os.homedir();
+  for (let up = path.dirname(dir); up !== path.dirname(up) && up !== home; up = path.dirname(up)) {
     if (is_dir(path.join(up, ".git")) && fs.existsSync(path.join(up, ".git", "HEAD"))) {
       return true;
     }
@@ -733,10 +740,11 @@ function inside_repo(dir: string): boolean {
 // whether it holds one further down (in one, what's below it, such as a
 // build's or a package manager's clones, goes with it)
 function holds(dir: string, until: number): boolean {
-  const bare = dir.replace(/[\\/]+$/, "") || dir;
-  if (!is_dir(dir, bare !== dir) || path.basename(bare) === "node_modules") {
+  const named = dir.replace(/[\\/]+$/, "") || dir;
+  if (!is_dir(dir, named !== dir) || path.basename(named) === "node_modules") {
     return false;
   }
+  const bare = named === dir ? dir : fs.realpathSync(named);
   if (path.basename(bare) === ".git" || is_dir(path.join(bare, ".git"))) {
     return true;
   }

@@ -597,8 +597,9 @@ function written(redirs: Redir[], st: State, out: Out, head: string, given: stri
 
 // the folders a command deletes with all in them, as it names them: rm's
 // and rimraf's when recursive, Remove-Item's with -Recurse and no filter,
-// find's when it deletes and no test narrows what it finds, and what's
-// fed to them on stdin
+// find's when it deletes and no test narrows what it finds (a depth or a
+// folder type doesn't narrow an rm -r, which takes what's in a folder
+// too), and what's fed to them on stdin
 function felled(name: string, args: string[], fed: string | null): string[] {
   const given = [...args, ...(fed ?? "").split(/\s+/).filter((s) => s !== "")];
   if (name === "rm" || name === "rimraf") {
@@ -618,22 +619,28 @@ function felled(name: string, args: string[], fed: string | null): string[] {
   const from = start === -1 ? args : args.slice(0, start);
   const test = start === -1 ? [] : args.slice(start);
   let deletes = false;
+  let recursive = false;
+  let narrowed = false;
   for (let n = 0; n < test.length; n++) {
     const a = test[n] ?? "";
     if (a === "-mindepth") {
       n++;
+    } else if (a === "-maxdepth" || (a === "-type" && (test[n + 1] ?? "").includes("d"))) {
+      narrowed = true;
+      n++;
     } else if (/^-(exec|execdir|ok|okdir)$/.test(a)) {
-      deletes ||= /^(rm|unlink|shred)$/.test(base(test[n + 1] ?? ""));
-      while (n < test.length && test[n] !== ";" && test[n] !== "+") {
-        n++;
-      }
+      const end = test.findIndex((t, m) => m > n && (t === ";" || t === "+"));
+      const run = test.slice(n + 1, end === -1 ? test.length : end);
+      deletes ||= /^(rm|unlink|shred)$/.test(base(run[0] ?? ""));
+      recursive ||= base(run[0] ?? "") === "rm" && run.some((r) => /^-[a-zA-Z]*[rR]/.test(r) || r === "--recursive");
+      n = end === -1 ? test.length : end;
     } else if (a === "-delete") {
       deletes = true;
     } else if (!/^-(depth|xdev|mount|print0?)$/.test(a)) {
       return [];
     }
   }
-  return !deletes ? [] : from.length === 0 ? ["."] : from;
+  return !deletes || (narrowed && !recursive) ? [] : from.length === 0 ? ["."] : from;
 }
 
 // a path from home (~) or the root: from where the commands run, when
