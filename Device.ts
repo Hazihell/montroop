@@ -11,6 +11,7 @@ import { get, rec, text_of } from "./Json.ts";
 import * as Service from "./Service.ts";
 import { wake_text } from "./Wake.ts";
 import { FRAME, media_kind, PING, QUIT, RETRY, SLOW, TICK, WIRE, type Server } from "./View.ts";
+import { install_cmd } from "./Update.ts";
 
 const LOCAL = process.platform === "darwin" ? child.spawnSync("scutil", ["--get", "LocalHostName"]).stdout?.toString().trim() : "";
 const HOST  = LOCAL || os.hostname();
@@ -83,7 +84,7 @@ export async function run(given: string | undefined): Promise<void> {
       } else if (msg.$ === "error" && !joined) {
         const old = (msg.wire ?? 0) > WIRE;
         if (refused !== old) {
-          console.error("troop: " + (old ? "this device's Montroop is older than the server: run `troop update`; it stops trying till then" : "the server runs an older Montroop than this device: run `troop update` there; trying again every " + SLOW / 1000 + " s"));
+          console.error("troop: " + (old ? "this device's Montroop is older than the server: update it (" + install_cmd(process.platform === "win32") + "); it stops trying till then" : "the server runs an older Montroop than this device: update it by running the installer there; trying again every " + SLOW / 1000 + " s"));
         }
         [refused, next] = [old, old ? null : SLOW];
         sock.close();

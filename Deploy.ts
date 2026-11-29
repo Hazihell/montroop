@@ -167,14 +167,18 @@ async function sdk_lines(src: string, base: string, target: string | undefined, 
   }
   const [from, next] = [await surface(pinned), await surface(to)];
   const behind = Object.keys(get(meta, "versions") ?? {}).filter((v) => compare(v, pinned) > 0 && compare(v, to) <= 0).length;
-  const out = ["  pinned " + pinned + " (made for Claude Code " + from.code + "), " + to + " is " + behind + " releases on (made for Claude Code " + next.code + "); claude-sub runs the Claude Code on this computer: " + installed()];
+  const here = installed();
+  const out = ["  pinned " + pinned + " (made for Claude Code " + from.code + "), " + to + " is " + behind + " releases on (made for Claude Code " + next.code + "); claude-sub runs the Claude Code on this computer: " + here];
+  // the Claude Code changes up to the newer of the one the SDK is made for and the one that runs
+  const runs = /^\d+\.\d+\.\d+/.exec(here)?.[0];
+  const code_to = runs !== undefined && compare(runs, next.code) > 0 ? runs : next.code;
   const added = next.tools.filter((t) => !from.tools.includes(t));
   const gone = from.tools.filter((t) => !next.tools.includes(t));
   out.push("  built-in tools we deny: " + (added.length + gone.length === 0 ? "same " + next.tools.length : (added.length > 0 ? "new " + added.join(", ") + " (denied from the start: ClaudeSub denies every built-in but WebSearch and ToolSearch)" : "") + (gone.length > 0 ? " gone " + gone.join(", ") : "")));
   out.push("  system prompt boundary: " + (from.boundary === next.boundary ? "same" : "CHANGED " + from.boundary + " -> " + next.boundary));
   const [sdk, code] = await Promise.all([text(CHANGELOGS.sdk), text(CHANGELOGS.code)]);
   const watch = relied_on(src, base);
-  const all_entries = [...changes(sdk, pinned, to).map((e) => ({ ...e, from: "SDK" })), ...changes(code, from.code, next.code).map((e) => ({ ...e, from: "Claude Code" }))];
+  const all_entries = [...changes(sdk, pinned, to).map((e) => ({ ...e, from: "SDK" })), ...changes(code, from.code, code_to).map((e) => ({ ...e, from: "Claude Code" }))];
   const hits = all_entries.flatMap((e) => {
     const tags = watch.filter(([, re]) => re.test(e.text)).map(([tag]) => tag);
     return tags.length === 0 ? [] : [{ ...e, tags }];
@@ -295,9 +299,6 @@ function gate(dir: string, src: () => string): number {
       throw new Stop("the cache gate imports the candidate's code: it needs bun");
     }
     const cli = compiled ? src() + "/Cli.ts" : Bun.main;
-    if (!fs.existsSync(path.dirname(cli) + "/Probe.ts")) {
-      throw new Stop(path.dirname(cli) + " has no Probe.ts: that checkout predates the cache gate");
-    }
     return child.spawnSync(bun, [cli, "update", "gate"], { env, stdio: "inherit", timeout: 600e3 }).status ?? 1;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

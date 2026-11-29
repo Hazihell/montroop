@@ -293,8 +293,8 @@ const WAIT = "compressing…";
 const SUMS = "compressing earlier messages…";
 
 const UNSENT = "Sends once connected.";
-const OLDER  = "This Montroop is older than the server: run `troop update`.";
-const NEWER  = "The server runs an older Montroop than this one: run `troop update` there. Trying again every " + SLOW / 1000 + " s.";
+const OLDER  = "This Montroop is older than the server: update it by running its installer again.";
+const NEWER  = "The server runs an older Montroop than this one: update it by running the installer there. Trying again every " + SLOW / 1000 + " s.";
 
 const MARKS: Array<[string, number, string]> = [
   ["image/png", 0, "\x89PNG"],

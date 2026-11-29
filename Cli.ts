@@ -164,7 +164,7 @@ const TREE: Cmd = { use: "troop", about: "Montroop: open your server's address i
     { use: "list", about: "the tokens" },
     { use: "revoke <id>", about: "revoke one" },
   ] },
-  { use: "update", about: "check for updates, update safely (`troop update help`)" },
+  { use: "update", about: "bump the Agent SDK in your Montroop clone, test it and deploy it (`troop update help`)" },
   { use: "version", about: "this Montroop's version", run: () => console.log("troop " + Update.VERSION) },
   { use: "help", about: "this" },
 ] };
