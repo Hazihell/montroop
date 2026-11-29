@@ -28,7 +28,7 @@ import { QUESTION, Question, type Answers } from "./Question.ts";
 import { Rules, type Rule } from "./Rules.ts";
 import { reap } from "./Service.ts";
 import { Setup } from "./Setup.ts";
-import { TOOLS, VERSION, Wire, type Ask, type Asking, type Calling, type Ev, type Kit, type Outbox, type Scratch, type Told } from "./Wire.ts";
+import { VERSION, Wire, type Ask, type Asking, type Calling, type Ev, type Kit, type Outbox, type Scratch, type Told } from "./Wire.ts";
 
 // a main agent's turn (Held): the call as the server would make it (but
 // its closures and its tools' endpoint), the tools' notes for its first
@@ -60,9 +60,8 @@ type Box = { queue: Item[]; wake: () => void; shut: boolean };
 // parked, the calls the server runs till their results come, the
 // questions waiting for an answer, the messages the server sent (by id),
 // the driver's inbox, the rules that park a call and the devices' scratch
-// folders they read, whether the linked server is from before it ran
-// Montroop's tools for holders, the connection that owns it now, how it
-// tells an event; turn: it runs a main turn, which the server may stop or
+// folders they read, the connection that owns it now, how it tells an
+// event; turn: it runs a main turn, which the server may stop or
 // wake
 type Held = {
   out     : Outbox;
@@ -73,7 +72,6 @@ type Held = {
   box     : Box;
   rules   : Rule[];
   scratch : Scratch;
-  older   : boolean;
   conn    : net.Socket | null;
   emit    : Io["emit"];
   turn    : { stop: () => void; wake: () => void } | null;
@@ -82,10 +80,6 @@ type Held = {
 // Montroop's tools the holder answers itself, before those the server
 // runs: its result is its last reply
 export const HOLDS: Tool[] = [spec("ask", "Ask the agent that started you a question, when you can't go on without its answer (a decision, missing information). The call waits for the answer, which can take a while; it comes back as this call's result.", { question: STR }, ["question"])];
-
-// what a call of Montroop's gets while an older server, which runs none,
-// owns the holder
-const OLD = { text: "The server runs an older Montroop, which runs no tools for subagents.", fail: true };
 
 // what a question for the owner is parked under (Io.ask)
 const ASKED: Rule = { what: "Answer a question", tools: QUESTION, args: "" };
@@ -162,19 +156,11 @@ export namespace Hold {
         h.conn.destroy();
       }
       h.conn = s;
-      h.older = !(Number(msg.v) >= TOOLS);
       ruled(h, msg);
       Wire.ack(h.out, Number(msg.ack) || 0);
       Wire.send(s, { $: "welcome", v: VERSION, seq: h.out.seq, asks: [...h.asks.values()].map((a) => a.ask), questions: [...h.waits.values()].map((w) => w.q) });
       h.out.kept.forEach((t) => Wire.send(s, { $: "ev", ...t }));
-      for (const [id, c] of h.calls) {
-        if (h.older) {
-          h.calls.delete(id);
-          c.done(OLD);
-        } else {
-          Wire.send(s, { $: "call", ...c.calling });
-        }
-      }
+      h.calls.forEach((c) => Wire.send(s, { $: "call", ...c.calling }));
     } else if (s !== h.conn) {
       return;
     } else if (msg.$ === "ack") {
@@ -297,16 +283,9 @@ export namespace Hold {
     if (tool === undefined) {
       return { text: "No tool " + c.tool + ".", fail: true };
     }
-    if (h.older) {
-      return OLD;
-    }
     const said = await gate(h, Rules.montroop(h.rules, c.tool, c.args, tool.device, h.scratch), c, stop, c.tool);
     if (!said.ok) {
       return { text: said.note, fail: true };
-    }
-    // the server may have become an older one while the call waited
-    if (h.older) {
-      return OLD;
     }
     const out = await new Promise<Out>((done) => {
       const calling: Calling = { id: c.id, tool: c.tool, input: c.args };
@@ -441,7 +420,7 @@ export namespace Hold {
       fs.writeSync(log, "\n");
     }
     const first: Item[] = "job" in start ? [{ id: "", text: start.prompt, from: "", imgs: [] }] : [];
-    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), waits: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, older: false, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null };
+    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), waits: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null };
     h.emit = (ev) => {
       if (TAKEN.has(ev.k)) {
         Setup.taken(dir);
@@ -459,7 +438,6 @@ export namespace Hold {
       s.on("close", () => {
         if (h.conn === s) {
           h.conn = null;
-          h.older = false;
         }
       });
     });

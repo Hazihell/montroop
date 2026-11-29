@@ -1,8 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TOOLS } from "../../Wire.ts";
-import { chat, down, fake, gate, Troop, older, procs, repo, tag, until, VIAS, waiting } from "../rig.ts";
+import { chat, down, fake, Troop, procs, repo, tag, until, VIAS } from "../rig.ts";
 
 afterAll(down);
 
@@ -92,24 +91,8 @@ for (const via of VIAS) {
   });
 }
 
-test.concurrent("a subagent's call of Montroop's tools while a server from before it ran them for holders owns its holder is told that server runs none", async () => {
+test.concurrent("a chain of messages between two mons goes on as long as they send them", async () => {
   const k = await Troop.up();
-  const t = tag();
-  await fake.next(t + ": work", { what: "tool", calls: [["Bash", { command: gate(t) }]] });
-  await fake.next(t + "-done", { what: "tool", calls: [["search", { query: "heron-" + t }]] });
-  const [s] = await k.subagents({ task: t + ": work", name: "ol", repo: repo(), base: "main", memory: true });
-  await until("the command running", () => waiting(t));
-  await k.kill();
-  k.root = older(TOOLS);
-  await k.start();
-  s.open(t);
-
-  const done = await s.status("done");
-  expect(results(done.log, "runs no tools for subagents")).toHaveLength(1);
-});
-
-test.concurrent("a chain of messages between two mons goes on as long as they send them, a hops setting left in the config ignored", async () => {
-  const k = await Troop.up({ hops: 1 });
   const t = tag();
   const other = ((await k.api("POST", "/api/agents", { name: "Other", about: "Another agent.", prompt: "You are Other." })).json as { agent: { id: string } }).agent.id;
   const to = (n: number) => (n % 2 === 1 ? "Other" : "Montroop");

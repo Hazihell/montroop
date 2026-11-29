@@ -87,9 +87,6 @@ export type Told = { seq: number; at: number; ev: Ev };
 
 export const VERSION = 7;
 
-// the first version whose server runs Montroop's tools for holders
-export const TOOLS = 3;
-
 const CLIP = 2000;
 
 // rules: the ask rules or the scratch folders changed; answer: the
