@@ -48,9 +48,6 @@ export namespace Team {
     const db = Owner.open();
     db.run(SCHEMA);
     db.run(PROMPTS);
-    if (!(db.query("select name from pragma_table_info('agents')").all() as Array<{ name: string }>).some((c) => c.name === "claude")) {
-      db.run("alter table agents add column claude text not null default ''");
-    }
     if (db.query("select 1 from agents").get() !== null) {
       return null;
     }

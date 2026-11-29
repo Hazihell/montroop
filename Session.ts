@@ -136,16 +136,6 @@ export namespace Session {
       db.transaction(() => {
         Object.entries(TABLES).forEach(([name, columns]) => fit(db, name, columns));
       })();
-      // a work session of the retired session tool reads as a finished
-      // Claude subagent: one cut short as stopped, nothing of it waiting
-      db.transaction(() => {
-        const cut = "(select id from work_sessions where provider = '' and status in ('running', 'waiting'))";
-        db.run("update work_runs set status = 'stopped', ended = coalesce(ended, started) where session in " + cut + " and status in ('running', 'waiting')");
-        ["work_asks", "work_questions", "work_calls"].forEach((t) => db.run("delete from " + t + " where session in " + cut));
-        db.run("update work_says set heard = -1 where heard = 0 and session in " + cut);
-        db.run("update work_sessions set status = 'stopped' where id in " + cut);
-        db.run("update work_sessions set provider = 'claude' where provider = ''");
-      })();
       MADE = true;
     }
     return db;
