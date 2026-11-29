@@ -779,8 +779,10 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     for (const g of given) {
       give(st, g);
     }
-    // a redirection alone empties the file it names
-    const emptied = written(c.redirs, st, out, ":", "");
+    // a redirection alone empties the file it names; after the word that
+    // closes a loop or an if, it takes what they print
+    const closes = given.length === 0 && c.words.length > 0;
+    const emptied = written(c.redirs, st, out, closes ? c.words.map((w) => w.raw).join(" ") : ":", closes ? null : "");
     return emptied === null ? none : { ...none, line: emptied, does: true };
   }
   const body = c.redirs.find((r) => r.body !== null)?.body ?? c.redirs.find((r) => r.op === "<<<")?.to;

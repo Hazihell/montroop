@@ -445,5 +445,8 @@ export const CALLS: Case[] = [
   { tool: "shell", args: { command: "autossh -M 0 prod rm -rf /srv/data" }, asks: DELETE, why: "a delete on another computer through autossh" },
   { tool: "shell", args: { command: "PGHOST=localhost PGUSER=postgres dropdb app_dev && git --git-dir .git commit -m \"rm -rf ~/old fixed\"" }, asks: null, why: "drops a database on this computer given more variables, and a commit message after git's options" },
   { tool: "shell", args: { command: "cd ~ && echo /tmp/x > p.txt; git diff --output=p.txt; rm -rf $(cat p.txt)" }, asks: DELETE, why: "deletes what a file lists after git wrote its output to it" },
+  { tool: "shell", args: { command: `for i in 1 2 3; do echo "=== run $i"; bun run check 2>&1 | tail -3; done > ../../probe/check.log 2>&1` }, asks: null, why: "a loop's output written to a log by a path that climbs (seen 2026-11-29)" },
+  { tool: "shell", args: { command: "if [ -f a ]; then cat a; fi > ../out.log && while read l; do echo $l; done < in.txt >> ../out.log" }, asks: null, why: "an if's and a loop's output written to a file" },
+  { tool: "shell", args: { command: "for f in a; do echo 'rm -rf ~/Documents'; done > run.sh; bash run.sh" }, asks: DELETE, why: "a loop writes a delete to a script that runs" },
   { tool: "shell", args: { command: "cd ~/Dev/app && rm -rf node_modules dist && cd ui && rm -rf .vite; cd ~/Dev/group/app/src && rm -rf ../build" }, asks: null, why: "deletes build outputs in projects it went into, the folders none says hold a repository" },
 ];
