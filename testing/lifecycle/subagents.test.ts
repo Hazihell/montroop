@@ -283,8 +283,8 @@ for (const via of VIAS) {
 // what the computer is told as, with whatever numbers it has now
 const FACTS = /\d+ cores, \d+% busy; memory \d+\.\d GB available of \d+\.\d GB; /;
 
-test.concurrent("the subagent tool starts every task it's given, however many, an old config's most at once ignored, and its start and list tell the computer's resources", async () => {
-  const k = await Troop.up({ submons: 1 });
+test.concurrent("the subagent tool starts every task it's given, however many, and its start and list tell the computer's resources", async () => {
+  const k = await Troop.up();
   const t = tag();
   const names = Array.from({ length: 11 }, (_, n) => "w" + n + "-" + t);
   await fake.next(t + ": start", { what: "tool", calls: [["subagent", { action: "start", tasks: names.map((name) => ({ task: t + ": " + name, name, model: "gpt-6-luna", memory: false })) }]] });

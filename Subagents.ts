@@ -260,7 +260,7 @@ export namespace Subagents {
     const model = Pick.model(t.pick.vendor, t.pick.model)?.id ?? t.pick.model;
     const job: Omit<Job, "dir" | "tools"> = { account: t.account, model, effort: t.pick.effort, speed: t.pick.speed, system, own: "", context: { kind: "native", resume: "", first, brief: t.task }, cwd: folder, write: t.write, web: SEARCHES };
     const kit = { mcp: t.parts.has("mcp"), devices: t.parts.has("devices"), skills: t.parts.has("skills") };
-    return Sessions.subagent({ id, name: t.name, agent, repo: t.repo, base: t.base, branch: t.branch, worktree: folder, provider: t.account.provider, account: t.account.id, model, effort: t.pick.effort, memory: t.parts.has("view") ? 1 : 0, write: t.write ? 1 : 0, device: "", dir, script, report: t.report, ephemeral: t.ephemeral ? 1 : 0 }, { job, ...kit }, t.task);
+    return Sessions.subagent({ id, name: t.name, agent, repo: t.repo, base: t.base, branch: t.branch, worktree: folder, provider: t.account.provider, account: t.account.id, model, effort: t.pick.effort, memory: t.parts.has("view") ? 1 : 0, write: t.write ? 1 : 0, dir, script, report: t.report, ephemeral: t.ephemeral ? 1 : 0 }, { job, ...kit }, t.task);
   }
 
 }

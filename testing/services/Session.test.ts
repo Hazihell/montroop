@@ -14,7 +14,7 @@ let made = 0;
 // a subagent's record, as the subagent tool makes it
 function session(name = "s" + ++made, report: Report = "agent"): Session {
   const id = crypto.randomUUID().slice(0, 8);
-  return Session.add({ id, name, agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 1, write: 1, device: "", dir: path.join(DIR, "sessions", id), script: "", report, ephemeral: 0 }, "the task");
+  return Session.add({ id, name, agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 1, write: 1, dir: path.join(DIR, "sessions", id), script: "", report, ephemeral: 0 }, "the task");
 }
 
 function told(s: Session, seq: number, ev: Ev): Effect[] {
@@ -182,7 +182,7 @@ test("a record from an earlier version's tables opens with today's columns, its 
   const read = "import { Session } from './Session.ts'; console.log(JSON.stringify({ s: Session.get('a1d5e551'), runs: Session.runs('a1d5e551'), questions: Session.questions('a1d5e551') }))";
   const out = Bun.spawnSync(["bun", "-e", read], { cwd: path.resolve(import.meta.dir, "../.."), env: { ...process.env, TROOP_DIR: dir } });
   const got = JSON.parse(out.stdout.toString()) as { s: Record<string, unknown>; runs: Record<string, unknown>[]; questions: unknown[] };
-  expect(got.s).toMatchObject({ name: "old", status: "done", ack: 3, launches: 2, archived: 0, legacy: 7, effort: "", memory: 0, write: 1, device: "" });
+  expect(got.s).toMatchObject({ name: "old", status: "done", ack: 3, launches: 2, archived: 0, legacy: 7, effort: "", memory: 0, write: 1 });
   expect(got.runs).toMatchObject([{ n: 1, prompt: "the old prompt", report: "" }]);
   expect(got.questions).toEqual([]);
 });
