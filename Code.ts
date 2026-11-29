@@ -182,7 +182,7 @@ export namespace Code {
     instructions(dir);
     const ask = Loop.asked(job, "claude-sub");
     const limit = Limit.make(ask, Loop.limits(io), new AbortController().signal);
-    const base = ClaudeSub.options(ask, new AbortController(), sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+    const base = ClaudeSub.options(ask, sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
     // its own tools (web search, tool search): a turn that called no
     // other waits out a limit in a new Claude Code (ClaudeSub.run)
     const own = (base.tools ?? []) as string[];

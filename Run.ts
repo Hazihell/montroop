@@ -9,7 +9,7 @@ type Waiting = { text: string; tool: string; logged: boolean; started: boolean; 
 
 // a message that waits for the calls before it (their ids) to be logged
 // with their results; live: what the chat shows of it meanwhile
-type Later = { before: string[]; step: () => void; live: Live | null; n: number };
+type Later = { before: string[]; step: () => void; live: Live; n: number };
 
 export type Heard = Event | { $: "Ended" };
 

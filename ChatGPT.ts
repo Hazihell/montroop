@@ -19,8 +19,8 @@ type Claims = { exp?: unknown; email?: string; "https://api.openai.com/auth"?: {
 type Got = { id_token?: string; access_token?: string; refresh_token?: string };
 
 const CODEX_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
-const ISSUER    = config.config_get("chatgpt_issuer", "https://auth.openai.com").replace(/\/$/, "");
-const CODEX     = config.config_get("chatgpt_url", "https://chatgpt.com/backend-api/codex").replace(/\/$/, "");
+const ISSUER    = "https://auth.openai.com";
+const CODEX     = "https://chatgpt.com/backend-api/codex";
 const RESPONSES = CODEX + "/responses";
 const USAGE     = CODEX.replace(/\/codex$/, "") + "/wham/usage";
 

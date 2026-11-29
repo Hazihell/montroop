@@ -137,7 +137,7 @@ const PAGE_MAX = 4 * 2 ** 20;
 
 export namespace Memory {
 
-  export function load(dir: string, share: Memory["share"], acted: Memory["acted"] = () => {}): Memory {
+  export function load(dir: string, share: Memory["share"], acted: Memory["acted"]): Memory {
     fs.mkdirSync(dir, { recursive: true });
     const mem: Memory = {
       dir, fds: new Map(), count: 0, open: 0, pick: null, goal: null, talk: null, leader: false, lines: LINES, manage: null, talked: new Map(), used: null, used_at: 0, work: [], timers: [], origin: null, queue: [], held: [], nodes: new Map(), ready: [[], []], ends: { main: [0, 0], tree: [0, 0] },

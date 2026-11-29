@@ -192,20 +192,19 @@ export namespace ClaudeSub {
     return { wake, stop, done };
   }
 
-  export function options(ask: Ask, abort: AbortController, builtin: readonly string[], boundary: string): Options {
-    const tools = TOOLS;
-    const deny = [...builtin, ...MORE].filter((t) => !tools.includes(t));
+  export function options(ask: Ask, builtin: readonly string[], boundary: string): Options {
+    const deny = [...builtin, ...MORE].filter((t) => !TOOLS.includes(t));
     const dir = config.claude_dir(ClaudeSub.account(ask));
     return {
-      abortController        : abort,
+      abortController        : new AbortController(),
       env                    : { ...ClaudeSub.env(dir), ...Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, ask.model])) },
       cwd                    : dir,
       model                  : ask.model,
       effort                 : ask.effort === "" ? undefined : ask.effort as Options["effort"],
       thinking               : { type: "adaptive", display: "summarized" },
       systemPrompt           : [ask.system, boundary, ...(ask.own === undefined || ask.own === "" ? [] : [ask.own])],
-      tools,
-      allowedTools           : [...tools, "mcp__" + MCP, ...CONNECTORS],
+      tools                  : TOOLS,
+      allowedTools           : [...TOOLS, "mcp__" + MCP, ...CONNECTORS],
       disallowedTools        : deny,
       permissionMode         : "dontAsk",
       mcpServers             : {},
@@ -268,11 +267,11 @@ export namespace ClaudeSub {
     ClaudeSub.grant();
   }
 
-  export function start(sdk: Sdk, bin: string, ask: Ask, held: boolean): Code {
+  export function start(sdk: Sdk, bin: string, ask: Ask, patient: boolean): Code {
     const box = inbox();
     let gone = () => {};
     const exit = new Promise<void>((ok) => (gone = ok));
-    if (held) {
+    if (patient) {
       void exit.then(ClaudeSub.free);
     }
     const code = { box, proc: null, exit, gone, over: false, cut: null } as Omit<Code, "q"> as Code;
@@ -287,7 +286,7 @@ export namespace ClaudeSub {
       PreToolUse    : [{ hooks: [(input: HookInput, _: unknown, { signal }: { signal: AbortSignal }) => gate(ask, input, signal)], timeout: OWNER_ANSWERS, onFailure: "block" as const }],
       PostToolBatch : [{ hooks: [() => Promise.resolve(ClaudeSub.after_tools(code, ask))] }],
     };
-    const options = { ...ClaudeSub.options(ask, new AbortController(), sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY), pathToClaudeCodeExecutable: bin, spawnClaudeCodeProcess: spawn, hooks };
+    const options = { ...ClaudeSub.options(ask, sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY), pathToClaudeCodeExecutable: bin, spawnClaudeCodeProcess: spawn, hooks };
     try {
       code.q = sdk.query({ prompt: box.read(), options });
     } catch (err) {
@@ -372,11 +371,11 @@ export namespace ClaudeSub {
           continue;
         }
         if (code === null) {
-          const held = ask.patient === true;
-          if (held && !(await ClaudeSub.slot(ask, signal))) {
+          const patient = ask.patient === true;
+          if (patient && !(await ClaudeSub.slot(ask, signal))) {
             return {};
           }
-          code = ClaudeSub.start(sdk, bin, ask, held);
+          code = ClaudeSub.start(sdk, bin, ask, patient);
           const fail = await ClaudeSub.connect(code, ask.server, signal);
           if (fail !== null) {
             return { text: fail, stop: "down" };

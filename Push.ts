@@ -193,8 +193,10 @@ export namespace Push {
   // a message encrypted to a browser (RFC 8291 3.4, RFC 8188 2): the
   // salt, the record size, the sender's one-off public key, then the one
   // record, the message padded by its delimiter (2: the last). The salt
-  // and the sender's key are random but in tests
-  export function encrypt(sub: Sub, plain: Uint8Array, salt: Buffer = crypto.randomBytes(16), as: crypto.ECDH = Push.ecdh()): Buffer {
+  // and the sender's key are random
+  export function encrypt(sub: Sub, plain: Uint8Array): Buffer {
+    const salt = crypto.randomBytes(16);
+    const as = Push.ecdh();
     const ua_public = Buffer.from(sub.p256dh, "base64url");
     const as_public = as.getPublicKey();
     const secret = as.computeSecret(ua_public);
@@ -220,7 +222,8 @@ export namespace Push {
 
   // a request's Authorization (RFC 8292): a token for the endpoint's
   // origin, signed with the server's key, and that key
-  export function vapid(endpoint: string, keys: Keys, now: number = Date.now()): string {
+  export function vapid(endpoint: string, keys: Keys): string {
+    const now = Date.now();
     const key = crypto.createPrivateKey({ key: keys.jwk, format: "jwk" });
     const b64 = (obj: object) => Buffer.from(JSON.stringify(obj)).toString("base64url");
     const claims = { aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + AGE, sub: Push.subject() };

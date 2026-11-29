@@ -48,7 +48,6 @@ import { get, rec, text_of } from "./Json.ts";
 import { wake_read, wake_relayed, wake_text, type Wake } from "./Wake.ts";
 import { Wire } from "./Wire.ts";
 import { Holders } from "./Holders.ts";
-import hello_md from "./prompts/hello.md" with { type: "text" };
 
 // agent: the chat a browser shows, by its agent's id; joined: when it linked
 type Sock = ServerWebSocket<{ who: string; tab: string; wire: string | null; host: string | null; work: string; scratch: string | null; shell: string | null; device: string | null; seen: Set<string>; active: number; agent: string; joined: number }>;
@@ -154,7 +153,6 @@ const BUFFER     = 2 ** 31 - 1;
 
 const OWN        = ["/ws"];
 
-const HELLO      = hello_md.trim().replace("{install}", install_cmd(false));
 const HELLO_LINE = "reply: hello: Montroop, one endless chat kept in a memory tree, recent days in more detail; build anything for years; recalls the past (ad2cat.py); a chatbot with a memory system; troop device on the user's computers.";
 
 // a message to a page this long or longer goes deflated, if the page takes
@@ -189,7 +187,7 @@ export namespace Chat {
       id, who: id, mem, tools, pick, socks: new Set(), acts: new Map(), main, model: "", check: null, asked: false,
       eye: { parts: [], from: 0 }, after: Promise.resolve(), batch: null, writes: Promise.resolve(), held: null, sums: null, resume: null, limits: null, bell: undefined, fresh: true, told: false, gist: -1, stopped: false, leader: null, keyed: null, gone: [],
     };
-    const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text, true), timed: () => Chat.timed(chat), ran: (tag, ran, text) => timer_ran(chat, tag, ran, text), message: (to, text, by) => Chat.message(chat, to, text, by), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
+    const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text), timed: () => Chat.timed(chat), ran: (tag, ran, text) => timer_ran(chat, tag, ran, text), message: (to, text, by) => Chat.message(chat, to, text, by), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
     tools.seats.set(id, seat);
     Main.chats.set(id, chat);
     Main.keep_picks();
@@ -202,7 +200,7 @@ export namespace Chat {
       Chat.note(chat, saved + " isn't offered here, so the chat now runs on " + Chat.pick_name(pick) + ".");
     }
     if (mem.count === 0 && hello) {
-      Memory.push(mem, [{ kind: "reply", text: HELLO, line: HELLO_LINE }]);
+      Memory.push(mem, [{ kind: "reply", text: Prompts.prompt("hello", { install: install_cmd(false) }), line: HELLO_LINE }]);
     }
     chat.eye = Chat.eye(mem, Memory.turn(mem));
     chat.gist = Chat.gist(chat);
@@ -237,9 +235,9 @@ export namespace Chat {
   export function system(chat: Chat): { system: string; own: string } {
     const agent = Team.get(chat.id);
     const name = agent?.name ?? "";
-    const team = Prompts.prompt("team", { Name: name }).split("\n").flatMap((line) => (line.includes("{name}") ? Team.active().map((a) => Prompts.fill(line, { name: a.name, about: a.about })) : [line]));
+    const team = Prompts.prompt("team").split("\n").flatMap((line) => (line.includes("{name}") ? Team.active().map((a) => Prompts.fill(line, { name: a.name, about: a.about })) : [line]));
     const shared = [
-      Prompts.prompt("prompt", { Name: name }),
+      Prompts.prompt("prompt"),
       team.join("\n"),
     ];
     const own = [
@@ -301,7 +299,7 @@ export namespace Chat {
       chat.mem.origin = origin;
       Memory.save(chat.mem);
     }
-    return Chat.push(chat, post.kind, post.text, post.images, false, post.act, post.from === undefined ? {} : { from: post.from }, true);
+    return Chat.push(chat, post.kind, post.text, post.images, post.act, post.from === undefined ? {} : { from: post.from }, true);
   }
 
   export function queued(chat: Chat, run: Run<Pending, Msg>): void {
@@ -711,7 +709,7 @@ export namespace Chat {
   // a message that comes while calls written before it have no result
   // yet waits till each is logged with its result, so a call and its result
   // take the call's place; live: what the chat shows of it meanwhile
-  export function behind(chat: Chat, step: () => void, live: Live | null = null): void {
+  export function behind(chat: Chat, step: () => void, live: Live): void {
     const run = chat.main;
     const before = [...run.calls].filter(([, call]) => !call.logged).map(([of]) => of);
     if (before.length === 0 && run.later.length === 0) {
@@ -719,14 +717,12 @@ export namespace Chat {
       return;
     }
     run.later.push({ before, step, live, n: SEQ.n++ });
-    if (live !== null) {
-      Chat.live(chat, Chat.waiting(chat));
-    }
+    Chat.live(chat, Chat.waiting(chat));
   }
 
   // sent: a message the run takes from its queue, shown queued till answered (Run.sent)
   // a result is logged in its call's message
-  export function push(chat: Chat, kind: Kind, text: string, images: string[] = [], more = false, act?: string, pair: Pair & { from?: string } = {}, sent = false): Msg {
+  export function push(chat: Chat, kind: Kind, text: string, images: string[] = [], act?: string, pair: Pair & { from?: string } = {}, sent = false): Msg {
     const run = chat.main;
     const call = kind === "echo" && pair.of !== undefined ? run.calls.get(pair.of) : undefined;
     if (call !== undefined && !call.logged && !Chat.mid_message(chat)) {
@@ -736,7 +732,7 @@ export namespace Chat {
       return msg;
     }
     Chat.flush(chat);
-    return Chat.put(chat, { kind, text, images, more, act, ...pair }, sent);
+    return Chat.put(chat, { kind, text, images, act, ...pair }, sent);
   }
 
   // a zoom's line is the call as the chat shows it: its result is what
@@ -920,7 +916,7 @@ export namespace Chat {
       Chat.hold(chat, () => {
         const pair = of === undefined ? {} : { of, tool: run.calls.get(of)?.tool };
         if (kind === "echo" && run.calls.get(of ?? "")?.logged === false) {
-          Chat.push(chat, kind, text, [], false, undefined, pair);
+          Chat.push(chat, kind, text, [], undefined, pair);
         } else {
           Chat.behind(chat, () => Chat.put(chat, { kind, text, ...pair, held: key }, false), { kind, text });
         }
@@ -955,7 +951,7 @@ export namespace Chat {
   export function waiting(chat: Chat): Live[] {
     const run = chat.main;
     const calls = [...run.calls].filter(([, call]) => !call.logged).map(([of, call]) => ({ n: call.n, live: { kind: "tool" as const, text: call.text, of } }));
-    const later = run.later.flatMap(({ n, live }) => (live === null ? [] : [{ n, live }]));
+    const later = run.later.map(({ n, live }) => ({ n, live }));
     return [...calls, ...later].sort((a, b) => a.n - b.n).map((x) => x.live);
   }
 
@@ -995,18 +991,12 @@ export namespace Chat {
     Memory.save_queue(chat.mem);
   }
 
-  export function report(chat: Chat, text: string, take: boolean): void {
+  export function report(chat: Chat, text: string): void {
     if (Chat.archived(chat)) {
       return Chat.held(chat, { kind: "work", text, images: [] });
     }
-    if (take) {
-      void Run.take(chat.main, { kind: "work", text, images: [] });
-      return Chat.change(chat);
-    }
-    Chat.hold(chat, () => Chat.behind(chat, () => {
-      Chat.put(chat, { kind: "work", text }, false);
-      Chat.change(chat);
-    }, { kind: "work", text }));
+    void Run.take(chat.main, { kind: "work", text, images: [] });
+    Chat.change(chat);
   }
 
   // a device's job report, or a subagent's wake message, acked once
@@ -1965,7 +1955,7 @@ export namespace Main {
     if (chat === undefined) {
       return Chat.send(sock, { $: "ack", id: text_of(msg.id), error: "No agent " + id + "." });
     }
-    if (chat !== shown && (msg.$ === "agent" || msg.$ === "zoom")) {
+    if (chat !== shown && msg.$ === "zoom") {
       return Chat.send(sock, { $: "ack", id: text_of(msg.id) });
     }
     void Chat.answer(chat, sock, msg);
@@ -2390,7 +2380,7 @@ export namespace Main {
         open(ws: Sock) {
           Main.event("a socket", () => {
             if (ws.data.wire !== String(WIRE)) {
-              ws.send(JSON.stringify({ $: "error", text: "This page or Montroop is older than the server: reload or reopen it (`troop update` for the latest).", build: Web.BUILD, wire: WIRE }));
+              ws.send(JSON.stringify({ $: "error", text: "This page or Montroop is older than the server: reload or reopen it (its installer gives the latest).", build: Web.BUILD, wire: WIRE }));
               return;
             }
             Main.socks.add(ws);

@@ -95,9 +95,8 @@ export const CLAUDE_SUB = config_path(config_get("claude_sub", DIR + "/claude-su
 // the Claude account an agent takes unless set to another: CLAUDE_SUB's
 export const PERSONAL = "personal";
 
-// another Claude account's name, its sign-in in DIR/claude-<name>: a
-// letter in it, so Claude Code's own claude-<uid> under DIR is none
-const ACCOUNT = /^(?!sub$)(?=[a-z0-9-]*[a-z])[a-z0-9][a-z0-9-]{0,23}$/;
+// another Claude account's name, its sign-in in DIR/claude-<name>
+const ACCOUNT = /^(?!sub$)[a-z0-9][a-z0-9-]{0,23}$/;
 
 // the Claude Code claude-sub runs ("": the one on PATH)
 export const CLAUDE     = config_path(config_get("claude", ""));
@@ -249,7 +248,7 @@ export function claude_dir(account: string): string {
     return CLAUDE_SUB;
   }
   if (!ACCOUNT.test(account)) {
-    throw new Error("a Claude account's name is 1 to 24 lowercase letters, digits and dashes, with a letter, and not \"sub\": " + account);
+    throw new Error("a Claude account's name is 1 to 24 lowercase letters, digits and dashes, and not \"sub\": " + account);
   }
   return DIR + "/claude-" + account;
 }
@@ -302,7 +301,7 @@ function config_path(path: string): string {
   return path.startsWith("~/") ? os.homedir() + path.slice(1) : path;
 }
 
-export function config_get(key: string, def: string): string {
+function config_get(key: string, def: string): string {
   return config_env_value(key) ?? config_str(FILE[key]) ?? def;
 }
 
