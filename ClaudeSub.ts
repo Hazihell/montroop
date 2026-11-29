@@ -60,7 +60,7 @@ const OWNER_ANSWERS = 7 * 24 * 3600;
 
 const OFF = ["server_error", "overloaded", "billing_error", "account_on_hold", "oauth_org_not_allowed", "verification_required", "model_not_found"];
 
-const BUSY_ERRORS = ["server_error", "overloaded"];
+export const BUSY_ERRORS = ["server_error", "overloaded"];
 
 const NO_BIN = "Claude Code isn't here: install it (curl -fsSL https://claude.ai/install.sh | bash), or set claude in config.json to its path.";
 

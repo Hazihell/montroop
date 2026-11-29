@@ -21,7 +21,8 @@ import { Agent, BUSY } from "./Agent.ts";
 import { Anthropic } from "./Anthropic.ts";
 import { AskAI } from "./AskAI.ts";
 import { BIN } from "./Browser.ts";
-import { ClaudeSub } from "./ClaudeSub.ts";
+import { BUSY_ERRORS, ClaudeSub } from "./ClaudeSub.ts";
+import { MCP_VERSION } from "./Mcp.ts";
 import type { Call, Driver, End, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
 import { get, list, rec, str } from "./Json.ts";
@@ -57,9 +58,6 @@ const HOUR = { type: "ephemeral", ttl: "1h" };
 
 // what a brief told again after a compaction starts with
 const AGAIN = "Your task, as you were first given it:\n\n";
-
-// a failed turn's errors that say the service was busy (ClaudeSub.turn)
-const BUSY_ERRORS = ["server_error", "overloaded"];
 
 // what a turn's messages told of a usage limit: Claude Code's latest word
 // on it, whether a request was refused for one, whether it runs on extra
@@ -410,7 +408,7 @@ export namespace Code {
     const listed = tools.map((t) => ({ name: t.name, description: t.info, inputSchema: t.schema, _meta: { "anthropic/alwaysLoad": t.defer !== true } }));
     const answer = async (method: unknown, params: unknown): Promise<object> => {
       if (method === "initialize") {
-        return { protocolVersion: str(get(params, "protocolVersion")) ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: MCP, version: "1" } };
+        return { protocolVersion: str(get(params, "protocolVersion")) ?? MCP_VERSION, capabilities: { tools: {} }, serverInfo: { name: MCP, version: "1" } };
       }
       if (method === "tools/list") {
         return { tools: listed };

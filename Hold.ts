@@ -22,7 +22,7 @@ import { err_why } from "./Err.ts";
 import { get, rec, str, text_of } from "./Json.ts";
 import { Machine, SCRATCH, spec, STR, type Spec as Tool } from "./Machine.ts";
 import { Limit, type Limits } from "./Limit.ts";
-import { NAME_MOST } from "./Mcp.ts";
+import { MCP_VERSION, NAME_MOST } from "./Mcp.ts";
 import { Providers } from "./Providers.ts";
 import { QUESTION, Question, type Answers } from "./Question.ts";
 import { Rules, type Rule } from "./Rules.ts";
@@ -386,7 +386,7 @@ export namespace Hold {
   async function answered(h: Held, kit: Kit[], id: string, method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: (prefix: string) => string[]): Promise<object | null> {
     switch (method) {
       case "initialize": {
-        return { protocolVersion: params.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "montroop", version: "1" } };
+        return { protocolVersion: params.protocolVersion ?? MCP_VERSION, capabilities: { tools: {} }, serverInfo: { name: "montroop", version: "1" } };
       }
       case "tools/list": {
         const list = kit.filter((t) => t.name.length <= NAME_MOST - prefix.length).map(Wire.listed);

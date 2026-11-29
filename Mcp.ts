@@ -63,8 +63,8 @@ const IMAGE_MAX_BYTES = 5 * 2 ** 20;
 
 const EXPIRED = "ended its session (HTTP 404)";
 
-const VERSION = "2025-06-18";
-const INIT    = { protocolVersion: VERSION, capabilities: {}, clientInfo: { name: "montroop", version: "1" } };
+export const MCP_VERSION = "2025-06-18";
+const INIT    = { protocolVersion: MCP_VERSION, capabilities: {}, clientInfo: { name: "montroop", version: "1" } };
 
 const TAIL = 1000;
 
@@ -777,7 +777,7 @@ export namespace Mcp {
         if (error !== undefined) {
           throw new Error(text_of(get(error, "message"), JSON.stringify(error)));
         }
-        version = method === "initialize" ? text_of(get(get(msg, "result"), "protocolVersion"), VERSION) : version;
+        version = method === "initialize" ? text_of(get(get(msg, "result"), "protocolVersion"), MCP_VERSION) : version;
         return get(msg, "result");
       } catch (err) {
         if (err_why(err).startsWith("sent a message over")) {
