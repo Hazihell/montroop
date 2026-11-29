@@ -1,7 +1,6 @@
 // "[Tag name] body" from a job, timer, subagent, approval or script, "[name]" from
-// another agent (or, stored before, an in-chat subagent's report or a work
-// session's message): the sender is read back from the text, so a message
-// stored before reads the same
+// another agent: the sender is read back from the text, so a message stored
+// before reads the same
 
 // one to deliver: its id makes it taken once; agent: whose chat it goes to
 export type Wake = { id: string; agent: string; text: string };
@@ -19,7 +18,7 @@ export function wake_text(kind: Kind, name: string, body: string): string {
   return "[" + tag + name + "]" + (kind === "timer" ? "\n" : " ") + body;
 }
 
-// who: what the brackets hold; kind: null for a subagent's or an agent's
+// who: what the brackets hold; kind: null for an agent's
 export function wake_read(text: string): { kind: Tagged | null; who: string; text: string } | null {
   const m = READ.exec(text);
   if (m === null) {

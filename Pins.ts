@@ -58,7 +58,7 @@ function today(now = new Date()): string {
 export function read(): Pin[] {
   try {
     const all = JSON.parse(fs.readFileSync(FILE, "utf8") || "[]") as unknown;
-    return Array.isArray(all) ? (all as Pin[]).map((pin) => ({ ...pin, mons: pin.mons ?? null })) : [];
+    return Array.isArray(all) ? (all as Pin[]) : [];
   } catch {
     return [];
   }

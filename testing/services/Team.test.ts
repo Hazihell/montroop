@@ -15,7 +15,7 @@ test("a look saved before stays through an edit of another field, though the app
   expect(Team.edit(a, { about: "Still first." })).toMatchObject({ about: "Still first.", picture: old });
 });
 
-test("an agent sets its own name, look, prompt, model, effort, Leader mode and submons, but not what only the owner changes", () => {
+test("an agent sets its own name, look, prompt, model, effort and Leader mode, but not what only the owner changes", () => {
   expect(Team.mine_refused({ name: "Nova", about: "x", picture: "head-01", prompt: "p", model: "m", effort: "e", leader: true, lines: 3 }, false)).toBeNull();
   expect(Team.mine_refused({ manage: true }, false)).toBe("Manage mons, which gives power over the other mons, is the user's to turn on or off, in your settings in the app. Nothing was changed.");
   expect(Team.mine_refused({ claude: "work", name: "Nova" }, false)).toBe("Your Claude account is the user's to pick, in your settings in the app. Nothing was changed.");

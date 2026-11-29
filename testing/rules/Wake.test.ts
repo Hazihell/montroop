@@ -7,8 +7,7 @@ test("a wake names its sender in brackets: a tag and name, a timer's text on the
   expect(wake_text("agent", "Ops", "Deployed.")).toBe("[Ops] Deployed.");
 });
 
-test("a wake read back gives its kind, sender and text; an agent's, or one stored from an older kind of subagent, has no kind", () => {
-  expect(wake_read("[Session fix] done: ok\n")).toEqual({ kind: null, who: "Session fix", text: "done: ok" });
+test("a wake read back gives its kind, sender and text; an agent's has no kind", () => {
   expect(wake_read("[Subagent scout] failed: no model")).toEqual({ kind: "subagent", who: "Subagent scout", text: "failed: no model" });
   expect(wake_read("[scout]\nFound it.")).toEqual({ kind: null, who: "scout", text: "Found it." });
   expect(wake_read("no brackets")).toBeNull();

@@ -28,13 +28,11 @@ up fake.log "fake up"
 
 if [ ! -f ~/.montroop/config.json ]; then
   mkdir -p ~/.montroop/claude-sub
-  echo '{ "owner": "tester@example.com", "vendors": "claude-sub,claude-api,openai-sub,openai-api", "pick": "claude-sub:sonnet-5.5:low:slow", "compactor": "claude-sub:haiku-5.5:low:slow", "agents": "claude-sub:sonnet-5.5:low:slow" }' > ~/.montroop/config.json
+  echo '{ "vendors": "claude-sub,claude-api,openai-sub,openai-api", "pick": "claude-sub:sonnet-5.5:low:slow", "compactor": "claude-sub:haiku-5.5:low:slow" }' > ~/.montroop/config.json
   echo '{ "anthropic": "sk-ant-api03-rig-fake-key", "openai": "sk-proj-rig-fake-key" }' > ~/.montroop/keys.json
   echo '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-rig-fake","refreshToken":"sk-ant-ort01-rig-fake","expiresAt":4102444800000,"scopes":["user:inference","user:profile","user:sessions:claude_code","user:mcp_servers"],"subscriptionType":"max"}}' > ~/.montroop/claude-sub/.credentials.json
   troop serve chatgpt login > $R/logs/chatgpt-login.log
 fi
-# a rig signed in before the claude.ai connectors' scope was
-sed -i 's/"user:sessions:claude_code"\]/"user:sessions:claude_code","user:mcp_servers"]/' ~/.montroop/claude-sub/.credentials.json 2> /dev/null || true
 
 setsid troop serve 8788 > $R/logs/serve.log 2>&1 &
 up serve.log "^troop: serving"

@@ -132,11 +132,6 @@ test("an agent deleted leaves its pins: one held for it alone goes, one it share
   expect(Pins.read().map((p) => [p.text, p.mons])).toEqual([["Deals and Mail.", [mail]]]);
 });
 
-test("a pin saved before pins had a scope holds for the whole team", () => {
-  fs.writeFileSync(DIR + "/pins.json", JSON.stringify([{ id: 4, text: "Old pin.", from: null, until: null, made: "2026-01-01", used: "2026-01-01" }]));
-  expect(texts(mail, true)).toContain("Pinned for the whole team:\n4|Old pin.");
-});
-
 test("a subagent with no pins gets no pins block; the lead agent is told there are none yet", () => {
   expect(texts(lead, false)).toBe("");
   expect(texts(lead, true)).toContain("Pinned for the whole team:\n(None yet.)\nPinned for you:\n(None yet.)");
