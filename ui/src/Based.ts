@@ -2,7 +2,7 @@
 // the client's imports
 
 // the home screen, the agent list; every other one sits on top of it
-export const TOP = /^\/(team)?$/;
+export const TOP = /^\/$/;
 
 // opened straight on a chat (a notification's tap, a link), the list sits
 // under it, so back lands there instead of leaving the app; once per tab

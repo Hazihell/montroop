@@ -22,7 +22,7 @@ const SW         = file_path(UI["/sw.js"]);
 const WEB: Record<string, string> = { ...UI, "/": PAGE };
 
 // the app's own places, each the page; an agent's are AGENT_PAGE's
-for (const place of ["/settings", "/tree", "/new", "/running", "/memory", "/team"]) {
+for (const place of ["/settings", "/new"]) {
   WEB[place] = PAGE;
 }
 
@@ -125,7 +125,7 @@ export function file(pathname: string, req: Request, opening: (agent: string | n
 function navigated(req: Request, first: string, opening: (agent: string | null) => string): Response {
   const url = new URL(req.url);
   const signed = Owner.is(req);
-  const id = /^\/a\/([a-z0-9]{1,16})/.exec(url.pathname)?.[1] ?? (url.pathname === "/tree" ? url.searchParams.get("a") : null);
+  const id = /^\/a\/([a-z0-9]{1,16})/.exec(url.pathname)?.[1] ?? null;
   const page = INDEX.replace("<html ", `<html data-first="${first}" data-signed="${signed ? "in" : "out"}" `);
   const made = signed ? page.replace("</body>", () => `<script type="application/json" id="opening">${opening(id)}</script>\n</body>`) : page;
   const headers = { "content-type": "text/html;charset=utf-8", "cache-control": "no-store", vary: "accept-encoding" };

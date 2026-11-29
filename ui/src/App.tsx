@@ -1,5 +1,5 @@
 import { SidebarSimpleIcon, XIcon } from "@phosphor-icons/react";
-import { createRootRoute, createRoute, createRouter, lazyRouteComponent, Outlet, redirect, useLocation, useMatches, useNavigate, useRouter } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, lazyRouteComponent, Outlet, useLocation, useMatches, useNavigate, useRouter } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Avatar, Face, look_of } from "./Avatar.tsx";
 import { Composer } from "./Composer.tsx";
@@ -327,16 +327,6 @@ function Chat({ agent }: { agent: string }): ReactNode {
   );
 }
 
-// the agent the owner had open last, for an old link with no agent in it
-const last = (): string => useMontroop.getState().agent;
-const own = (where: "running" | "memory" | "tree", hash?: string) => () => {
-  const agent = last();
-  if (agent === "") {
-    redirect({ to: "/", replace: true, throw: true });
-  }
-  redirect({ to: "/a/$agent/" + where, params: { agent }, hash, replace: true, throw: true });
-};
-
 const root     = createRootRoute({ component: Shell });
 const home     = createRoute({ getParentRoute: () => root, path: "/", component: Home });
 const chat     = createRoute({ getParentRoute: () => root, path: "/a/$agent", validateSearch: steps_of, component: () => <Chat agent={chat.useParams().agent} /> });
@@ -347,20 +337,9 @@ const running  = createRoute({ getParentRoute: () => root, path: "/a/$agent/runn
 const work     = createRoute({ getParentRoute: () => root, path: "/a/$agent/w/$id", component: () => <WorkPage key={work.useParams().id} agent={work.useParams().agent} id={work.useParams().id} /> });
 const memory   = createRoute({ getParentRoute: () => root, path: "/a/$agent/memory", component: () => <Memory agent={memory.useParams().agent} /> });
 const tree     = createRoute({ getParentRoute: () => root, path: "/a/$agent/tree", component: () => <Tree agent={tree.useParams().agent} /> });
-// where these were before they became each agent's own, and the list home
-const runningOld = createRoute({ getParentRoute: () => root, path: "/running", beforeLoad: own("running") });
-const memoryOld  = createRoute({ getParentRoute: () => root, path: "/memory", beforeLoad: own("memory") });
-const treeOld    = createRoute({ getParentRoute: () => root, path: "/tree", beforeLoad: ({ search, location }) => {
-  const a = (search as { a?: unknown }).a;
-  if (typeof a === "string" && a !== "") {
-    redirect({ to: "/a/$agent/tree", params: { agent: a }, hash: location.hash, replace: true, throw: true });
-  }
-  own("tree", location.hash)();
-} });
-const team     = createRoute({ getParentRoute: () => root, path: "/team", beforeLoad: () => redirect({ to: "/", replace: true, throw: true }) });
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: Settings });
 
-export const router = createRouter({ routeTree: root.addChildren([home, chat, fresh, edit, look, running, work, memory, tree, runningOld, memoryOld, treeOld, team, settings]), defaultViewTransition: TURNS && { types: turn } });
+export const router = createRouter({ routeTree: root.addChildren([home, chat, fresh, edit, look, running, work, memory, tree, settings]), defaultViewTransition: TURNS && { types: turn } });
 
 declare module "@tanstack/react-router" {
   interface Register {

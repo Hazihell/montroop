@@ -1,7 +1,7 @@
 const CACHE = "montroop-shell-{build}";
 // the files a page needs to open offline, as the server names this build's
 const SHELL = "{shell}".split(" ");
-const PAGES = ["/", "/settings", "/tree", "/new", "/running", "/memory", "/team"];
+const PAGES = ["/", "/settings", "/new"];
 // an agent's replies in its one notification, newest first (#178)
 const SHOWN = 5;
 
@@ -16,7 +16,7 @@ self.addEventListener("activate", (ev) => {
 self.addEventListener("fetch", (ev) => {
   const req = ev.request;
   const url = new URL(req.url);
-  const page = req.mode === "navigate" && (PAGES.includes(url.pathname) || /^\/a\/[a-z0-9]+(\/edit|\/look|\/running|\/memory|\/tree|\/s\/[A-Za-z]+)?$/.test(url.pathname));
+  const page = req.mode === "navigate" && (PAGES.includes(url.pathname) || /^\/a\/[a-z0-9]+(\/edit|\/look|\/running|\/memory|\/tree|\/w\/[0-9a-f]{8})?$/.test(url.pathname));
   if (req.method !== "GET" || url.origin !== location.origin || !(page || SHELL.includes(url.pathname))) {
     return;
   }
