@@ -13,8 +13,8 @@ import { wake_read } from "./Wake.ts";
 
 export type Part = [number, number];
 
-// pages: a message split in memory comes whole, under its first page's id
-//; echo: a tool call's result, logged in the call's message
+// pages: a message split in memory comes whole, under its first page's id;
+// echo: a tool call's result, logged in the call's message
 type Entry = { kind: Kind; text: string; echo?: string; date?: string; images?: string[]; of?: string; tool?: string; from?: string; pages?: number };
 
 export type Queued = { kind: Kind; text: string };

@@ -103,7 +103,7 @@ type Part = { lines: string[]; available: boolean; reasons: string[] };
 function installed(): string {
   try {
     const bin = ClaudeSub.bin();
-    return sh([bin, "--version"]).out || "? at " + bin;
+    return Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe", timeout: 10e3 }).stdout.toString().trim() || "? at " + bin;
   } catch (err) {
     return err_why(err);
   }

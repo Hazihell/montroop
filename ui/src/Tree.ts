@@ -41,7 +41,7 @@ export function tree_show(which: Which, agent: string): void {
   S.agent = agent;
   const was = S.want;
   S.want = which;
-  tabs(which);
+  levels(which);
   if (S.run !== null) {
     S.run.show(which);
     focus(which);
@@ -91,7 +91,7 @@ function focus(which: Which): void {
   $(which === "TREE" ? ".cols" : ".view").focus({ preventScroll: true });
 }
 
-function tabs(which: Which): void {
+function levels(which: Which): void {
   $(".prev").hidden = $(".next").hidden = which !== "TREE";
   $(".legend").textContent = "";
   $(".view").classList.toggle("on", which === "VIEW");
@@ -380,8 +380,8 @@ const press = (s: Card) => {
   shut();
   s.classList.contains("more") && grow(s);
 };
-// the point of the cards at the view's middle stays there when they change
-//, as high as the view was when they were drawn; where the middle
+// the point of the cards at the view's middle stays there when they change,
+// as high as the view was when they were drawn; where the middle
 // can't hold, the view is kept within the level, and the next change keeps
 // that point, not the one the view then has, while the view stays put: a
 // way there and back ends where it began
