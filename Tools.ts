@@ -244,7 +244,7 @@ export namespace Tools {
     return tools.url + who;
   }
 
-  // id, dir: the agent whose store the chat's media are in (#169)
+  // id, dir: the agent whose store the chat's media are in
   export function devices(tools: Tools, id: string, dir: string): Block {
     const work  = (d: Device) => [...d.terms.values()][0]?.work;
     const temp  = (d: Device) => [...d.terms.values()][0]?.scratch ?? work(d);
@@ -334,7 +334,7 @@ export namespace Tools {
   }
 
   // prefix: what the caller puts before each tool's name for the model,
-  // in the same NAME_MOST characters (#190)
+  // in the same NAME_MOST characters
   export async function answer(tools: Tools, who: string, method: string, params: Record<string, unknown>, signal: AbortSignal, id: string, prefix = ""): Promise<object | null> {
     switch (method) {
       case "initialize": {
@@ -342,7 +342,7 @@ export namespace Tools {
         return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "montroop", version: "1" } };
       }
       // notes only for a caller that puts them in the model's request
-      // (Agent.notes), heard only then: Claude Code drops them (#190)
+      // (Agent.notes), heard only then: Claude Code drops them
       case "tools/list": {
         const got = await listing(tools, who, prefix, params.notes === true);
         got.count();

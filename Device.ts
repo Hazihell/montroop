@@ -188,8 +188,8 @@ async function host_one(file: string, shown: string, url: string, token: string,
   try {
     const res = await fetch(url + encodeURIComponent(path.basename(file)), { method: "POST", headers: Client.auth(token), body: Bun.file(file), signal });
     const out: unknown = await res.json().catch(() => null);
-    if (typeof out === "object" && out !== null && "name" in out && typeof out.name === "string") {
-      return { url: "url" in out && typeof out.url === "string" ? out.url : "/media/" + out.name };
+    if (typeof out === "object" && out !== null && "url" in out && typeof out.url === "string") {
+      return { url: out.url };
     }
     return { error: typeof out === "object" && out !== null && "error" in out && typeof out.error === "string" ? out.error : "HTTP " + res.status };
   } catch (err) {

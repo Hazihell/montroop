@@ -33,7 +33,7 @@ type Told = {
   lefts : Map<string, string>;
 };
 
-// turns: how many running turns hold it (#142)
+// turns: how many running turns hold it
 type Kept = {
   conf  : config.McpServer;
   calls : number;
@@ -50,7 +50,7 @@ export type Servers = { all: Map<string, Server>; note: (text: string) => void; 
 export type Held = Servers["all"];
 
 // a tool's name, as the model sees it, is at most this long at every
-// vendor Montroop talks to, tested 16 Nov 2026 (#190)
+// vendor Montroop talks to, tested 16 Nov 2026
 export const NAME_MOST = 128;
 
 const START_MS = 60e3;

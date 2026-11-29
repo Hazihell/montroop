@@ -385,7 +385,7 @@ export namespace ClaudeSub {
             return {};
           }
           // Claude Code passes on no note of its tools' list: Montroop gives them
-          // in the first message (#190)
+          // in the first message
           const notes = ask.server === "" ? [] : await Agent.notes(ClaudeSub.url(ask.server), signal);
           await ClaudeSub.first_message(code, ask, notes);
         } else {

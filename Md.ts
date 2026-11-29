@@ -637,7 +637,7 @@ function hunk_parse(lines: string[], j: number, h: RegExpExecArray): [Line[] | n
 
 // the texts parsed last: one that goes on from one of them, a reply being
 // written, is parsed again only from its last block that starts on a whole
-// line, the blocks before it as they were, the same objects (#192). A text
+// line, the blocks before it as they were, the same objects. A text
 // with link definitions, which any later line may add to, is parsed whole
 type Parsed = { src: string; said: boolean; blocks: Block[]; starts: number[]; whole: number };
 const PARSED: Parsed[] = [];

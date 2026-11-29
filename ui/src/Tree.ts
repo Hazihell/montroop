@@ -381,7 +381,7 @@ const press = (s: Card) => {
   s.classList.contains("more") && grow(s);
 };
 // the point of the cards at the view's middle stays there when they change
-// (#194), as high as the view was when they were drawn; where the middle
+//, as high as the view was when they were drawn; where the middle
 // can't hold, the view is kept within the level, and the next change keeps
 // that point, not the one the view then has, while the view stays put: a
 // way there and back ends where it began

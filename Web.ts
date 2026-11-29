@@ -121,7 +121,6 @@ export function file(pathname: string, req: Request, opening: (agent: string | n
 
 // a page the browser opens itself, not one the service worker keeps,
 // says whether it is signed in, and brings its chat's first messages
-// (#185)
 function navigated(req: Request, first: string, opening: (agent: string | null) => string): Response {
   const url = new URL(req.url);
   const signed = Owner.is(req);

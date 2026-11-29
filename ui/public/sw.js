@@ -2,7 +2,7 @@ const CACHE = "montroop-shell-{build}";
 // the files a page needs to open offline, as the server names this build's
 const SHELL = "{shell}".split(" ");
 const PAGES = ["/", "/settings", "/new"];
-// an agent's replies in its one notification, newest first (#178)
+// an agent's replies in its one notification, newest first
 const SHOWN = 5;
 
 self.addEventListener("install", (ev) => {
@@ -23,8 +23,8 @@ self.addEventListener("fetch", (ev) => {
   ev.respondWith(kept(req, page ? "/" : url.pathname));
 });
 
-// a page or shell file comes from the cache at once, as it is this build's
-// (#185): a new build is a new worker, which caches its own; one the cache
+// a page or shell file comes from the cache at once, as it is this build's:
+// a new build is a new worker, which caches its own; one the cache
 // lacks comes from the network, and is kept
 async function kept(req, key) {
   const cache = await caches.open(CACHE);
@@ -40,7 +40,7 @@ async function kept(req, key) {
 }
 
 // a reply of an agent: its name and chat; no picture, which Android would
-// show on the right, not where a messaging app has it (#152), but Montroop's mark
+// show on the right, not where a messaging app has it, but Montroop's mark
 // in the status bar
 self.addEventListener("push", (ev) => {
   let msg = {};
@@ -50,7 +50,7 @@ self.addEventListener("push", (ev) => {
   ev.waitUntil(notify(msg));
 });
 
-// every push shows: the server pushes none for a chat in view (#178).
+// every push shows: the server pushes none for a chat in view.
 // Pushes show one after another, each after the one before, failed or not:
 // one that read an agent's notification while another was shown lost the
 // other's line, even of another agent's
@@ -72,7 +72,6 @@ async function show(msg) {
 }
 
 // the push service renewed the subscription: the server gets the new one
-// (#152)
 self.addEventListener("pushsubscriptionchange", (ev) => {
   ev.waitUntil((async () => {
     const options = ev.oldSubscription?.options;

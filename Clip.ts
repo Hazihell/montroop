@@ -38,14 +38,14 @@ export function clip_end(str: string, at: number): number {
   return nl >= at ? nl + 1 : at + CAP - (low ? 1 : 0);
 }
 
-// a message's pages in memory, each its own line there (#151): a long
+// a message's pages in memory, each its own line there: a long
 // text's detail goes beyond one line. Tool output, mostly files and logs
 // still on disk, is split only past a page as shown (CAP), so a whole
 // page and its trailer stay one
 const SPLIT = 4000;
 const SPLIT_ECHO = CAP + 1000;
 
-// result: a tool call's message holds its result too (#188), after the
+// result: a tool call's message holds its result too, after the
 // newline at result: the call splits as any message, the result as tool
 // output, the call's last page and the result's first one a page together
 export function text_pages(text: string, kind: string, result?: number): string[] {

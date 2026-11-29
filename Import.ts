@@ -2,7 +2,7 @@ import type { Kind } from "./AskAI.ts";
 import { stream_lines, text_pages } from "./Clip.ts";
 import { get, list, text_of } from "./Json.ts";
 
-// result: a tool call's message holds its result too (#188), dated as its
+// result: a tool call's message holds its result too, dated as its
 // result, as a chat logs it; call: when the call was made
 type Msg = { kind: Kind; text: string; date: string; result?: number; call?: string };
 

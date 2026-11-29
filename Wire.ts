@@ -44,7 +44,7 @@ export type Kit = Spec & { device: string | null };
 
 // Montroop's one MCP server in Claude Code, the server's (ClaudeSub) and a
 // holder's (Code), which names each of its tools for the model
-// mcp__montroop__<name> (#190)
+// mcp__montroop__<name>
 export const MCP = "montroop";
 export const HELD = "mcp__" + MCP + "__";
 

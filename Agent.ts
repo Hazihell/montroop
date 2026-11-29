@@ -264,7 +264,7 @@ export namespace Agent {
   }
 
   // a step's call and result with no id, a web search's and the sources
-  // its answer cites, pair by order (#188): a call with none takes the next
+  // its answer cites, pair by order: a call with none takes the next
   // result with none; one with no such call goes in the step's last web
   // result before it
   export function paired(entries: Entry[]): Entry[] {
@@ -523,7 +523,7 @@ export namespace Agent {
   }
 
   // the tools' notes are for this request: Montroop counts them heard as it
-  // gives them (#190)
+  // gives them
   export async function server(run: Doing): Promise<{ tools: Tool[]; notes: string[] }> {
     if (!run.ask.server) {
       return { tools: [], notes: [] };

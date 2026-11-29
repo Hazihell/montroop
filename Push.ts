@@ -87,7 +87,7 @@ export namespace Push {
     return text.replace(/\s+/g, " ").slice(0, GIST);
   }
 
-  // a line for each push, whether it went (#152), with no more of the
+  // a line for each push, whether it went, with no more of the
   // endpoint than its host
   export function browsers(db: Database, text: string, who: Who): void {
     const subs = db.query("select endpoint, p256dh, auth from web_pushes").all() as Sub[];
@@ -100,7 +100,7 @@ export namespace Push {
     }
   }
 
-  // tried once more when the push service was busy or didn't answer (#178)
+  // tried once more when the push service was busy or didn't answer
   export async function deliver(db: Database, sub: Sub, body: string, title: string, first: boolean): Promise<void> {
     const host = new URL(sub.endpoint).host;
     const at = Date.now();

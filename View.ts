@@ -14,7 +14,7 @@ import { wake_read } from "./Wake.ts";
 export type Part = [number, number];
 
 // pages: a message split in memory comes whole, under its first page's id
-// (#151); echo: a tool call's result, logged in the call's message (#188)
+//; echo: a tool call's result, logged in the call's message
 type Entry = { kind: Kind; text: string; echo?: string; date?: string; images?: string[]; of?: string; tool?: string; from?: string; pages?: number };
 
 export type Queued = { kind: Kind; text: string };
@@ -91,7 +91,7 @@ const PACE = 1e-4;
 
 export const OPENING = 1;
 
-// Leader mode's lines per agent: the default, the most (#168)
+// Leader mode's lines per agent: the default, the most
 export const LINES = 6;
 export const LINES_MOST = 30;
 
@@ -142,7 +142,7 @@ export type Talk = { from: number; used: number; tokens: number; window: number;
 export type Plug = { name: string; on: boolean };
 
 // a shell call's command that outlasted its call and still runs on its
-// device, as job id (#198)
+// device, as job id
 export type BgJob = { device: string; id: string };
 
 // its call's result says so (Machine.ts)
@@ -156,7 +156,7 @@ type Chat = { [K in (typeof CHAT)[number]]: View[K] };
 // agent: the agent whose chat is wanted; on: whose chat the server sends
 // the link now, as its last state said ("" before its first); greeted: all
 // the link sends first on it has come, the chat's live part last; held: whose
-// chat the view holds, "" for none yet, kept over a reconnect (#114); kept:
+// chat the view holds, "" for none yet, kept over a reconnect; kept:
 // the one it held before the last switch, shown again on a switch back
 type View = State & {
   agent : string;
@@ -254,7 +254,7 @@ export type Row =
   | { $: "Cap"; text: string; think?: true; wait?: true }
   | { $: "Ask"; ask: Asked; call: Call.Call }
 
-// a tool call while it's written, then while it runs (#129)
+// a tool call while it's written, then while it runs
 type Phase = "typing" | "running";
 
 export type Knob = { text: string; move: Move; hint: string; choices: Choice[] };
@@ -410,7 +410,7 @@ export function view_new(agent: string): View {
 }
 
 // to another agent's chat: what the view holds of the one before goes at
-// once (#178), kept for a switch back, and the server is asked for it: by
+// once, kept for a switch back, and the server is asked for it: by
 // a link that's up; a link on its way up opens again for it, and one down
 // opens for it when it next tries
 export function view_switch(v: View, agent: string): Client[] {
@@ -446,7 +446,7 @@ function view_chat(v: View): void {
 
 const OWN = ["team", "ack", "error", "note", "jobs", "job"];
 
-// a state says whose chat the server sends the link from now on (#178):
+// a state says whose chat the server sends the link from now on:
 // what comes after it is the wanted chat's only when it is the wanted
 // agent's. A link opens for the wanted chat: its first state is another's
 // only when the server had no such agent (one deleted) and gave its own pick
@@ -538,7 +538,7 @@ function view_heard(v: View, msg: Server): Client[] {
 
 // a copy of the chat the view holds, as the messages a link sends for it,
 // its parts from the one at from on, the entry before them, and what
-// streams in (#185)
+// streams in
 export function view_copy(v: View, from: number): Server[] {
   const parts = v.parts.filter(([id, n]) => id + n > from);
   const nodes: Record<string, Node> = {};
@@ -562,8 +562,8 @@ export function view_copy(v: View, from: number): Server[] {
 }
 
 // a copy of the wanted chat, or a page's first messages, while the view
-// holds none of it: held as a link's chat is over a reconnect (#114), so
-// the link's own replaces it in place (#185)
+// holds none of it: held as a link's chat is over a reconnect, so
+// the link's own replaces it in place
 export function view_adopt(v: View, copy: Server[]): void {
   const made = view_new(v.agent);
   copy.forEach((msg) => view_hear(made, msg));
@@ -646,7 +646,7 @@ export function view_body(v: View): Row[] {
   return backgrounded(v.busy ? running(rows, v.turn) : rows, v.bg);
 }
 
-// each tool call and its result are one line that opens in place (#121);
+// each tool call and its result are one line that opens in place;
 // a result whose call is in a fold is one line of its own
 function view_lines(rows: Row[]): Row[] {
   const paired = new Set<string>();
@@ -676,12 +676,12 @@ function view_rows(v: View, parts: Part[]): Row[][] {
   return parts.map(([id, n]) => part_rows(v, id, n, v.turn, drawn));
 }
 
-// a busy agent looks busy (#129): waiting for its model, writing, thinking,
+// a busy agent looks busy: waiting for its model, writing, thinking,
 // writing a tool call, waiting for its result
 const WAITING: Row = { $: "Cap", text: "", wait: true };
 const THINKING: Row = { $: "Cap", text: "Thinking", think: true };
 
-// thinking starts with no text yet (#154): "Thinking" until its text comes,
+// thinking starts with no text yet: "Thinking" until its text comes,
 // nothing once the model goes on without any
 function thinks(live: Live[], k: number): boolean {
   return live[k].kind === "mind" && (live[k].text !== "" || k === live.length - 1);
@@ -704,7 +704,7 @@ function running(rows: Row[], from: number): Row[] {
 }
 
 // a shell call whose command still runs in the background runs too, the
-// agent busy or not (#198)
+// agent busy or not
 function backgrounded(rows: Row[], bg: BgJob[]): Row[] {
   if (bg.length === 0) {
     return rows;
@@ -718,7 +718,7 @@ function backgrounded(rows: Row[], bg: BgJob[]): Row[] {
   });
 }
 
-// hidden thinking that just ended (#163) stays "Thinking" until what the
+// hidden thinking that just ended stays "Thinking" until what the
 // model goes on with comes
 function thought_last(v: View): boolean {
   const last = v.parts.at(-1);
@@ -857,14 +857,14 @@ function view_entry(v: View, msg: Server & { $: "entry" }): void {
 // offline shows only once this long has gone, or a reconnect has failed
 export const GRACE = 3000;
 const BACKOFF = 30000;
-// just after the page comes back in view (#159), while the phone's network
+// just after the page comes back in view, while the phone's network
 // may still be coming back: a link that doesn't open in OPEN_WAIT is tried
 // again, every RETRY
 const WOKE = 30000;
 const OPEN_WAIT = 3000;
 
 // a link that answered is no offline one, however long the chat it sends
-// takes to come (#178); just after a wake, a phone's first tries may fail
+// takes to come; just after a wake, a phone's first tries may fail
 // while its network comes back, so only the time counts then
 export function view_offline(v: View): boolean {
   return v.on === "" && (Date.now() - v.down >= GRACE || (v.tries > 1 && !woken(v)));
@@ -973,7 +973,7 @@ export function link_open(v: View, link: Link): void {
     }
   }
   // a link not yet up, opened for a chat no longer wanted, opens again for
-  // the wanted one rather than be sent all of the other first (#178)
+  // the wanted one rather than be sent all of the other first
   function reopen(): void {
     if (v.ws === ws && !v.up) {
       shut();
@@ -1035,11 +1035,10 @@ export async function post(url: string, body: object, auth: Record<string, strin
   return { ...(rec(out) ? out : {}), ok: res?.ok === true, status: res?.status ?? 0 };
 }
 
-// one message is shown as itself, never as a fold of one (#120), a team
-// copy from before 41 as its line; two and more are a fold till opened,
-// which shows its two halves
+// one message is shown as itself, never as a fold of one; two and more
+// are a fold till opened, which shows its two halves
 // a message split in memory shows whole, once, at the first of its pages
-// shown whole (drawn: those shown so far); a fold counts messages (#151)
+// shown whole (drawn: those shown so far); a fold counts messages
 function part_rows(v: View, id: number, n: number, t: number, drawn: Set<number>): Row[] {
   const key   = id + "+" + n;
   const at    = n === 1 ? v.firsts.get(id) ?? id : id;

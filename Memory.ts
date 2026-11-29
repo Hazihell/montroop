@@ -18,7 +18,7 @@ type Root = Msg & { i: number; size: number; date: string };
 export type Msg = { kind: Kind; text: string; date?: string; images?: string[]; imported?: boolean; line?: string; more?: boolean; page?: boolean; act?: string; from?: string; held?: string } & Pair;
 
 // result: a tool call's message holds its result too, after the newline
-// at result in its whole text (#188)
+// at result in its whole text
 export type Pair = { of?: string; tool?: string; result?: number };
 
 type Part = { l: number; i: number };
@@ -56,7 +56,7 @@ type Logs = {
   ends   : Record<Stream, End>;
 };
 
-// leader: each turn sees lines of the other agents' memories, this many (#168)
+// leader: each turn sees lines of the other agents' memories, this many
 type Chosen = {
   pick   : object | null;
   goal   : string | null;
@@ -363,7 +363,7 @@ export namespace Memory {
     return who + ": " + root.text + pics.join("");
   }
 
-  // a call's message as its call, and its result when it holds one (#188)
+  // a call's message as its call, and its result when it holds one
   export function call_of(m: { text: string; result?: number }): { text: string; echo?: string } {
     return m.result === undefined ? { text: m.text } : { text: m.text.slice(0, m.result), echo: m.text.slice(m.result + 1) };
   }
@@ -505,7 +505,7 @@ export namespace Memory {
     return STORED.test(name) && fs.existsSync(file) ? file : Memory.image_file(mem, name);
   }
 
-  // another agent's stored file, kept in this one's store too (#169)
+  // another agent's stored file, kept in this one's store too
   export function media_keep(mem: Memory, file: string, name: string): void {
     const to = mem.dir + MEDIA_DIR + name;
     if (!fs.existsSync(to)) {
@@ -582,7 +582,7 @@ export namespace Memory {
   }
 
   // a later page of a split message is summarized before the ones before
-  // it are in view: it says whose part it is and how that one begins (#151)
+  // it are in view: it says whose part it is and how that one begins
   export function part_of(mem: Memory, i: number): string {
     const [a, b] = Memory.pages_of(mem, i);
     if (a === i) {
@@ -1008,7 +1008,7 @@ export namespace Memory {
   // the newest n lines of a memory, oldest first: walking back from its
   // newest message, each the biggest line made that ends where the one
   // after it begins, at most a level above that one; a message with no
-  // line yet is its start (#168)
+  // line yet is its start
   export function tail(mem: Memory, n: number): string[] {
     const out: string[] = [];
     for (let [end, l] = [mem.count, -1]; out.length < n && end > 0; ) {

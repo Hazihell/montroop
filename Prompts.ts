@@ -38,7 +38,7 @@ import YOU from "./prompts/you.md" with { type: "text" };
 // the fixed prompts, each read from its file in config.SHARE, which the
 // installer writes again each time, else the copy built in: the base of
 // every agent's system prompt (prompt), the compaction prompt, every
-// summary's and nothing else (compact; after upstream #37 by @tinqr: with
+// summary's and nothing else (compact: with
 // one prompt for both, a turn sometimes came back a summary), the parts
 // the system prompt is laid out with, an agent's default prompt, the goal
 // check's, and the fixed text of each turn's and each compaction's request

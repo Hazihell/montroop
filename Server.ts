@@ -53,7 +53,7 @@ import hello_md from "./prompts/hello.md" with { type: "text" };
 // agent: the chat a browser shows, by its agent's id; joined: when it linked
 type Sock = ServerWebSocket<{ who: string; tab: string; wire: string | null; host: string | null; work: string; scratch: string | null; shell: string | null; device: string | null; seen: Set<string>; active: number; agent: string; joined: number }>;
 
-// where a chat's messages go: a link, or a page being made (#185)
+// where a chat's messages go: a link, or a page being made
 type To = { data: { seen: Set<string> }; send: (text: string, compress?: boolean) => unknown };
 
 type Body = { fh: fs.promises.FileHandle; size: number };
@@ -433,7 +433,7 @@ export namespace Chat {
   }
 
   // Leader mode's block: the newest lines of every other active agent's
-  // memory, made as a turn begins, so each of its calls sends the same (#168)
+  // memory, made as a turn begins, so each of its calls sends the same
   export function leader(chat: Chat): string | null {
     if (!chat.mem.leader) {
       return null;
@@ -710,7 +710,7 @@ export namespace Chat {
 
   // a message that comes while calls written before it have no result
   // yet waits till each is logged with its result, so a call and its result
-  // take the call's place (#188); live: what the chat shows of it meanwhile
+  // take the call's place; live: what the chat shows of it meanwhile
   export function behind(chat: Chat, step: () => void, live: Live | null = null): void {
     const run = chat.main;
     const before = [...run.calls].filter(([, call]) => !call.logged).map(([of]) => of);
@@ -725,7 +725,7 @@ export namespace Chat {
   }
 
   // sent: a message the run takes from its queue, shown queued till answered (Run.sent)
-  // a result is logged in its call's message (#188)
+  // a result is logged in its call's message
   export function push(chat: Chat, kind: Kind, text: string, images: string[] = [], more = false, act?: string, pair: Pair & { from?: string } = {}, sent = false): Msg {
     const run = chat.main;
     const call = kind === "echo" && pair.of !== undefined ? run.calls.get(pair.of) : undefined;
@@ -740,7 +740,7 @@ export namespace Chat {
   }
 
   // a zoom's line is the call as the chat shows it: its result is what
-  // the memory holds already (#188)
+  // the memory holds already
   export function line_of(text: string): string | undefined {
     const call = call_parse(text);
     return call.name === "zoom" ? "tool: " + call_text(call) : undefined;
@@ -971,7 +971,6 @@ export namespace Chat {
   }
 
   // the model is asked again once each call of its answer has its result
-  // (#193)
   export function asks(chat: Chat, ev: Event): void {
     const asked = ev.$ === "Entry" && ev.kind === "echo" && ev.of !== undefined && [...chat.main.calls.values()].every((call) => call.answered);
     if (asked !== chat.asked) {
@@ -1041,7 +1040,7 @@ export namespace Chat {
 
   // a push for a reply that counts as unread, in a turn the user, a timer
   // or a job started here, or that came back here from other agents: as
-  // the call that wrote it ends (#152); at the turn's end, a note it ended
+  // the call that wrote it ends; at the turn's end, a note it ended
   // in (no reply); a usage limit as the chat parks on it (Chat.park)
   export function phone(chat: Chat, done: boolean): void {
     const told = chat.told;
@@ -1479,7 +1478,7 @@ export namespace Chat {
   }
 
   // a page's first messages, as its link would be sent them, so it draws
-  // its chat before the link is up (#185); \u003c for <, which could end
+  // its chat before the link is up; \u003c for <, which could end
   // the script element they are in
   export function opening(chat: Chat): string {
     const texts: string[] = [];
@@ -1755,7 +1754,7 @@ export namespace Chat {
   }
 
   // a page of a message split in memory goes as the whole message, under
-  // its first page's id, with how many pages it has (#151)
+  // its first page's id, with how many pages it has
   export function teach(chat: Chat, sock: To, parts: Part[]): void {
     for (const [id, n] of parts.filter(([id, n]) => !sock.data.seen.has(id + "+" + n))) {
       sock.data.seen.add(id + "+" + n);
@@ -1848,8 +1847,8 @@ export namespace Main {
 
   // /media/<agent>/<name> and /image/<agent>/<name>: a file in that agent's
   // store, else in any agent's (that agent deleted, or the file is with the
-  // agent whose memory has the link, #174), as a name is its file's hash;
-  // without the agent (links from before 41): in any agent's (#169)
+  // agent whose memory has the link), as a name is its file's hash; without
+  // the agent (a link an early chat holds): in any agent's
   export function stored(url: string): string | null {
     const m = /^\/(media|image)\/(?:([a-z0-9]{1,16})\/)?([^/]+)$/.exec(url);
     if (m === null) {
@@ -1959,7 +1958,7 @@ export namespace Main {
       sock.data.active = 0;
       return Chat.send(sock, { $: "ack", id: text_of(msg.id) });
     }
-    // the link may have left the chat an act was made in since (#178); what
+    // the link may have left the chat an act was made in since; what
     // the link would be sent of a chat, only its own
     const id = typeof msg.agent === "string" ? msg.agent : sock.data.agent;
     const chat = Main.chats.get(id);
@@ -1993,7 +1992,7 @@ export namespace Main {
     return { agent };
   }
 
-  // Leader mode as a form sent it, what it didn't send as it was (#168)
+  // Leader mode as a form sent it, what it didn't send as it was
   export function knobs(x: unknown, now: { leader: boolean; lines: number }): { leader: boolean; lines: number } | string {
     const [on, given] = [get(x, "leader"), get(x, "lines")];
     const leader = on === undefined ? now.leader : on === true || on === "on";
@@ -2231,7 +2230,7 @@ export namespace Main {
           return refused;
         }
         const msg = { ...Object.fromEntries(new URL(req.url).searchParams), req };
-        // not another agent's chat for one that is gone (#178)
+        // not another agent's chat for one that is gone
         const asked = new URL(req.url).searchParams.get("agent");
         if (asked !== null && asked !== chat.id) {
           return Response.json({ error: "No agent " + asked + "." }, { status: 404 });
@@ -2270,7 +2269,7 @@ export namespace Main {
         if (req.method !== "POST" || req.body === null) {
           return new Response("a file is posted", { status: 405 });
         }
-        // a device's upload names the agent it is for (#169)
+        // a device's upload names the agent it is for
         const q = new URL(req.url).searchParams;
         const who = q.get("who");
         const to = (who === null ? undefined : Main.chats.get(who)) ?? chat;
@@ -2445,7 +2444,7 @@ export namespace Main {
           return;
         }
         // a call cut by the restart is logged, with no result, and what
-        // waited for it after it (#188)
+        // waited for it after it
         try {
           Chat.flush(chat);
           chat.main.later.splice(0).forEach((l) => l.step());
