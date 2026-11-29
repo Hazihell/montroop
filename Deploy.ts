@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 import * as config from "./Config.ts";
+import { ClaudeSub } from "./ClaudeSub.ts";
 import { err_why } from "./Err.ts";
 import { gate_turns, smoke } from "./Probe.ts";
 import { get, text_of } from "./Json.ts";
@@ -97,6 +98,17 @@ async function text(url: string): Promise<string> {
 
 type Part = { lines: string[]; available: boolean; reasons: string[] };
 
+// the version of the Claude Code claude-sub runs here, which updates apart
+// from the SDK
+function installed(): string {
+  try {
+    const bin = ClaudeSub.bin();
+    return sh([bin, "--version"]).out || "? at " + bin;
+  } catch (err) {
+    return err_why(err);
+  }
+}
+
 async function surface(version: string): Promise<Surface> {
   const dir = UPDATES + "/sdk/" + version;
   if (!fs.existsSync(dir + "/package/package.json")) {
@@ -155,10 +167,10 @@ async function sdk_lines(src: string, base: string, target: string | undefined, 
   }
   const [from, next] = [await surface(pinned), await surface(to)];
   const behind = Object.keys(get(meta, "versions") ?? {}).filter((v) => compare(v, pinned) > 0 && compare(v, to) <= 0).length;
-  const out = ["  pinned " + pinned + " (Claude Code " + from.code + "), " + to + " is " + behind + " releases on (Claude Code " + next.code + ")"];
+  const out = ["  pinned " + pinned + " (made for Claude Code " + from.code + "), " + to + " is " + behind + " releases on (made for Claude Code " + next.code + "); claude-sub runs the Claude Code on this computer: " + installed()];
   const added = next.tools.filter((t) => !from.tools.includes(t));
   const gone = from.tools.filter((t) => !next.tools.includes(t));
-  out.push("  built-in tools we deny: " + (added.length + gone.length === 0 ? "same " + next.tools.length : (added.length > 0 ? "new " + added.join(", ") + " (denied from the start: ClaudeSub denies every built-in but WebSearch)" : "") + (gone.length > 0 ? " gone " + gone.join(", ") : "")));
+  out.push("  built-in tools we deny: " + (added.length + gone.length === 0 ? "same " + next.tools.length : (added.length > 0 ? "new " + added.join(", ") + " (denied from the start: ClaudeSub denies every built-in but WebSearch and ToolSearch)" : "") + (gone.length > 0 ? " gone " + gone.join(", ") : "")));
   out.push("  system prompt boundary: " + (from.boundary === next.boundary ? "same" : "CHANGED " + from.boundary + " -> " + next.boundary));
   const [sdk, code] = await Promise.all([text(CHANGELOGS.sdk), text(CHANGELOGS.code)]);
   const watch = relied_on(src, base);
