@@ -274,15 +274,10 @@ export class Troop {
     await this.tell(t + ": start");
     return await Promise.all(tasks.map(async (task) => {
       const row = await until("subagent " + String(task.name), async () => ((await this.api("GET", "/api/sessions?agent=" + this.agent)).json as unknown as Array<{ id: string; name: string }>).find((x) => x.name === task.name));
-      return await this.adopt(row.id, row.name);
+      const s = new Session(this, row.id, row.name);
+      s.worktree = (await s.page()).worktree;
+      return s;
     }));
-  }
-
-  // a session started some other way, by its id and name
-  async adopt(id: string, name: string): Promise<Session> {
-    const s = new Session(this, id, name);
-    s.worktree = (await s.page()).worktree;
-    return s;
   }
 
   // a subagent its agent starts on repo, from main (codex: on Codex, the
