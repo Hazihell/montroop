@@ -192,8 +192,9 @@ export namespace Code {
       ...base,
       pathToClaudeCodeExecutable: bin,
       settingSources  : ["user"],
-      // the account folder is read for the owner's instructions only: hooks
-      // its settings name don't run (the holder's own still do)
+      // the owner's instructions and settings are read, but hooks they
+      // name don't run (the holder's own still do), and calls they allow
+      // still pass the holder's gate
       settings        : { ...(typeof base.settings === "object" ? base.settings : {}), disableAllHooks: true },
       permissionMode  : "default",
       allowedTools    : [...own, "mcp__" + MCP],

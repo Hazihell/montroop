@@ -1,0 +1,27 @@
+import { DIR } from "../home.ts";
+import { expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { ClaudeSub } from "../../ClaudeSub.ts";
+
+// the owner's own Claude Code folder, in the test's home (home.ts)
+const OWN = path.join(DIR, ".claude");
+
+test("the personal account runs Claude Code on its own default folder, with no config folder of Montroop's", () => {
+  expect(ClaudeSub.home(OWN)).toEqual({});
+});
+
+test("another account runs on its own folder, on the owner's settings, instructions and skills, but its own instructions win", () => {
+  fs.mkdirSync(path.join(OWN, "skills", "a-skill"), { recursive: true });
+  fs.writeFileSync(path.join(OWN, "settings.json"), "{\"autoCompactWindow\":350000}");
+  fs.writeFileSync(path.join(OWN, "CLAUDE.md"), "Owner's rule.");
+  const work = path.join(DIR, "claude-work");
+  fs.mkdirSync(work);
+  fs.writeFileSync(path.join(work, "CLAUDE.md"), "Its own rule.");
+
+  expect(ClaudeSub.home(work)).toEqual({ CLAUDE_CONFIG_DIR: work });
+  expect(fs.readFileSync(path.join(work, "settings.json"), "utf8")).toBe("{\"autoCompactWindow\":350000}");
+  expect(fs.readdirSync(path.join(work, "skills"))).toEqual(["a-skill"]);
+  expect(fs.readFileSync(path.join(work, "CLAUDE.md"), "utf8")).toBe("Its own rule.");
+  expect(fs.existsSync(path.join(work, "hooks"))).toBe(false);
+});
