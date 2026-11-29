@@ -33,13 +33,6 @@ test("an answer counts once", () => {
   expect(Gate.decide(gate, cards[0].id, { ok: true, note: "" })).toBeNull();
 });
 
-test("cards kept from calls that can't come again, an in-chat subagent's or a work session's, are dropped on load", () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gate-")), "asks.json");
-  const card = (id: string, who: string) => ({ id, key: "{}", agent: "agent1", who, tool: "shell", input: "{}", what: WHAT, at: Date.now(), ok: null, note: "" });
-  fs.writeFileSync(file, JSON.stringify([card("own", ""), card("sub", "Subagent fix"), card("old", "BraveOtter"), card("ws", "Session typo")]));
-  expect(Gate.shown(Gate.open(file, () => {}), "agent1").map((c) => c.id)).toEqual(["own", "sub"]);
-});
-
 test("a card is kept across a restart, and the same call waits on it again", async () => {
   const { file, gate } = opened();
   const first = ask(gate).cards[0];

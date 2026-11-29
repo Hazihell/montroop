@@ -149,10 +149,6 @@ export namespace Owner {
     return new URL(req.url).protocol === "https:" || proto === "https";
   }
 
-  export function origin(req: Request): string {
-    return (Owner.https(req) ? "https://" : "http://") + new URL(req.url).host;
-  }
-
   export function act_put(id: string, ans: object): void {
     const db = Owner.open();
     db.query("update acts set ans = '{}' where at < ? and ans <> '{}'").run(Date.now() - ACTS);
@@ -179,9 +175,7 @@ export namespace Owner {
         const session = Owner.hash(key);
         const what = text_of(get(body, "what"), "a device").replace(/[^\w .,:@()-]/g, "").slice(0, 80);
         const ticket = Owner.ticket({ session, what });
-        // the whole link, built from where the request came in, for a 41 device
-        const link = Owner.origin(req) + "/auth?t=" + ticket;
-        return Response.json({ ticket, url: link, code: Owner.code(session) });
+        return Response.json({ ticket, code: Owner.code(session) });
       }
       case "/auth": {
         const t = url.searchParams.get("t") ?? "";
