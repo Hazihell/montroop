@@ -90,13 +90,19 @@ const FILE: Record<string, unknown> = config_file();
 
 export const CHATGPT    = config_path(config_get("chatgpt", DIR + "/chatgpt.json"));
 
-export const CLAUDE_SUB = config_path(config_get("claude_sub", DIR + "/claude-sub"));
+// the home Claude Code is run with (Bun's os.homedir() keeps the one
+// this process started with)
+const HOME = process.env.HOME || os.homedir();
 
-// the Claude account an agent takes unless set to another: CLAUDE_SUB's
+// the personal Claude account's folder: Claude Code's own default, run
+// with no CLAUDE_CONFIG_DIR, its global config beside it (~/.claude.json)
+export const CLAUDE_HOME = path.join(HOME, ".claude");
+
+// the Claude account an agent takes unless set to another: CLAUDE_HOME's
 export const PERSONAL = "personal";
 
 // another Claude account's name, its sign-in in DIR/claude-<name>
-const ACCOUNT = /^(?!sub$)[a-z0-9][a-z0-9-]{0,23}$/;
+const ACCOUNT = /^[a-z0-9][a-z0-9-]{0,23}$/;
 
 // the Claude Code claude-sub runs ("": the one on PATH)
 export const CLAUDE     = config_path(config_get("claude", ""));
@@ -216,10 +222,10 @@ export function config_keep(vendors: string[]): void {
 // the vendors that can be asked here, in the order a default takes
 // them: claude-sub signed in, openai-sub signed in, claude-api and
 // openai-api with a key. Claude Code keeps its sign-in in its config dir:
-// .credentials.json, or (macOS, in the keychain) only its account in
-// .claude.json
+// .credentials.json, or (macOS, in the keychain) only its account in its
+// global config, .claude.json (beside the default folder, ~/.claude.json)
 function config_usable(): Vendor[] {
-  const claude = claude_signed(CLAUDE_SUB) || claude_accounts().length > 1;
+  const claude = claude_signed(CLAUDE_HOME) || claude_accounts().length > 1;
   const chatgpt = typeof config_field(CHATGPT, "tokens", "refresh_token") === "string";
   const has: Record<Vendor, boolean> = { "claude-sub": claude, "openai-sub": chatgpt, "claude-api": KEYS.anthropic !== "", "openai-api": KEYS.openai !== "" };
   return (Object.keys(USABLE) as Vendor[]).filter((v) => has[v]);
@@ -239,16 +245,17 @@ function config_field(file: string, ...keys: string[]): unknown {
 }
 
 function claude_signed(dir: string): boolean {
-  return config_field(dir + "/.credentials.json", "claudeAiOauth") != null || config_field(dir + "/.claude.json", "oauthAccount") != null;
+  const global = dir === CLAUDE_HOME ? HOME + "/.claude.json" : dir + "/.claude.json";
+  return config_field(dir + "/.credentials.json", "claudeAiOauth") != null || config_field(global, "oauthAccount") != null;
 }
 
-// a Claude account's sign-in folder ("" or PERSONAL: CLAUDE_SUB)
+// a Claude account's folder ("" or PERSONAL: CLAUDE_HOME)
 export function claude_dir(account: string): string {
   if (account === "" || account === PERSONAL) {
-    return CLAUDE_SUB;
+    return CLAUDE_HOME;
   }
   if (!ACCOUNT.test(account)) {
-    throw new Error("a Claude account's name is 1 to 24 lowercase letters, digits and dashes, and not \"sub\": " + account);
+    throw new Error("a Claude account's name is 1 to 24 lowercase letters, digits and dashes: " + account);
   }
   return DIR + "/claude-" + account;
 }

@@ -10,11 +10,10 @@
 // the holder (io.call), which gates them; every other call it makes passes
 // the holder's gate first, and a question it asks the user waits for the
 // owner's answer (io.ask). A usage limit is waited out (Limit), then the
-// turn it cut goes on. Both read the owner's own instructions for Claude
-// Code (instructions).
+// turn it cut goes on. Both run on the account's folder, with the owner's
+// own settings and instructions for Claude Code (ClaudeSub.home).
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { CanUseTool, HookCallback, HookInput, McpSdkServerConfigWithInstance, Options, Query, SDKMessage, SDKRateLimitInfo, SDKResultMessage, SDKUserMessage, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import { Agent, BUSY } from "./Agent.ts";
@@ -94,7 +93,6 @@ export namespace Code {
     }
     const sdk = await ClaudeSub.sdk();
     const dir = signed_in(job);
-    instructions(dir);
     const c = job.context;
     const brief = c.kind === "native" ? c.brief : "";
     const first = c.kind === "native" && c.resume === "" ? c.first.filter((b) => b.text !== "") : [];
@@ -108,7 +106,7 @@ export namespace Code {
     const gates = gated(io);
     let id = c.kind === "native" ? c.resume : "";
     let tasks = 0;
-    const asked = { id: "" };
+    const asked: { id: string; window?: number } = { id: "" };
     let end: End = { ok: false, text: "Claude Code ended before its turn did." };
     let opening = first;
     const box = feed(io.inbox, (text) => {
@@ -122,7 +120,7 @@ export namespace Code {
       model                      : job.model === "" ? undefined : job.model,
       effort                     : job.effort === "" ? undefined : job.effort as Options["effort"],
       pathToClaudeCodeExecutable : ClaudeSub.bin(),
-      env                        : { ...env, ...ENV, ...ttl, CLAUDE_CONFIG_DIR: dir, PATH: [path.join(job.dir, BIN), env.PATH].filter((p) => p !== undefined).join(path.delimiter) },
+      env                        : { ...env, ...ENV, ...ttl, ...ClaudeSub.home(dir), PATH: [path.join(job.dir, BIN), env.PATH].filter((p) => p !== undefined).join(path.delimiter) },
       systemPrompt               : { type: "preset", preset: "claude_code", append: [job.system, job.own].filter((s) => s !== "").join("\n\n") },
       tools                      : { type: "preset", preset: "claude_code" },
       settingSources             : ["user", "project", "local"],
@@ -141,6 +139,9 @@ export namespace Code {
       },
     } });
     for await (const msg of q) {
+      if (msg.type === "system" && msg.subtype === "init") {
+        void q.getContextUsage({ detail: "summary" }).then((u) => (asked.window = u.rawMaxTokens), () => {});
+      }
       if (msg.type === "system" && msg.subtype === "init" && msg.session_id !== id) {
         id = msg.session_id;
         io.emit({ k: "began", sdk: id });
@@ -176,8 +177,7 @@ export namespace Code {
     }
     const sdk = await ClaudeSub.sdk();
     const bin = ClaudeSub.bin();
-    const dir = signed_in(job);
-    instructions(dir);
+    signed_in(job);
     const ask = Loop.asked(job, "claude-sub");
     const limit = Limit.make(ask, Loop.limits(io), new AbortController().signal);
     const base = ClaudeSub.options(ask, sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
@@ -190,8 +190,6 @@ export namespace Code {
     const gates = gated(io);
     const options: Options = {
       ...base,
-      env             : { ...base.env, CLAUDE_CONFIG_DIR: dir },
-      cwd             : dir,
       pathToClaudeCodeExecutable: bin,
       settingSources  : ["user"],
       // the account folder is read for the owner's instructions only: hooks
@@ -261,29 +259,6 @@ export namespace Code {
       throw new Error("Claude Code runs on a plan's sign-in, not an API key.");
     }
     return job.account.dir;
-  }
-
-  // Claude Code reads its user memory, and the files it imports, from its
-  // config folder (CLAUDE_CONFIG_DIR, the account's): a link there to the
-  // owner's ~/.claude/CLAUDE.md, unless the folder has one of its own
-  function instructions(dir: string): void {
-    const own = path.join(os.homedir(), ".claude", "CLAUDE.md");
-    const at = path.join(dir, "CLAUDE.md");
-    if (fs.existsSync(own) && !exists(at)) {
-      try {
-        fs.symlinkSync(own, at);
-      } catch {}
-    }
-  }
-
-  // a file there, even a link to none
-  function exists(file: string): boolean {
-    try {
-      fs.lstatSync(file);
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   // after a compaction, the brief told again: what the compaction summed
@@ -567,15 +542,17 @@ export namespace Code {
   // the tokens of a request of the run's own, once (Claude Code tells each
   // block of an answer as a message of its own, all with its usage; one it
   // makes up itself, as for a usage limit, has none); asked: the latest
-  // request's message id
-  function used_of(msg: SDKMessage, asked: { id: string }): Ev[] {
+  // request's message id, and the window Claude Code measures its context
+  // against once it told it (its auto-compact window, as the settings and
+  // the model make it)
+  function used_of(msg: SDKMessage, asked: { id: string; window?: number }): Ev[] {
     if (msg.type !== "assistant" || msg.parent_tool_use_id !== null || msg.message.id === asked.id) {
       return [];
     }
     asked.id = msg.message.id;
     const used = Anthropic.used(msg.message.usage);
     const tokens = used === null ? 0 : used.read + used.write + used.input;
-    return tokens === 0 ? [] : [{ k: "used", tokens }];
+    return tokens === 0 ? [] : [{ k: "used", tokens, ...(asked.window === undefined ? {} : { window: asked.window }) }];
   }
 
 }

@@ -149,7 +149,12 @@ export class Troop {
     UP.push(k);
     // sign-ins and a key of its own, as the fake keeps a usage limit per credential
     const own = tag();
-    claude_signed(path.join(k.dir, "claude-sub"), own);
+    claude_signed(path.join(k.home, ".claude"), path.join(k.home, ".claude.json"), own);
+    // a version before Claude Code ran on the owner's own folder keeps
+    // the personal sign-in in the data folder, and its jobs name that folder
+    if (root !== ROOT) {
+      claude_signed(path.join(k.dir, "claude-sub"), path.join(k.dir, "claude-sub", ".claude.json"), own);
+    }
     chatgpt_signed(path.join(k.dir, "chatgpt.json"), own);
     fs.writeFileSync(path.join(k.dir, "config.json"), JSON.stringify({ owner: "tester@example.com", vendors: "claude-sub,openai-api", pick: CHAT, compactor: CHAT, ...more }));
     fs.writeFileSync(path.join(k.dir, "keys.json"), JSON.stringify({ openai: "sk-proj-test-" + own, ...keys }));
@@ -398,12 +403,19 @@ export async function down(): Promise<void> {
 }
 
 // a Claude Code config folder signed in to the fake's account, with the
-// account as `claude auth login` keeps it: without it, Claude Code fetches
-// it while its first requests go out, which then lack it
-function claude_signed(dir: string, own: string): void {
+// account in its global config (global) as `claude auth login` keeps it:
+// without it, Claude Code fetches it while its first requests go out,
+// which then lack it
+function claude_signed(dir: string, global: string, own: string): void {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-test-" + own, refreshToken: "sk-ant-ort01-test-" + own, expiresAt: 4102444800000, scopes: ["user:inference", "user:profile", "user:sessions:claude_code", "user:mcp_servers"], subscriptionType: "max" } }));
-  fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: ACCOUNT, emailAddress: EMAIL, organizationUuid: ACCOUNT } }));
+  fs.writeFileSync(global, JSON.stringify({ oauthAccount: { accountUuid: ACCOUNT, emailAddress: EMAIL, organizationUuid: ACCOUNT } }));
+}
+
+// another Claude account's folder (Config.claude_dir), signed in
+export function account_signed(dir: string): string {
+  claude_signed(dir, path.join(dir, ".claude.json"), crypto.randomUUID().slice(0, 8));
+  return dir;
 }
 
 // a ChatGPT sign-in, as `troop serve chatgpt login` keeps it, its account
@@ -416,10 +428,12 @@ function chatgpt_signed(file: string, own: string): void {
 }
 
 // a data folder signed in to Claude and ChatGPT and keyed for both APIs,
-// each credential its own, as the fake keeps a usage limit per credential
+// each credential its own, as the fake keeps a usage limit per credential;
+// it's the home of what runs on it too (hold), so the personal Claude
+// account's folder is its .claude
 export function signed(dir: string): string {
   const own = crypto.randomUUID().slice(0, 8);
-  claude_signed(path.join(dir, "claude-sub"), own);
+  claude_signed(path.join(dir, ".claude"), path.join(dir, ".claude.json"), own);
   fs.writeFileSync(path.join(dir, "keys.json"), JSON.stringify({ anthropic: "sk-ant-api03-test-" + own, openai: "sk-proj-test-" + own }));
   chatgpt_signed(path.join(dir, "chatgpt.json"), own);
   return dir;
@@ -429,12 +443,13 @@ export function signed(dir: string): string {
 // job's blocks are its context), no server linked to it but what
 // meanwhile does: what it told, each with when, once its run is over; dir:
 // the folder of a holder before it, whose run it goes on with; env: its
-// variables beyond the suite's; more: its start's fields beyond these
+// variables beyond the suite's and its home's (home); more: its start's
+// fields beyond these
 export async function hold(home: string, job: Omit<Job, "dir">, prompt: string, meanwhile = (_dir: string) => Promise.resolve(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "hold-")), env: Record<string, string> = {}, more: object = {}): Promise<ReturnType<typeof Hold.told>> {
   const ends = () => Hold.told(dir).filter((x) => x.ev.k === "end").length;
   const before = ends();
   fs.writeFileSync(path.join(dir, "start.json"), JSON.stringify({ job, prompt: job.context.kind === "given" ? "" : prompt, rules: [], scratch: {}, tools: job.tools.map((t) => ({ device: null, ...t })), sock: path.join(dir, "hold.sock"), ...more }));
-  const p = Bun.spawn(["bun", path.join(ROOT, "Cli.ts"), "hold", dir], { env: { ...process.env, TROOP_DIR: home, ...env }, stdio: ["ignore", "ignore", "ignore"] });
+  const p = Bun.spawn(["bun", path.join(ROOT, "Cli.ts"), "hold", dir], { env: { ...process.env, TROOP_DIR: home, HOME: home, ...env }, stdio: ["ignore", "ignore", "ignore"] });
   await meanwhile(dir);
   // with no server to take what it told, it would wait a minute to exit
   await until("its run over", () => ends() > before, 25000);

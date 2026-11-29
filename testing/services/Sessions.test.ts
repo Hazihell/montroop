@@ -45,6 +45,10 @@ test("one waiting out a usage limit lists as waiting on it, with its reset, and 
   });
 });
 
+test("one whose provider told the window it measures its context against lists how full it is in that window, its own model's or not", () => {
+  expect(listed("89abcd03", [{ k: "used", tokens: 50000, window: 350000 }, { k: "text", text: "Counting." }, { k: "used", tokens: 68000 }]).meter).toEqual({ tokens: 68000, window: 350000 });
+});
+
 test("one that went on after a usage limit no longer lists as waiting on it", () => {
   expect(listed("89abcd02", [{ k: "limit", until: 1795620000000 }, { k: "text", text: "Going on." }])).toMatchObject({ status: "running", waits: null, until: null, meter: null, last: "Going on." });
 });

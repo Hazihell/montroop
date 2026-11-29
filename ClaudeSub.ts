@@ -1,5 +1,6 @@
 import * as child from "node:child_process";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type { HookInput, Options, Query, SDKMessage, SDKRateLimitInfo, SDKUserMessage, SpawnOptions, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import * as Prompts from "./Prompts.ts";
 import { AskAI, type Ask, type End, type Event, type Img, type Try } from "./AskAI.ts";
@@ -61,6 +62,10 @@ const OWNER_ANSWERS = 7 * 24 * 3600;
 const OFF = ["server_error", "overloaded", "billing_error", "account_on_hold", "oauth_org_not_allowed", "verification_required", "model_not_found"];
 
 export const BUSY_ERRORS = ["server_error", "overloaded"];
+
+// the personal folder's files every other account's folder links to, so
+// all of them run on the owner's one set of global settings
+const SHARED = ["settings.json", "CLAUDE.md", "skills", "agents", "hooks", "commands", "output-styles"];
 
 const NO_BIN = "Claude Code isn't here: install it (curl -fsSL https://claude.ai/install.sh | bash), or set claude in config.json to its path.";
 
@@ -134,9 +139,38 @@ export namespace ClaudeSub {
   }
 
   export function env(dir: string): Record<string, string | undefined> {
+    return { ...ClaudeSub.bare_env(), ...ENV, ...ClaudeSub.home(dir) };
+  }
+
+  // what runs Claude Code on an account's folder: nothing for the personal
+  // one, its own default; another's made private, with the personal
+  // folder's SHARED files linked in where it has none of its own
+  export function home(dir: string): Record<string, string> {
+    if (dir === config.CLAUDE_HOME) {
+      return {};
+    }
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.chmodSync(dir, 0o700);
-    return { ...ClaudeSub.bare_env(), ...ENV, CLAUDE_CONFIG_DIR: dir };
+    for (const name of SHARED) {
+      const own = path.join(config.CLAUDE_HOME, name);
+      const at = path.join(dir, name);
+      if (fs.existsSync(own) && !exists(at)) {
+        try {
+          fs.symlinkSync(own, at);
+        } catch {}
+      }
+    }
+    return { CLAUDE_CONFIG_DIR: dir };
+  }
+
+  // a file there, even a link to none
+  function exists(file: string): boolean {
+    try {
+      fs.lstatSync(file);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // this process's environment without what would steer Claude Code

@@ -39,7 +39,7 @@ test("a detached unit runs with the variables it's given and its starter's home,
   expect(why).toBeNull();
   // the shell makes the file before it writes the line
   const line = () => (fs.existsSync(path.join(dir, "env")) ? fs.readFileSync(path.join(dir, "env"), "utf8") : "");
-  expect(await until("its output", () => line().endsWith("\n") && line())).toBe("yes|" + os.homedir() + "|\n");
+  expect(await until("its output", () => line().endsWith("\n") && line())).toBe("yes|" + process.env.HOME + "|\n");
 });
 
 test("a detached unit is active till it's halted, and halting it ends what it started too", async () => {

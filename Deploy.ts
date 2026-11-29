@@ -215,7 +215,7 @@ function snapshot(): string {
   const data = config.DIR;
   const dir = SNAPSHOTS + "/" + stamp();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const skip = (name: string) => name === "claude-sub" || /^claude-/.test(name) || name === "lock" || name === "server.pid" || /^montroop\.db/.test(name);
+  const skip = (name: string) => /^claude-/.test(name) || name === "lock" || name === "server.pid" || /^montroop\.db/.test(name);
   for (const name of fs.readdirSync(data).filter((n) => !skip(n))) {
     fs.cpSync(path.join(data, name), path.join(dir, name), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
   }
@@ -292,7 +292,7 @@ function gate(dir: string, src: () => string): number {
   }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "troop-gate-"));
   try {
-    const env = { ...process.env, TROOP_DIR: tmp, TROOP_CLAUDE_SUB: config.CLAUDE_SUB, TROOP_CLAUDE: config.CLAUDE, TROOP_GATE: d };
+    const env = { ...process.env, TROOP_DIR: tmp, TROOP_CLAUDE: config.CLAUDE, TROOP_GATE: d };
     const compiled = /^(\/\$bunfs|B:\\~BUN)/.test(Bun.main);
     const bun = compiled ? Bun.which("bun") : process.execPath;
     if (bun === null) {
@@ -443,7 +443,7 @@ async function apply(args: string[]): Promise<number> {
     throw new Stop("no systemd user service runs " + bin + " (troop serve -d, troop device -d), so nothing could be restarted onto the new build: nothing was changed. --bin FILE installs somewhere else.");
   }
 
-  console.log("==> snapshot ~/.montroop (claude-sub, the plan's sign-in, left out)");
+  console.log("==> snapshot ~/.montroop (claude-<name>, the other Claude accounts' sign-ins, left out)");
   const snap = snapshot();
   console.log("    " + snap);
 

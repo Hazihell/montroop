@@ -59,7 +59,8 @@ export type Asking = { id: string; text: string };
 // heard: a message the server sent went in; replied: a question got its
 // answer; turn: the model finished a turn; limit: a usage limit stopped it,
 // till until (ms since 1970), when it goes on by itself; used: the tokens
-// of its latest request; setup: its new worktree's setup began (ok null,
+// of its latest request, and the window its provider measures them
+// against when it tells one; setup: its new worktree's setup began (ok null,
 // text: its command) or ended (text: its output's last lines); end: the
 // holder's run is over and it exits
 export type Ev =
@@ -76,7 +77,7 @@ export type Ev =
   | { k: "compacted" }
   | { k: "turn"; ok: boolean; text: string }
   | { k: "limit"; until: number }
-  | { k: "used"; tokens: number; line?: string }
+  | { k: "used"; tokens: number; window?: number; line?: string }
   | { k: "setup"; ok: boolean | null; text: string }
   | { k: "event"; ev: Exclude<Event, { $: "Delta" }> }
   | { k: "shared"; ai: Shared; limits: Limits }

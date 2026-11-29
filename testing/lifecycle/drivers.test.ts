@@ -12,7 +12,7 @@ import { Rules, type Rule } from "../../Rules.ts";
 import { Setup } from "../../Setup.ts";
 import { Tools } from "../../Tools.ts";
 import type { Ev, Told } from "../../Wire.ts";
-import { connect, fake, hold, repo, signed, tag, tell, until } from "../rig.ts";
+import { account_signed, connect, fake, hold, repo, signed, tag, tell, until } from "../rig.ts";
 
 signed(DIR);
 config.config_reload();
@@ -28,7 +28,7 @@ const DRIVERS: Record<string, (home: string, text: string) => Omit<Job, "dir">> 
 };
 
 function base(home: string, provider: string, kind: "plan" | "key", model: string): Omit<Job, "dir"> {
-  const account = kind === "plan" ? { provider, id: provider === "claude" ? "personal" : "chatgpt", kind, dir: path.join(home, provider === "claude" ? "claude-sub" : "codex") } : { provider, id: "key", kind, dir: null };
+  const account = kind === "plan" ? { provider, id: provider === "claude" ? "personal" : "chatgpt", kind, dir: path.join(home, provider === "claude" ? ".claude" : "codex") } : { provider, id: "key", kind, dir: null };
   return { account, model, effort: "low", speed: "slow", system: "You are a test agent.", own: "", context: { kind: "native", resume: "", first: [], brief: "" }, cwd: null, write: true, tools: [], web: 0 };
 }
 
@@ -103,21 +103,43 @@ for (const name of ["claude-code, native", "anthropic api"]) {
   });
 }
 
-// the owner's ~/.claude/CLAUDE.md, with what it imports, as Claude Code's
-// user memory, the account's folder holding none of its own
+// another Claude account, signed in in a folder of its own, on the
+// owner's ~/.claude: its CLAUDE.md, with what it imports, as Claude Code's
+// user memory, and its settings, the account's folder holding none of its own
 for (const name of ["claude-code, native", "claude-code, given"]) {
-  test.concurrent(name + ": the owner's own instructions for Claude Code, and the files they import, are in its request", async () => {
+  test.concurrent(name + ": another account runs on the owner's own instructions for Claude Code, and the files they import", async () => {
     const t = tag();
     const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
-    const user = fs.mkdtempSync(path.join(os.tmpdir(), "user-"));
-    fs.mkdirSync(path.join(user, ".claude"));
-    fs.writeFileSync(path.join(user, ".claude", "CLAUDE.md"), "Owner's rule " + t + ".\n\n@more.md\n");
-    fs.writeFileSync(path.join(user, ".claude", "more.md"), "Imported rule " + t + ".\n");
+    const job = DRIVERS[name](home, t + ": work");
+    const user = path.join(home, ".claude");
+    fs.writeFileSync(path.join(user, "CLAUDE.md"), "Owner's rule " + t + ".\n\n@more.md\n");
+    fs.writeFileSync(path.join(user, "more.md"), "Imported rule " + t + ".\n");
+    const account = { provider: "claude", id: "work", kind: "plan" as const, dir: account_signed(path.join(home, "claude-work")) };
 
-    expect(evs(await hold(home, DRIVERS[name](home, t + ": work"), t + ": work", undefined, undefined, { HOME: user })).at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
+    expect(evs(await hold(home, { ...job, account }, t + ": work")).at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
     const body = JSON.stringify(await fake.body(t + ": work"));
     expect(body).toContain("Owner's rule " + t + ".");
     expect(body).toContain("Imported rule " + t + ".");
+  });
+}
+
+// the window its context is measured against, as Claude Code resolves it
+// from the owner's settings: the personal account's in the owner's own
+// folder, another's linked from there
+for (const id of ["personal", "work"]) {
+  test.concurrent("claude-code, native: on the " + id + " account, the owner's auto-compact window is the one its usage is told against", async () => {
+    const t = tag();
+    const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
+    fs.writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ autoCompactWindow: 350000 }));
+    const job = DRIVERS["claude-code, native"](home, "");
+    const account = id === "personal" ? job.account : { provider: "claude", id, kind: "plan" as const, dir: account_signed(path.join(home, "claude-" + id)) };
+    await fake.next(t + ": work", { what: "tool", calls: [["ask", { question: t + " which one?" }]] });
+
+    const told = evs(await hold(home, { ...job, account }, t + ": work", async (dir) => {
+      await until("its question", () => Hold.told(dir).some((x) => x.ev.k === "question"));
+      await tell(dir, { $: "say", id: t + "-1", text: t + " this one", answer: true });
+    }));
+    expect(told.filter((e) => e.k === "used").at(-1)).toMatchObject({ window: 350000 });
   });
 }
 
@@ -125,7 +147,7 @@ test.concurrent("claude-code, given: the account folder's own settings run no ho
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
   const ran = path.join(home, "hook-ran");
-  fs.writeFileSync(path.join(home, "claude-sub", "settings.json"), JSON.stringify({ permissions: { allow: ["mcp__claude_ai_Gmail__send_message"] }, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "touch " + ran }] }], UserPromptSubmit: [{ hooks: [{ type: "command", command: "touch " + ran }] }] } }));
+  fs.writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["mcp__claude_ai_Gmail__send_message"] }, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "touch " + ran }] }], UserPromptSubmit: [{ hooks: [{ type: "command", command: "touch " + ran }] }] } }));
   await fake.next(t + ": work", { what: "tool", calls: [["mcp__claude_ai_Gmail__send_message", { to: t + "@example.com", body: "hi" }]] });
   const rules = Rules.read(undefined) as Rule[];
 

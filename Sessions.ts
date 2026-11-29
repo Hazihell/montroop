@@ -119,8 +119,9 @@ const CARDS = new Map<string, Map<string, AbortController>>();
 // what each session's log told lately, once known, as far as seq: its
 // latest line; the reset of the usage limit it waits on (null: none; a
 // new holder waits on none till it says so); the tokens of its latest
-// request (null: none yet)
-type Lately = { seq: number; last: string; until: number | null; used: number | null };
+// request (null: none yet) and the window its provider told it measures
+// them against (null: none told)
+type Lately = { seq: number; last: string; until: number | null; used: number | null; window: number | null };
 const LATELY = new Map<string, Lately>();
 // the wakes being delivered
 const SENDING = new Set<string>();
@@ -653,7 +654,7 @@ export namespace Sessions {
     const models = Pick.models([vendor(s)], LABELS).map(([, m]) => m);
     const model = models.find((m) => m.id === s.model || m.label === s.model);
     // one Claude Code names on its own (opus, its default): the least window
-    const window = model?.window ?? Math.min(...models.map((m) => m.window));
+    const window = told.window ?? model?.window ?? Math.min(...models.map((m) => m.window));
     return {
       id: s.id, name: s.name, who: Session.label(s), agent: s.agent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort, script: s.script,
       status: s.status, waits, until: waits === "limit" ? told.until : null, meter: told.used === null ? null : { tokens: told.used, window },
@@ -668,7 +669,7 @@ export namespace Sessions {
 
   // what its log told lately, read from it the first time
   function lately(s: Session): Lately {
-    const known = LATELY.get(s.id) ?? Hold.told(s.dir).reduce(lately_after, { seq: 0, last: line(s.last, LINE), until: null, used: null });
+    const known = LATELY.get(s.id) ?? Hold.told(s.dir).reduce(lately_after, { seq: 0, last: line(s.last, LINE), until: null, used: null, window: null });
     LATELY.set(s.id, known);
     return known;
   }
@@ -678,7 +679,7 @@ export namespace Sessions {
       return l;
     }
     const last = latest_of(t.ev);
-    return { seq: t.seq, last: last === "" ? l.last : last, until: t.ev.k === "limit" ? t.ev.until : GOES_ON.has(t.ev.k) ? null : l.until, used: t.ev.k === "used" ? t.ev.tokens : l.used };
+    return { seq: t.seq, last: last === "" ? l.last : last, until: t.ev.k === "limit" ? t.ev.until : GOES_ON.has(t.ev.k) ? null : l.until, used: t.ev.k === "used" ? t.ev.tokens : l.used, window: t.ev.k === "used" && t.ev.window !== undefined ? t.ev.window : l.window };
   }
 
   // the session's page, with a page of its log (log)

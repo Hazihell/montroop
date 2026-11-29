@@ -113,7 +113,7 @@ test.concurrent("an ephemeral subagent is archived once its run is over, its fol
   });
   expect([page.status, (page.runs as Json[])[0].report]).toEqual(["done", "kept-" + t]);
   expect(fs.existsSync(String(page.worktree))).toBe(false);
-  const projects = path.join(k.dir, "claude-sub", "projects");
+  const projects = path.join(k.home, ".claude", "projects");
   expect(fs.readdirSync(projects).filter((f) => f.endsWith("-sessions-eph"))).toEqual([]);
   expect(String((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).json.text).split("\n")[0]).toBe("You have no subagents.");
 });
