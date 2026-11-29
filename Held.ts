@@ -399,16 +399,26 @@ export namespace Held {
       Holders.send(t.rec.holder.id, { $: "result", id: c, out: { text: "Stopped.", fail: true } });
       return;
     }
+    // a call that can't be noted isn't run, so a restart can't run it twice
+    if (kept === undefined) {
+      try {
+        fs.appendFileSync(path.join(t.rec.holder.dir, CALLS), JSON.stringify({ id: c, tool, input }) + "\n");
+      } catch (err) {
+        Holders.send(t.rec.holder.id, { $: "result", id: c, out: { text: "Not run: the call couldn't be noted (" + err_why(err) + ").", fail: true } });
+        return;
+      }
+    }
     const stop = new AbortController();
     t.calls.set(c, { out: null, stop });
-    if (kept === undefined) {
-      fs.appendFileSync(path.join(t.rec.holder.dir, CALLS), JSON.stringify({ id: c, tool, input }) + "\n");
-    }
     void Tools.held_call(tools, t.port.id, tool, input, c, kept !== undefined, stop.signal, true).catch((err: unknown) => ({ text: err_why(err), fail: true })).then((out) => {
       t.calls.set(c, { out, stop: null });
       if (!t.ended) {
-        fs.appendFileSync(path.join(t.rec.holder.dir, CALLS), JSON.stringify({ id: c, out }) + "\n");
         Holders.send(t.rec.holder.id, { $: "result", id: c, out });
+        try {
+          fs.appendFileSync(path.join(t.rec.holder.dir, CALLS), JSON.stringify({ id: c, out }) + "\n");
+        } catch (err) {
+          console.error("troop: held call " + c + ": its result wasn't noted: " + err_why(err));
+        }
       }
     });
   }

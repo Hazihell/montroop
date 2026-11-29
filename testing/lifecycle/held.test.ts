@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { chat, down, fake, procs, ROOT, SUB, tag, Troop, until } from "../rig.ts";
+import { chat, down, fake, gate, procs, ROOT, SUB, tag, Troop, until, waiting } from "../rig.ts";
 
 afterAll(down);
 
@@ -124,6 +124,26 @@ test.concurrent("a held turn whose holder is killed starts again, told the serve
   await replied(k, t);
   const got = (await since(k, t + ": go")).map((m) => [m.kind, m.text.split("\n")[0]]);
   expect(got).toEqual([["user", t + ": go"], ["tool", 'search {"query":"' + t + '"}'], ["note", "The server restarted, cutting your turn; nothing was lost: go on."], ["reply", "ok"]]);
+}, 60e3);
+
+test.concurrent("a held turn's call that can't be noted isn't run, and the model is told so", async () => {
+  const k = await Troop.up({ held: "*" });
+  const t = tag();
+  const box = await k.device("box");
+  await fake.next(t + ": go", { what: "tool", calls: [["shell", { device: "box", command: gate(t) }]] });
+  await fake.next(t + "-done", { what: "tool", calls: [["search", { query: t }]] });
+  await fake.next("couldn't be noted", { what: "reply", text: t + " told" });
+  await k.tell(t + ": go");
+  await until("the command running", () => waiting(t));
+  const held = path.join(k.dir, "agents", k.agent, "held");
+  const calls = path.join(held, fs.readdirSync(held)[0], "calls.jsonl");
+  fs.rmSync(calls);
+  fs.mkdirSync(calls);
+  fs.writeFileSync(path.join(box.scratch, k.agent, t), "");
+
+  await until("its reply", async () => (await since(k, t + ": go")).some((m) => m.text === t + " told"), 25000);
+  const tools = (await since(k, t + ": go")).filter((m) => m.kind === "tool").map((m) => m.text);
+  expect(tools[1]).toContain("Not run: the call couldn't be noted");
 }, 60e3);
 
 test.concurrent("a held turn's fallback to the next model of its profile is told once, as the server's own call tells it", async () => {
