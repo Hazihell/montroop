@@ -1318,10 +1318,14 @@ export namespace Chat {
           const act = (t: Timer.Timer) => "timer " + t.id + " " + t.at;
           const fresh = dues.filter((t) => Owner.act_get(act(t)) === null && !chat.main.queue.some((x) => x.q.act === act(t)));
           mem.timers = mem.timers.flatMap((t) => (dues.includes(t) ? (Timer.timer_fired(t, at, fresh.includes(t)) ?? []) : [t]));
-          fresh.filter((t) => t.run === undefined).forEach((t) => void Run.take(chat.main, { kind: "work", text: Timer.timer_say(t, at), images: [], act: act(t) }));
-          mem.queue = chat.main.queue.map((x) => x.q);
+          // the messages saved queued before the timers are saved fired, as
+          // the run may take them off its queue at once; a restart then logs
+          // each once, by the act it carries
+          const says: Pending[] = fresh.filter((t) => t.run === undefined).map((t) => ({ kind: "work", text: Timer.timer_say(t, at), images: [], act: act(t) }));
+          mem.queue = [...chat.main.queue.map((x) => x.q), ...says];
           Memory.save_queue(mem);
           Memory.save(mem);
+          says.forEach((q) => void Run.take(chat.main, q));
         }
         timer_owed(chat);
         Chat.timed(chat);
