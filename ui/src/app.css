@@ -62,15 +62,10 @@
 }
 
 @theme inline {
-  --color-ground: var(--ground);
-  --color-ink: var(--ink);
   --color-mid: var(--mid);
   --color-dim: var(--dim);
-  --color-glass: var(--glass);
   --color-raise: var(--raise);
-  --color-edge: var(--edge);
   --color-act: var(--act);
-  --color-on-act: var(--on-act);
   --color-act-ink: var(--act-ink);
   --color-ok: var(--ok);
   --color-bad: var(--bad);
@@ -2076,7 +2071,7 @@
     }
   }
 
-  /* an agent's work sessions on its row: small faces beside its name, overlapping, each coming
+  /* an agent's submons on its row: small faces beside its name, overlapping, each coming
      in and leaving as it starts to matter and stops */
   .ag .named {
     display: flex;
@@ -2133,7 +2128,7 @@
     box-shadow: 0 0 0 2px transparent;
   }
 
-  /* a work session or subagent in the agent's list of what runs: its face, name, state, task,
+  /* a submon in the agent's list of what runs: its face, name, state, task,
      latest line, and how it runs */
   .item.work {
     align-items: center;
@@ -2215,7 +2210,7 @@
     color: var(--ok);
   }
 
-  /* one work session's page: its head, what can be done to it, its log over the message box */
+  /* one submon's page: its head, what can be done to it, its log over the message box */
   .work-page .head {
     gap: 0.625rem;
     padding-bottom: 0.375rem;

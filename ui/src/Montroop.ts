@@ -210,8 +210,7 @@ function hear(msg: View.Server): void {
   for (const out of View.view_hear(v, msg)) {
     View.link_send(v, out);
   }
-  // an agent gone keeps no copy here, nor a subagent's page an older
-  // Montroop kept one of
+  // an agent gone keeps no copy here
   if (msg.$ === "team") {
     copy_keys().filter((k) => !v.team.some((m) => k === COPY + m.id)).forEach((k) => localStorage.removeItem(k));
   }

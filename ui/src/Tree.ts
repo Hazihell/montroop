@@ -94,7 +94,6 @@ function focus(which: Which): void {
 function tabs(which: Which): void {
   $(".prev").hidden = $(".next").hidden = which !== "TREE";
   $(".legend").textContent = "";
-  document.querySelectorAll<HTMLElement>("#tree .tab").forEach((a) => a.classList.toggle("here", a.dataset.tab === which));
   $(".view").classList.toggle("on", which === "VIEW");
   $(".bracket").classList.toggle("on", which === "TREE");
 }

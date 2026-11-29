@@ -19,7 +19,7 @@ export function work_live(w: View.SessionRow): boolean {
   return w.status === "running" || w.status === "waiting";
 }
 
-// what a session's face is drawn from: the same face wherever it shows
+// what a submon's face is drawn from: the same face wherever it shows
 export function work_seed(w: View.SessionRow): string {
   return "session/" + w.id;
 }

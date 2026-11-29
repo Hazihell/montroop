@@ -33,7 +33,7 @@
 @keyframes av-ponder{0%,100%{transform:translate(2.2px,-2.6px)}50%{transform:translate(-.8px,-3px)}}
 @keyframes av-pop{0%,10%{transform:scale(0);opacity:0}35%,75%{transform:scale(1);opacity:.9}100%{transform:scale(.6);opacity:0}}
 
-/* Working (a tool or a thread runs): eyes down and darting, body pumping, a ring turning round. */
+/* Working (a tool or a submon runs): eyes down and darting, body pumping, a ring turning round. */
 .s-working .av-body{animation:av-pump .62s ease-in-out infinite}
 .s-working .av-p{animation:av-dart 1.24s steps(1) infinite}
 .s-working .av-eye{animation:none;transform:scaleY(.84)}

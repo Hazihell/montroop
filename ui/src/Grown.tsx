@@ -19,7 +19,7 @@ export function Grown({ agent, view }: { agent: string; view: boolean }): ReactN
       <header className="head pl-3.5"><Back to={"/a/" + agent} label="Back to the chat" /><h1 className="truncate pl-1.5">{name === "" ? "Memory" : name + "'s memory"}</h1></header>
       <Tabs agent={agent} />
       <main id="tree">
-        <nav className="levels"><a className="tab" data-tab="VIEW" /><a className="tab" data-tab="TREE" /><small className="legend" /><button type="button" className="prev" aria-label="Level below">‹</button><button type="button" className="next" aria-label="Level above">›</button></nav>
+        <nav className="levels"><small className="legend" /><button type="button" className="prev" aria-label="Level below">‹</button><button type="button" className="next" aria-label="Level above">›</button></nav>
         <section className="view" tabIndex={-1} />
         <section className="bracket" />
       </main>

@@ -23,8 +23,6 @@ export default defineConfig(
       "@typescript-eslint/no-dynamic-delete": "off",
       // without noUncheckedIndexedAccess it calls every `xs[k] !== undefined` unnecessary, and it keeps signal.aborted narrowed to false across awaits
       "@typescript-eslint/no-unnecessary-condition": "off",
-      // still needed: keyCode 229 marks an IME keystroke where isComposing isn't set (Safari), and older browsers lack caretPositionFromPoint
-      "@typescript-eslint/no-deprecated": ["error", { allow: [{ from: "lib", name: "keyCode" }, { from: "lib", name: "caretRangeFromPoint" }] }],
     },
   },
   { files: ["ui/src/*.tsx"], extends: [hooks.configs.flat.recommended] },

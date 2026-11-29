@@ -1,10 +1,8 @@
 /* The memory tree (Tree.ts draws and moves it): its own rules, on the app's tokens. */
 #tree {
   --block: var(--glass);
-  --hover: var(--raise);
   --frame: var(--edge);
   --hair: var(--edge);
-  --paper: var(--ground);
   --shadow: 0 1px 2px #0000004d;
   --serif: var(--font-sans);
   --sans: var(--font-sans);
@@ -22,11 +20,11 @@
 #tree .heads::after { content: ""; flex: none; width: calc(100cqw - var(--w) - var(--g)); }
 #tree .col { flex: none; width: var(--w); position: relative; }
 #tree .heads h3 { flex: none; width: var(--w); scroll-snap-align: start; margin: 0; height: 3em; font: 600 .8em/3em var(--sans); letter-spacing: .06em; color: var(--mid); cursor: pointer; } @media (hover: hover) { #tree .heads h3:hover { color: var(--ink); } } @media (hover: none) { #tree .heads h3:active { color: var(--ink); } } #tree .heads h3.far { scroll-snap-align: none; }
-#tree .s { position: absolute; left: 0; right: 0; height: var(--card); display: flex; flex-direction: column; padding: 0 14px .7em; border-radius: 10px; background: var(--block); } #tree .s h4 { flex: none; margin-top: .7em; } #tree .s pre { flex: 1; min-height: 0; overflow: hidden; }
+#tree .s { position: absolute; left: 0; right: 0; height: var(--card); display: flex; flex-direction: column; padding: 0 14px .7em; background: var(--block); } #tree .s h4 { flex: none; margin-top: .7em; } #tree .s pre { flex: 1; min-height: 0; overflow: hidden; }
 #tree .s.more { cursor: pointer; } #tree .s.more pre { -webkit-mask-image: linear-gradient(#000 calc(100% - 2.4em), transparent 90%); mask-image: linear-gradient(#000 calc(100% - 2.4em), transparent 90%); }
-#tree .s.big { z-index: 1; --lift-shadow: 0 0 0 1px var(--frame), var(--shadow), 0 10px 30px rgb(0 0 0 / .16); box-shadow: var(--lift-shadow); } #tree .s.big.in { box-shadow: inset 3px 0 var(--mid), var(--lift-shadow); }
+#tree .s.big { z-index: 1; --lift-shadow: 0 0 0 1px var(--frame), var(--shadow), 0 10px 30px rgb(0 0 0 / .16); box-shadow: var(--lift-shadow); }
 #tree .s.big pre { overflow: auto; overscroll-behavior: auto contain; -webkit-mask-image: none; mask-image: none; } #tree .s.ease { z-index: 1; transition: top .16s ease-out, height .16s ease-out, box-shadow .16s ease-out; }
-#tree .s:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; } #tree .wait { overflow: hidden; } #tree .s.in { box-shadow: inset 3px 0 var(--mid); } #tree .s.in h4::after { content: " · IN CONTEXT"; } #tree .s.none { background: none; outline: 1px dashed var(--hair); outline-offset: -1px; color: var(--mid); }
+#tree .s:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; } #tree .wait { overflow: hidden; } #tree .s.in h4::after { content: " · IN CONTEXT"; } #tree .s.none { background: none; outline: 1px dashed var(--hair); outline-offset: -1px; color: var(--mid); }
 #tree .up::after { content: ""; position: absolute; left: 100%; width: calc(var(--g) / 2); top: var(--c, 50%); border-top: 1px solid var(--frame); }
 #tree .dn::before { content: ""; position: absolute; right: 100%; width: calc(var(--g) / 2); top: var(--t); height: calc(var(--h) + 1px); border-left: 1px solid var(--frame); background: linear-gradient(var(--frame), var(--frame)) 0 var(--m) / 100% 1px no-repeat; }
 #tree .s.user pre, #tree .s.reply pre { font: 16px/1.55 var(--sans); } #tree .s.tool pre, #tree .s.echo pre { font: 12.5px/1.5 var(--mono); }
@@ -36,7 +34,6 @@
 #tree .bracket.drag { scroll-snap-type: none; user-select: none; cursor: grabbing; }
 @media (prefers-reduced-motion: reduce) { #tree .s.ease { transition: none; } }
 #tree .levels { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 1.375rem; }
-#tree .levels .tab { display: none; }
 #tree .levels button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--raise); font-size: 1.25rem; }
 #tree .levels button:disabled { opacity: 0.4; cursor: default; }
 #tree .s { border: 1px solid var(--edge); border-radius: 1.125rem; }
