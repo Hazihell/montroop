@@ -237,10 +237,13 @@ export namespace Hold {
 
   // of the folders a call deletes whole, those that are, or hold, a
   // repository: here, or on the device named, as the server has it find
-  // them; none when it can't tell in time
+  // them; none when it can't tell in time, or no server is linked to ask
   function find(h: Held, device: string | null, felled: string[]): string[] | Promise<string[]> {
     if (device === null) {
       return Machine.repos(felled);
+    }
+    if (h.conn === null || h.conn.destroyed) {
+      return [];
     }
     const id = crypto.randomUUID();
     return new Promise((ok) => {

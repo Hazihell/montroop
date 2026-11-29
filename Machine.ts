@@ -664,14 +664,14 @@ export namespace Machine {
   }
 
   // of the folders given (home as ~, a pattern as the shell expands it),
-  // those that are a git repository's folder or its .git folder, or hold a
-  // repository at most REPO_DEPTH folders down; looked for till REPO_MS
-  // runs out, not in a link, a hidden folder under it or one of installed
-  // packages. A .git that is a file (a worktree's, a submodule's) keeps no
-  // history
+  // those that are a git repository's folder or its .git folder, or, not
+  // in a repository, hold one at most REPO_DEPTH folders down; looked for
+  // till REPO_MS runs out, not in a link, a hidden folder under it or one
+  // of installed packages. A .git that is a file (a worktree's, a
+  // submodule's) keeps no history
   export function repos(paths: string[]): string[] {
     const until = Date.now() + REPO_MS;
-    return paths.filter((p) => expanded(Machine.home(p)).some((dir) => holds(dir, until)));
+    return paths.filter((p) => expanded(Machine.home(p), until).some((dir) => holds(dir, until)));
   }
 
   export function nap(ms: number, signal: AbortSignal): Promise<void> {
@@ -688,59 +688,80 @@ export namespace Machine {
 
 }
 
-// a SKILL.md's YAML frontmatter, from its first 64 KB; a regular file only,
-// so a FIFO or device can't hang the device. Lenient like Claude Code: a
-// plain value with ": " in it is read as text, not dropped.
-// the folders a path names: itself, or what its pattern matches
-function expanded(p: string): string[] {
+// the folders a path names: itself, or what its pattern matches till until
+function expanded(p: string, until: number): string[] {
   const steps = p.split(/[\\/]/);
   const at = steps.findIndex((s) => /[*?[{]/.test(s));
   if (at === -1) {
     return [p];
   }
   const from = steps.slice(0, at).join("/") || "/";
-  const pattern = steps.slice(at).join("/");
+  const found: string[] = [];
   try {
-    return [...new Bun.Glob(pattern).scanSync({ cwd: from, onlyFiles: false, dot: steps.slice(at).some((s) => s.startsWith(".")), followSymlinks: false })].map((f) => path.join(from, f));
-  } catch {
-    return [];
-  }
+    for (const f of new Bun.Glob(steps.slice(at).join("/")).scanSync({ cwd: from, onlyFiles: false, dot: steps.slice(at).some((s) => s.startsWith(".")), followSymlinks: false })) {
+      if (Date.now() > until) {
+        break;
+      }
+      found.push(path.join(from, f));
+    }
+  } catch {}
+  return found;
 }
 
-function is_dir(p: string): boolean {
+// a folder, not a link to one (followed: one named with a / after it, as
+// rm follows it)
+function is_dir(p: string, followed = false): boolean {
   try {
-    return fs.lstatSync(p).isDirectory();
+    return (followed ? fs.statSync(p) : fs.lstatSync(p)).isDirectory();
   } catch {
     return false;
   }
 }
 
-function holds(dir: string, until: number): boolean {
-  if (!is_dir(dir) || path.basename(dir) === "node_modules") {
-    return false;
-  }
-  if (path.basename(dir) === ".git") {
-    return true;
-  }
-  let level = [dir];
-  for (let depth = 0; depth <= REPO_DEPTH && level.length > 0; depth++) {
-    if (level.some((d) => is_dir(path.join(d, ".git")))) {
+// a folder in a repository: one of the folders it's in has a .git folder
+// with a HEAD, so a stray empty .git doesn't hide what's below it
+function inside_repo(dir: string): boolean {
+  for (let up = path.dirname(dir); up !== path.dirname(up); up = path.dirname(up)) {
+    if (is_dir(path.join(up, ".git")) && fs.existsSync(path.join(up, ".git", "HEAD"))) {
       return true;
     }
-    level = level.flatMap((d) => {
-      if (Date.now() > until) {
-        return [];
-      }
-      try {
-        return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith(".")).map((e) => path.join(d, e.name));
-      } catch {
-        return [];
-      }
-    });
   }
   return false;
 }
 
+// dir is a repository or its .git; one not in a repository is also asked
+// whether it holds one further down (in one, what's below it, such as a
+// build's or a package manager's clones, goes with it)
+function holds(dir: string, until: number): boolean {
+  const bare = dir.replace(/[\\/]+$/, "") || dir;
+  if (!is_dir(dir, bare !== dir) || path.basename(bare) === "node_modules") {
+    return false;
+  }
+  if (path.basename(bare) === ".git" || is_dir(path.join(bare, ".git"))) {
+    return true;
+  }
+  if (inside_repo(bare)) {
+    return false;
+  }
+  let level = [bare];
+  for (let depth = 1; depth <= REPO_DEPTH && level.length > 0 && Date.now() <= until; depth++) {
+    level = level.flatMap((d) => {
+      try {
+        return Date.now() > until ? [] : fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith(".")).map((e) => path.join(d, e.name));
+      } catch {
+        return [];
+      }
+    });
+    if (level.some((d) => Date.now() <= until && is_dir(path.join(d, ".git")))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// a SKILL.md's YAML frontmatter, from its first 64 KB; a regular file only,
+// so a FIFO or device can't hang the device. Lenient like Claude Code: a
+// plain value with ": " in it is read as text, not dropped.
 function skill_head(file: string): unknown {
   if (!fs.statSync(file).isFile()) {
     return null;

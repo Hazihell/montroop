@@ -56,8 +56,8 @@ export type Gated = { ok: boolean; note: string; answers?: Answers };
 // close, the run takes no more, so a message sent after goes to the next
 export type Inbox = { pending: () => boolean; next: () => Promise<string | null>; close: () => void };
 
-// emit: an event told to the server and logged; parks: whether a rule has
-// the owner answer the call first; gate: before a tool of the provider's
+// emit: an event told to the server and logged; parks: whether a rule may
+// have the owner answer the call first, so gate is asked; gate: before a tool of the provider's
 // own runs, parked if a rule says so (stop: dropped); ask: a question a
 // tool of the provider's own puts to the owner (Question), parked till
 // they answer it; call: one of Montroop's tools (Job.tools), run once,

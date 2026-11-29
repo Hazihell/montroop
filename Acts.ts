@@ -620,7 +620,7 @@ function felled(name: string, args: string[], fed: string | null): string[] {
   let deletes = false;
   for (let n = 0; n < test.length; n++) {
     const a = test[n] ?? "";
-    if (/^-(mindepth|maxdepth|type)$/.test(a)) {
+    if (a === "-mindepth") {
       n++;
     } else if (/^-(exec|execdir|ok|okdir)$/.test(a)) {
       deletes ||= /^(rm|unlink|shred)$/.test(base(test[n + 1] ?? ""));
@@ -637,11 +637,13 @@ function felled(name: string, args: string[], fed: string | null): string[] {
 }
 
 // a path from home (~) or the root: from where the commands run, when
-// that is known that way; null when it can't be told
+// that is known that way; null when it can't be told. A / after it stays,
+// as rm follows a link named so
 function rooted(st: State, path: string): string | null {
   const h = here(st);
   const at = ABSOLUTE.test(path) ? path : h !== null && ABSOLUTE.test(h) ? h + "/" + path : null;
-  return at === null ? null : tidy(at.replace(/^(\$HOME|\$\{HOME\})(?=\/|$)/, "~"));
+  const tidied = at === null ? null : tidy(at.replace(/^(\$HOME|\$\{HOME\})(?=\/|$)/, "~"));
+  return tidied === null || !/[^/]\/+$/.test(path) || tidied.endsWith("/") ? tidied : tidied + "/";
 }
 
 // a path with its . and .. steps taken, as far as they go
@@ -858,8 +860,10 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   const opened = fields.slice(fields.length - argv.length);
 
   // the folders it deletes whole, where the call says they are (not on
-  // another computer); one that is or holds a repository is shown as REPO
-  const filled = new Set(opened.filter((x) => x.open).map((x) => x.v));
+  // another computer; home filled in, but no other variable); one that is
+  // or holds a repository is shown as REPO, after its words when it is
+  // none of them (fed in, or find's own folder)
+  const filled = new Set(opened.filter((x) => x.open && !PLAIN.test(x.v)).map((x) => x.v));
   const fell = st.far ? [] : felled(name, argv.slice(1), fed ? fedin : null).filter((p) => !filled.has(p)).flatMap((p) => rooted(st, p) ?? []);
   out.felled.push(...fell);
   const repo = (p: string) => {
@@ -867,8 +871,9 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
     return at !== null && fell.includes(at) && out.repos.has(at);
   };
   if (fell.some((f) => out.repos.has(f))) {
-    const fed_repo = fed && fedin !== null && fedin.split(/\s+/).some(repo);
-    return { ...keep, line: [...c.words.map((w) => (repo(value(w, st).v) ? REPO : shown_as(w).shown)), ...c.redirs.map((r) => r.op + place(value(r.to, st), st))].join(" ") + (fed_repo ? " " + REPO : "") };
+    const words = c.words.map((w) => (repo(value(w, st).v) ? REPO : shown_as(w).shown));
+    const shown = [...words, ...(words.includes(REPO) ? [] : [REPO]), ...c.redirs.map((r) => r.op + place(value(r.to, st), st))];
+    return { ...keep, line: shown.join(" ") };
   }
   const shell = SHELLS.has(name);
   const dash = shell ? argv.findIndex((a, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) : -1;
@@ -897,7 +902,7 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   if (MOVES.has(name)) {
     const to = argv.slice(1).find((a) => !a.startsWith("-") || a === "-") ?? "~";
     const shown = words.find((x) => x.v === to)?.shown ?? to;
-    const now = shown === to && PLAIN.test(to) && (ABSOLUTE.test(to) || here(st) !== null) ? key(st, to) : null;
+    const now = (shown === to || shown === "\"" + to + "\"") && PLAIN.test(to) && (ABSOLUTE.test(to) || here(st) !== null) ? key(st, to) : null;
     const stacked = ABSOLUTE.test(to) ? ["cd " + shown] : [...st.cd, "cd " + shown];
     const moved = now === null ? stacked : now === "." ? [] : ["cd " + now];
     [st.cd, st.back] = [name === "popd" || to === "-" ? st.back : moved, st.cd];
@@ -1178,20 +1183,24 @@ function browser(tool: string, server: string, verb: string, args: Record<string
   return acts.map((t) => ({ tool: t, text, ...(read ? { read: true as const } : {}) }));
 }
 
-function shell_command(tool: string, args: Record<string, unknown>): string | null {
+// a tool's server and its own name, as server__name
+function tool_parts(tool: string): [string, string] {
   const cut = tool.lastIndexOf("__");
-  return /^(shell|bash)$/i.test(cut === -1 ? tool : tool.slice(cut + 2)) && typeof args.command === "string" ? args.command : null;
+  return cut === -1 ? ["", tool] : [tool.slice(0, cut), tool.slice(cut + 2)];
+}
+
+function shell_command(verb: string, args: Record<string, unknown>): string | null {
+  return /^(shell|bash)$/i.test(verb) && typeof args.command === "string" ? args.command : null;
 }
 
 export namespace Acts {
 
   // repos: the folders it deletes whole (felled) that are, or hold, a
   // repository
-  export function of(tool: string, args: Record<string, unknown>, repos: ReadonlySet<string> = new Set()): Act[] {
+  export function of(tool: string, args: Record<string, unknown>, repos: ReadonlySet<string>): Act[] {
     const { device: _, ...rest } = args;
-    const cut = tool.lastIndexOf("__");
-    const [server, verb] = cut === -1 ? ["", tool] : [tool.slice(0, cut), tool.slice(cut + 2)];
-    const command = shell_command(tool, rest);
+    const [server, verb] = tool_parts(tool);
+    const command = shell_command(verb, rest);
     if (command !== null) {
       return shell(tool, command, repos).acts;
     }
@@ -1204,7 +1213,7 @@ export namespace Acts {
   // the folders a shell command deletes with all in them, as paths from
   // home (~) or the root, where the command says where they are
   export function felled(tool: string, args: Record<string, unknown>): string[] {
-    const command = shell_command(tool, args);
+    const command = shell_command(tool_parts(tool)[1], args);
     return command === null ? [] : [...new Set(shell(tool, command, new Set()).felled)];
   }
 

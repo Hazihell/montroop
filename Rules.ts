@@ -43,12 +43,15 @@ const PROJECTS = String.raw`(?![^\s;&|]*\.\.)` + HOME + String.raw`/((?!\.|(Libr
 const PROJECT  = PROJECTS + String.raw`/[^/\s"';&|*?[{]`;
 const IN_PROJECT = PROJECTS + String.raw`/[^/\s"';&|*?[{]+/[^/\s"';&|]`;
 
+// the temporary folders and the cache folder
+const TEMP    = String.raw`(/tmp|/var/tmp|` + HOME + String.raw`/\.cache)`;
+const FREE    = new RegExp("^(<scratch>|" + TEMP + ")(?=/|$)");
+
 // a path that starts outside a project, the scratch folder, the temporary
 // folders and the cache folder, or climbs with .. (past a link, any may
 // lead out)
 const CLIMBS  = String.raw`\.\.(?=$|[\s/"';&|)])`;
-const FREE    = new RegExp(String.raw`^(<scratch>|(/tmp|/var/tmp|` + HOME + String.raw`/\.cache))(?=/|$)`);
-const OUTSIDE = String.raw`(?!<scratch>|/dev/(null|stdout|stderr)\b|(/tmp|/var/tmp|` + HOME + String.raw`/\.cache)(?=$|[\s/"';&|)])(?![^\s;&|]*/\.\.)|` + IN_PROJECT + String.raw`)(/|~|` + CLIMBS + String.raw`|\.\/` + CLIMBS + String.raw`|[^\s/;&|"'<>]+(/[^\s;&|"'<>]*)?/` + CLIMBS + String.raw`|\$HOME|\$\{HOME\}|\$env:|[A-Za-z]:[\\/])`;
+const OUTSIDE = String.raw`(?!<scratch>|/dev/(null|stdout|stderr)\b|` + TEMP + String.raw`(?=$|[\s/"';&|)])(?![^\s;&|]*/\.\.)|` + IN_PROJECT + String.raw`)(/|~|` + CLIMBS + String.raw`|\.\/` + CLIMBS + String.raw`|[^\s/;&|"'<>]+(/[^\s;&|"'<>]*)?/` + CLIMBS + String.raw`|\$HOME|\$\{HOME\}|\$env:|[A-Za-z]:[\\/])`;
 
 // where a command's name stands after another on its line (NEXT): after a
 // pipe, a list's operator, a bracket or backtick, a keyword or !, a
@@ -80,12 +83,12 @@ export const ASK: Rule[] = [
   { what: "Pay or buy something", tools: "*__pay*, *__*_pay*, *__*payment*, *__*purchase*, *__*checkout*, *__buy*, *__*_buy*, *__order*, *__*_order*, *__*charge*, *__*transfer*, !*__*git_checkout*, !*__t3_*, " + READS, args: "" },
   { what: "Pay or buy something", tools: ACTS, args: PAYS },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: CMD + DELETES + String.raw`\b[^;&|\n]*[ \t]["']?` + OUTSIDE },
-  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: CMD + "(" + DELETES + String.raw`|find)\b[^;&|\n]*[ \t]["']?` + REPO + String.raw`(?=$|[\s"';&|)])` },
+  { what: "Delete a git repository or a folder that holds one", tools: "shell", args: CMD + "(" + DELETES + String.raw`|find)\b[^;&|\n]*[ \t]["']?` + REPO + String.raw`(?=$|[\s"';&|)])` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\b(cd|pushd|Set-Location)\s+["']?(?!` + PROJECT + ")" + OUTSIDE + String.raw`[^\n]*?` + NEXT + DELETES + String.raw`\b[^;&|\n]*[ \t]["']?(?!<scratch>|[-/~]|\$HOME|\$env:|[A-Za-z]:[\\/])[^\s;&|]` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\bfind\s+["']?(?!` + PROJECT + String.raw`[^\n;&|]*?\s-(i?name|type|i?path|i?regex|mindepth|newer|mtime|mmin|size)\b)` + OUTSIDE + String.raw`[^\n]*\s(-delete\b|-(exec|execdir|ok|okdir)\s+((\S*/)?(rm|rmdir|unlink|shred|trash-put)\b|(\S*/)?(ba|z|da|k)?sh\s+-c\s+["'][^"'\n]*\b(rm|rmdir|unlink|shred)\b))|\b(gh|glab)\s+repo\s+delete\b|\bgh\s+api\b(?=[^\n;&|]*\s(-X|--method)[\s=]*DELETE\b)[^\n;&|]*\srepos/[^/\s]+/[^/\s]+["']?(\s|$)|\b(terraform|tofu)\s+(destroy|apply\b[^\n;&|]*\s-destroy)\b|\bpulumi\s+destroy\b|\baws\s+s3\s+(rb\b|rm\b[^\n;&|]*\s--recursive)|\b(gsutil\s+(-m\s+)?rm|gcloud\s+storage\s+rm)\b[^\n;&|]*\s(-r|--recursive)\b|\baz\s+group\s+delete\b|\bkubectl\s+delete\s+(namespace|ns|pvc?|persistentvolume(claim)?s?)\b|\b(docker|podman)\s+(volume\s+(rm|prune)|system\s+prune\b[^\n;&|]*\s--volumes)\b|\b(docker[\s-]compose|podman[\s-]compose)\s+down\b[^\n;&|]*\s(-v|--volumes)\b` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`(^|\n)(?=[^\n]*[\s"'=(]((?<!\b(cd|pushd|Set-Location)\s+["']?)|(?!` + PROJECT + "))" + OUTSIDE + String.raw`)[^\n]*\bxargs\b[^\n|;&]*\b(rm|rmdir|unlink|shred|trash-put)\b|\b(unlink|rmtree|rm_rf)\s*\(?\s*(glob\s*\(\s*|[\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\b(unlinkSync|rmdir|rmdirSync|removedirs|os\.remove|rmSync|rm|rm_r)\s*\(\s*([\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\bPath(\.home\(\)|\s*\(\s*["']` + OUTSIDE + String.raw`)[^\n]*?\.\s*(unlink|rmdir)\s*\(` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: CMD + String.raw`rsync\b(?=[^\n;&|]*\s--del(ete[\w-]*)?\b)[^\n;&|]*\s["']?(` + OUTSIDE + String.raw`|[\w.-]+(@[\w.-]+)?:)[^\s;&|]*["']?(\s+-\S+)*(\s+\d*[<>](?!scratch>)\S*)*\s*($|\n|[;&|])|` + CMD + String.raw`truncate\b[^\n;&|]*\s["']?` + OUTSIDE + "|" + CMD + String.raw`dd\b[^\n;&|]*\bof=["']?` + OUTSIDE + "|" + CMD + String.raw`cp\b[^\n;&|]*\s/dev/null\s+["']?` + OUTSIDE + "|" + CMD + String.raw`(:|true)\s*>>?\s*["']?` + OUTSIDE },
-  { what: "Delete files or data outside a project or the scratch folder", tools: "*__*delete*, *__*remove_file*, *__*remove_dir*, *__*remove_folder*, *__*remove_path*, *__*trash*, *__*destroy*, *__*drop*, *__*purge*, *__*erase*, *__*wipe*, !*__*dropdown*, !*__*delete*branch*, !*__github__delete_file, !*__*scheduled_task*, !*__t3_*, " + READS, args: String.raw`(^|\n)(?!<scratch>|(/tmp|/var/tmp|` + HOME + String.raw`/\.cache)(?=/|$)(?![^\n]*/\.\.)|` + IN_PROJECT + String.raw`(?![^\n]*/\.\.))` },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "*__*delete*, *__*remove_file*, *__*remove_dir*, *__*remove_folder*, *__*remove_path*, *__*trash*, *__*destroy*, *__*drop*, *__*purge*, *__*erase*, *__*wipe*, !*__*dropdown*, !*__*delete*branch*, !*__github__delete_file, !*__*scheduled_task*, !*__t3_*, " + READS, args: String.raw`(^|\n)(?!<scratch>|` + TEMP + String.raw`(?=/|$)(?![^\n]*/\.\.)|` + IN_PROJECT + String.raw`(?![^\n]*/\.\.))` },
   { what: "Delete database data", tools: "shell", args: String.raw`(^|\n)(?=[^\n]*` + DB + String.raw`)(?![^\n]*` + TEST_DB + String.raw`)(?![^\n]*\bPGHOST=["']?(localhost|127\.0\.0\.1)(?=[\s"'])(?![^\n]*\s(-h|--host)[\s=]))(?!` + PROJECT_DB + String.raw`)[\s\S]*?(` + WIPES + ")|" + CMD + String.raw`(dropdb|mysqladmin\b[^\n;&|]*\sdrop)\b(?![^\n;&|]*(\w_test\b|\btest_\w|\s(-h|--host)[\s=]+(localhost|127\.0\.0\.1)(?=[\s"':/;&|]|$)))((?<!\bPGHOST=["']?(localhost|127\.0\.0\.1)["']?\s+([A-Za-z_]\w*=\S*\s+)*(dropdb|mysqladmin\b[^\n;&|]*\sdrop))|(?=[^\n;&|]*\s(-h|--host)[\s=]))` },
   { what: "Delete database data", tools: "*__*sql*, *__*query*", args: WIPES },
   { what: "Force push to a main branch", tools: "shell", args: CMD + String.raw`git\s+(-[Cc]\s+("[^"\n]*"|'[^'\n]*'|\S+)\s+|--[\w-]+(=\S+)?\s+)*push\b((?=[^\n|;&]*\s(--force(-with-lease)?(?![\w-])|--delete\b|-[a-zA-Z]*[fd][a-zA-Z]*\b|[+:]))(?=[^\n|;&]*([\s+:]["']?(refs/heads/)?(main|master|staging)(?=$|[\s;&|)"'\x60])|\s--all\b|refs/heads/\*))|[^\n|;&]*\s--mirror\b)|\bgh\s+api\b(?=[^\n;&|]*\s(-X|--method)[\s=]*DELETE\b)[^\n;&|]*git/refs/heads/(main|master|staging)\b` },
@@ -189,7 +192,7 @@ export namespace Rules {
   // read with the scratch folder of the device it runs on (device: the
   // tool's own, else the one its arguments name), find asked of that
   // device (null: none named); search asks no one
-  export function montroop(rules: Rule[], tool: string, args: Record<string, unknown>, device: string | null, scratch: Record<string, string>, find: (on: string | null, felled: string[]) => string[] | Promise<string[]> = () => []): Promise<Rule | null> {
+  export function montroop(rules: Rule[], tool: string, args: Record<string, unknown>, device: string | null, scratch: Record<string, string>, find: (on: string | null, felled: string[]) => string[] | Promise<string[]>): Promise<Rule | null> {
     const on = device ?? (typeof args.device === "string" ? args.device : null);
     return tool === "search" ? Promise.resolve(null) : Rules.checked(rules, tool, args, on === null ? null : scratch[on] ?? null, (felled) => find(on, felled));
   }
