@@ -32,7 +32,7 @@ test("the folders a shell command deletes whole are named from home or the root,
   expect(felled("bash -c 'cd /home/sam/Dev && rm --recursive app'")).toEqual(["/home/sam/Dev/app"]);
   expect(felled("cd $HOME/Dev && npx rimraf app old")).toEqual(["~/Dev/app", "~/Dev/old"]);
   expect(felled(`rm -rf "$HOME/Dev/a" && cd "\${HOME}/Dev" && rm -rf b`)).toEqual(["~/Dev/a", "~/Dev/b"]);
-  expect(felled("cd ~/Dev/99x && rm -rf *")).toEqual(["~/Dev/99x/*"]);
+  expect(felled("cd ~/Dev/99x && rm -rf * ola-ui/{.git,dist}")).toEqual(["~/Dev/99x/*", "~/Dev/99x/ola-ui/{.git,dist}"]);
   expect(felled("cd ~/Dev/99x && find ola-ui -mindepth 1 -delete && find api -exec rm -rf {} +")).toEqual(["~/Dev/99x/ola-ui", "~/Dev/99x/api"]);
   expect(felled("cd ~/Dev/99x/ola-ui && find -delete")).toEqual(["~/Dev/99x/ola-ui"]);
   expect(felled("cd ~/Dev/99x && find ola-ui -type d -exec rm -rf {} + ; find api -maxdepth 0 -exec rm -r {} ';'")).toEqual(["~/Dev/99x/ola-ui", "~/Dev/99x/api"]);

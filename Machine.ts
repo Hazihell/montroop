@@ -704,7 +704,7 @@ function expanded(p: string, until: number): string[] {
     const glob = new Bun.Glob(step.replace(/\*\*+/g, "*"));
     found = found.flatMap((f) => {
       try {
-        return Date.now() > until ? [] : fs.readdirSync(f).filter((name) => (step.startsWith(".") || !name.startsWith(".")) && glob.match(name)).map((name) => path.join(f, name));
+        return Date.now() > until ? [] : fs.readdirSync(f).filter((name) => (/(^|[{,])\./.test(step) || !name.startsWith(".")) && glob.match(name)).map((name) => path.join(f, name));
       } catch {
         return [];
       }
@@ -727,7 +727,7 @@ function is_dir(p: string, followed = false): boolean {
 // .git folder with a HEAD, so neither a repository of the home folder
 // itself nor a stray empty .git hides what's below it
 function inside_repo(dir: string): boolean {
-  const home = os.homedir();
+  const home = fs.realpathSync(os.homedir());
   for (let up = path.dirname(dir); up !== path.dirname(up) && up !== home; up = path.dirname(up)) {
     if (is_dir(path.join(up, ".git")) && fs.existsSync(path.join(up, ".git", "HEAD"))) {
       return true;
@@ -736,7 +736,8 @@ function inside_repo(dir: string): boolean {
   return false;
 }
 
-// dir is a repository or its .git; one not in a repository is also asked
+// dir, where it really is, is a repository or its .git; one not in a
+// repository is also asked
 // whether it holds one further down (in one, what's below it, such as a
 // build's or a package manager's clones, goes with it)
 function holds(dir: string, until: number): boolean {
@@ -744,7 +745,7 @@ function holds(dir: string, until: number): boolean {
   if (!is_dir(dir, named !== dir) || path.basename(named) === "node_modules") {
     return false;
   }
-  const bare = named === dir ? dir : fs.realpathSync(named);
+  const bare = fs.realpathSync(named);
   if (path.basename(bare) === ".git" || is_dir(path.join(bare, ".git"))) {
     return true;
   }

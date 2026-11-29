@@ -29,21 +29,21 @@ test("of the folders given, those that are a git repository, its .git, or hold o
   fs.writeFileSync(path.join(folder("dev", "wt"), ".git"), "gitdir: " + app + "/.git/worktrees/wt\n");
   repo("dev", "deep", "a", "b", "c", "d");
   fs.symlinkSync(app, path.join(DIR, "dev", "link"));
-  repo("others", "clone");
+  repo("others", "group", "clone");
   fs.symlinkSync(path.join(DIR, "others"), path.join(app, "ext"));
   folder("stray", ".git");
   repo("stray", "group", "app");
 
-  const given = ["dev/group/app", "dev/group", "dev", "dev/group/app/.git", "dev/group/app/node_modules", "dev/group/app/src", "dev/group/app/build", "dev/cached", "dev/deps", "dev/wt", "dev/deep", "dev/link", "dev/gone", "dev/link/", "dev/group/app/ext", "dev/group/app/ext/", "stray/group"];
-  expect(Machine.repos(given.map((p) => DIR + "/" + p)).map((p) => p.slice(DIR.length + 1))).toEqual(["dev/group/app", "dev/group", "dev", "dev/group/app/.git", "dev/link/", "dev/group/app/ext/", "stray/group"]);
+  const given = ["dev/group/app", "dev/group", "dev", "dev/group/app/.git", "dev/group/app/node_modules", "dev/group/app/src", "dev/group/app/build", "dev/cached", "dev/deps", "dev/wt", "dev/deep", "dev/link", "dev/gone", "dev/link/", "dev/group/app/ext", "dev/group/app/ext/", "dev/group/app/ext/group", "stray/group"];
+  expect(Machine.repos(given.map((p) => DIR + "/" + p)).map((p) => p.slice(DIR.length + 1))).toEqual(["dev/group/app", "dev/group", "dev", "dev/group/app/.git", "dev/link/", "dev/group/app/ext/", "dev/group/app/ext/group", "stray/group"]);
 });
 
-test("a folder named by a pattern is told, as it was given, when what the pattern matches holds a repository; ** matches one folder, as in a shell", () => {
+test("a folder named by a pattern is told, as it was given, when what the pattern matches holds a repository; ** matches one folder, as in a shell, and a hidden name in braces is matched", () => {
   repo("globs", "group", "app");
   folder("globs", "empty", "src");
   repo("starred", "a", "b", "app");
-  const given = ["globs/group/*", "globs/empty/*", "globs/*/app", "globs/{empty,group}", "globs/none/*", "starred/**/app"].map((p) => path.join(DIR, p));
-  expect(Machine.repos(given).map((p) => path.relative(DIR, p))).toEqual(["globs/group/*", "globs/*/app", "globs/{empty,group}"]);
+  const given = ["globs/group/*", "globs/empty/*", "globs/*/app", "globs/{empty,group}", "globs/none/*", "starred/**/app", "starred/**/b/app", "globs/group/app/{src,.git}"].map((p) => path.join(DIR, p));
+  expect(Machine.repos(given).map((p) => path.relative(DIR, p))).toEqual(["globs/group/*", "globs/*/app", "globs/{empty,group}", "starred/**/b/app", "globs/group/app/{src,.git}"]);
 });
 
 test("a repository of the home folder itself doesn't hide the repositories in the folders under it", () => {
