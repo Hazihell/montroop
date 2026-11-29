@@ -86,6 +86,21 @@ export namespace Run {
     return promise;
   }
 
+  // several messages at once, all in the queue before the run takes the
+  // first, so no save of the queue in between leaves one out
+  export function take_all<Q, M>(run: Run<Q, M>, qs: Q[]): void {
+    if (qs.length === 0) {
+      return;
+    }
+    run.queue.push(...qs.map((q) => ({ q, done: () => {} })));
+    if (!run.busy) {
+      run.going = loop(run);
+      return;
+    }
+    safe(run, () => run.kind.queued(run));
+    run.call?.wake();
+  }
+
   // a run whose call a server before this one started, still running
   // (Held): its loop goes on from that call, made by made
   export function adopt<Q, M>(run: Run<Q, M>, made: (on: (ev: Event) => void) => Call): void {

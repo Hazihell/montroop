@@ -1325,7 +1325,7 @@ export namespace Chat {
           mem.queue = [...chat.main.queue.map((x) => x.q), ...says];
           Memory.save_queue(mem);
           Memory.save(mem);
-          says.forEach((q) => void Run.take(chat.main, q));
+          Run.take_all(chat.main, says);
         }
         timer_owed(chat);
         Chat.timed(chat);
