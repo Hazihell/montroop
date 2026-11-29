@@ -6,7 +6,7 @@
 // its arguments. Free of the server's modules, so Settings in the browser
 // reads them too.
 
-import { Acts } from "./Acts.ts";
+import { Acts, REPO } from "./Acts.ts";
 import { rec } from "./Json.ts";
 
 export type Rule = { what: string; tools: string; args: string; reads?: true };
@@ -47,6 +47,7 @@ const IN_PROJECT = PROJECTS + String.raw`/[^/\s"';&|*?[{]+/[^/\s"';&|]`;
 // folders and the cache folder, or climbs with .. (past a link, any may
 // lead out)
 const CLIMBS  = String.raw`\.\.(?=$|[\s/"';&|)])`;
+const FREE    = new RegExp(String.raw`^(<scratch>|(/tmp|/var/tmp|` + HOME + String.raw`/\.cache))(?=/|$)`);
 const OUTSIDE = String.raw`(?!<scratch>|/dev/(null|stdout|stderr)\b|(/tmp|/var/tmp|` + HOME + String.raw`/\.cache)(?=$|[\s/"';&|)])(?![^\s;&|]*/\.\.)|` + IN_PROJECT + String.raw`)(/|~|` + CLIMBS + String.raw`|\.\/` + CLIMBS + String.raw`|[^\s/;&|"'<>]+(/[^\s;&|"'<>]*)?/` + CLIMBS + String.raw`|\$HOME|\$\{HOME\}|\$env:|[A-Za-z]:[\\/])`;
 
 // where a command's name stands after another on its line (NEXT): after a
@@ -79,6 +80,7 @@ export const ASK: Rule[] = [
   { what: "Pay or buy something", tools: "*__pay*, *__*_pay*, *__*payment*, *__*purchase*, *__*checkout*, *__buy*, *__*_buy*, *__order*, *__*_order*, *__*charge*, *__*transfer*, !*__*git_checkout*, !*__t3_*, " + READS, args: "" },
   { what: "Pay or buy something", tools: ACTS, args: PAYS },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: CMD + DELETES + String.raw`\b[^;&|\n]*[ \t]["']?` + OUTSIDE },
+  { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: CMD + "(" + DELETES + String.raw`|find)\b[^;&|\n]*[ \t]["']?` + REPO + String.raw`(?=$|[\s"';&|)])` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\b(cd|pushd|Set-Location)\s+["']?(?!` + PROJECT + ")" + OUTSIDE + String.raw`[^\n]*?` + NEXT + DELETES + String.raw`\b[^;&|\n]*[ \t]["']?(?!<scratch>|[-/~]|\$HOME|\$env:|[A-Za-z]:[\\/])[^\s;&|]` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`\bfind\s+["']?(?!` + PROJECT + String.raw`[^\n;&|]*?\s-(i?name|type|i?path|i?regex|mindepth|newer|mtime|mmin|size)\b)` + OUTSIDE + String.raw`[^\n]*\s(-delete\b|-(exec|execdir|ok|okdir)\s+((\S*/)?(rm|rmdir|unlink|shred|trash-put)\b|(\S*/)?(ba|z|da|k)?sh\s+-c\s+["'][^"'\n]*\b(rm|rmdir|unlink|shred)\b))|\b(gh|glab)\s+repo\s+delete\b|\bgh\s+api\b(?=[^\n;&|]*\s(-X|--method)[\s=]*DELETE\b)[^\n;&|]*\srepos/[^/\s]+/[^/\s]+["']?(\s|$)|\b(terraform|tofu)\s+(destroy|apply\b[^\n;&|]*\s-destroy)\b|\bpulumi\s+destroy\b|\baws\s+s3\s+(rb\b|rm\b[^\n;&|]*\s--recursive)|\b(gsutil\s+(-m\s+)?rm|gcloud\s+storage\s+rm)\b[^\n;&|]*\s(-r|--recursive)\b|\baz\s+group\s+delete\b|\bkubectl\s+delete\s+(namespace|ns|pvc?|persistentvolume(claim)?s?)\b|\b(docker|podman)\s+(volume\s+(rm|prune)|system\s+prune\b[^\n;&|]*\s--volumes)\b|\b(docker[\s-]compose|podman[\s-]compose)\s+down\b[^\n;&|]*\s(-v|--volumes)\b` },
   { what: "Delete files or data outside a project or the scratch folder", tools: "shell", args: String.raw`(^|\n)(?=[^\n]*[\s"'=(]((?<!\b(cd|pushd|Set-Location)\s+["']?)|(?!` + PROJECT + "))" + OUTSIDE + String.raw`)[^\n]*\bxargs\b[^\n|;&]*\b(rm|rmdir|unlink|shred|trash-put)\b|\b(unlink|rmtree|rm_rf)\s*\(?\s*(glob\s*\(\s*|[\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\b(unlinkSync|rmdir|rmdirSync|removedirs|os\.remove|rmSync|rm|rm_r)\s*\(\s*([\w.]+\s*\(\s*)?["'\x60]` + OUTSIDE + String.raw`|\bPath(\.home\(\)|\s*\(\s*["']` + OUTSIDE + String.raw`)[^\n]*?\.\s*(unlink|rmdir)\s*\(` },
@@ -155,23 +157,41 @@ export namespace Rules {
     return [...new Set([dir, dir.replace(/\\/g, "/"), home, home.replace(/\\/g, "/")])].reduce((t, d) => t.replace(inside(d), SCRATCH), text);
   }
 
+  // the folders a call deletes with all in them (Acts.felled), but for
+  // those in the scratch folder, the temporary folders or the cache folder:
+  // the ones the device is asked whether they are, or hold, a repository
+  export function felled(tool: string, args: Record<string, unknown>, scratch: string | null): string[] {
+    return Acts.felled(tool, args).filter((p) => !FREE.test(seen(p, scratch)));
+  }
+
   // the first rule that names the call's tool, or one an act of it stands
   // for, and, if it has arguments, an act of that tool they match (a rule
-  // that reads: also what only looks, and all of the call's own arguments)
-  export function match(rules: Rule[], tool: string, args: Record<string, unknown>, scratch: string | null): Rule | null {
-    const acts = Acts.of(tool, args).map((a) => ({ ...a, text: seen(a.text, scratch) }));
+  // that reads: also what only looks, and all of the call's own arguments);
+  // repos: the folders it deletes whole that are, or hold, a repository
+  export function match(rules: Rule[], tool: string, args: Record<string, unknown>, scratch: string | null, repos: string[] = []): Rule | null {
+    const acts = Acts.of(tool, args, new Set(repos)).map((a) => ({ ...a, text: seen(a.text, scratch) }));
     const done = acts.filter((a) => a.read !== true);
     const all = [{ tool, text: seen(Acts.all(args), scratch) }, ...acts];
     const tools = [tool, ...acts.map((a) => a.tool)];
     return rules.find((r) => (r.args === "" ? tools.some((t) => named(r.tools, t)) : (r.reads === true ? all : done).some((a) => named(r.tools, a.tool) && new RegExp(r.args, "i").test(a.text)))) ?? null;
   }
 
-  // the rule a call of Montroop's tools matches, its arguments read with the
-  // scratch folder of the device it runs on (device: the tool's own, else
-  // the one its arguments name); search asks no one
-  export function montroop(rules: Rule[], tool: string, args: Record<string, unknown>, device: string | null, scratch: Record<string, string>): Rule | null {
+  // the rule a call matches; one that no rule names and deletes folders
+  // whole is matched again with those of them that are, or hold, a
+  // repository, as find says
+  export async function checked(rules: Rule[], tool: string, args: Record<string, unknown>, scratch: string | null, find: (felled: string[]) => string[] | Promise<string[]>): Promise<Rule | null> {
+    const rule = Rules.match(rules, tool, args, scratch);
+    const felled = rule === null ? Rules.felled(tool, args, scratch) : [];
+    return felled.length === 0 ? rule : Rules.match(rules, tool, args, scratch, await find(felled));
+  }
+
+  // the rule a call of Montroop's tools matches (checked), its arguments
+  // read with the scratch folder of the device it runs on (device: the
+  // tool's own, else the one its arguments name), find asked of that
+  // device (null: none named); search asks no one
+  export function montroop(rules: Rule[], tool: string, args: Record<string, unknown>, device: string | null, scratch: Record<string, string>, find: (on: string | null, felled: string[]) => string[] | Promise<string[]> = () => []): Promise<Rule | null> {
     const on = device ?? (typeof args.device === "string" ? args.device : null);
-    return tool === "search" ? null : Rules.match(rules, tool, args, on === null ? null : scratch[on] ?? null);
+    return tool === "search" ? Promise.resolve(null) : Rules.checked(rules, tool, args, on === null ? null : scratch[on] ?? null, (felled) => find(on, felled));
   }
 
 }

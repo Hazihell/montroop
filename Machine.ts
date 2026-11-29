@@ -76,6 +76,9 @@ export const SCRATCH = (process.env.TROOP_DIR ?? "~/.montroop").replace(/[\\/]+$
 
 const TIMEOUT = [1, 3600];
 
+const REPO_DEPTH = 3;
+const REPO_MS = 2000;
+
 const WAIT = 60;
 
 const EDIT = { type: "object", properties: { path: STR, old: STR, new: STR, all: { type: "boolean" } }, required: ["path", "old", "new"] };
@@ -155,6 +158,9 @@ export namespace Machine {
         }
         case "skill": {
           return Machine.skill(os.homedir(), String(input.name));
+        }
+        case "repos": {
+          return { text: JSON.stringify(Machine.repos(listed(input.paths).filter((x) => typeof x === "string"))), fail: false };
         }
         case "drop": {
           const agent = path.basename(String(input.agent));
@@ -657,6 +663,17 @@ export namespace Machine {
     return { text: "Skill " + name + ", in " + skill.dir + " (its other files are there):\n\n" + text, fail: false };
   }
 
+  // of the folders given (home as ~, a pattern as the shell expands it),
+  // those that are a git repository's folder or its .git folder, or hold a
+  // repository at most REPO_DEPTH folders down; looked for till REPO_MS
+  // runs out, not in a link, a hidden folder under it or one of installed
+  // packages. A .git that is a file (a worktree's, a submodule's) keeps no
+  // history
+  export function repos(paths: string[]): string[] {
+    const until = Date.now() + REPO_MS;
+    return paths.filter((p) => expanded(Machine.home(p)).some((dir) => holds(dir, until)));
+  }
+
   export function nap(ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((ok) => {
       const done = () => {
@@ -674,6 +691,56 @@ export namespace Machine {
 // a SKILL.md's YAML frontmatter, from its first 64 KB; a regular file only,
 // so a FIFO or device can't hang the device. Lenient like Claude Code: a
 // plain value with ": " in it is read as text, not dropped.
+// the folders a path names: itself, or what its pattern matches
+function expanded(p: string): string[] {
+  const steps = p.split(/[\\/]/);
+  const at = steps.findIndex((s) => /[*?[{]/.test(s));
+  if (at === -1) {
+    return [p];
+  }
+  const from = steps.slice(0, at).join("/") || "/";
+  const pattern = steps.slice(at).join("/");
+  try {
+    return [...new Bun.Glob(pattern).scanSync({ cwd: from, onlyFiles: false, dot: steps.slice(at).some((s) => s.startsWith(".")), followSymlinks: false })].map((f) => path.join(from, f));
+  } catch {
+    return [];
+  }
+}
+
+function is_dir(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function holds(dir: string, until: number): boolean {
+  if (!is_dir(dir) || path.basename(dir) === "node_modules") {
+    return false;
+  }
+  if (path.basename(dir) === ".git") {
+    return true;
+  }
+  let level = [dir];
+  for (let depth = 0; depth <= REPO_DEPTH && level.length > 0; depth++) {
+    if (level.some((d) => is_dir(path.join(d, ".git")))) {
+      return true;
+    }
+    level = level.flatMap((d) => {
+      if (Date.now() > until) {
+        return [];
+      }
+      try {
+        return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith(".")).map((e) => path.join(d, e.name));
+      } catch {
+        return [];
+      }
+    });
+  }
+  return false;
+}
+
 function skill_head(file: string): unknown {
   if (!fs.statSync(file).isFile()) {
     return null;

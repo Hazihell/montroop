@@ -14,7 +14,7 @@ import * as path from "node:path";
 import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
 import { Hold, START, type Begin, type Start } from "./Hold.ts";
-import { get, rec, str } from "./Json.ts";
+import { get, list, rec, str } from "./Json.ts";
 import type { Rule } from "./Rules.ts";
 import { active, command, halt, transient } from "./Service.ts";
 import { VERSION, Wire, type Ev, type FromHold, type Scratch, type Told, type ToHold } from "./Wire.ts";
@@ -30,7 +30,8 @@ export type Holder = { id: string; dir: string; unit: string; sock: string };
 // the questions waiting. gone: the holder ended, its log taken in. call:
 // one of Montroop's tools to run for it; took: it has the result of a call.
 // scratch: the devices' scratch folders, which its rules read; rules: the
-// ask rules that park its calls (Gate.rules). mine: the holders this owner
+// ask rules that park its calls (Gate.rules); repos: which of the folders
+// on a device are, or hold, a repository (Tools.repos). mine: the holders this owner
 // has, by id; acks: it acks what it took in itself (ack), else each event
 // is acked once told; live: a main turn's text as it comes
 type On = {
@@ -42,6 +43,7 @@ type On = {
   took    : (id: string, call: string) => void;
   scratch : () => Scratch;
   rules   : (id: string) => Rule[];
+  repos   : (device: string, paths: string[]) => Promise<string[]>;
   mine    : (id: string) => boolean;
   acks?   : boolean;
   live?   : (id: string, ev: Extract<FromHold, { $: "live" }>["ev"]) => void;
@@ -62,7 +64,7 @@ const LINKS = new Map<string, Link>();
 const OWNERS: On[] = [];
 
 // what owns a holder no owner has
-const NONE: On = { held: () => null, told: () => () => {}, welcome: () => {}, gone: () => {}, call: () => {}, took: () => {}, scratch: () => ({}), rules: () => config.ASK, mine: () => true };
+const NONE: On = { held: () => null, told: () => () => {}, welcome: () => {}, gone: () => {}, call: () => {}, took: () => {}, scratch: () => ({}), rules: () => config.ASK, repos: () => Promise.resolve([]), mine: () => true };
 
 export namespace Holders {
 
@@ -246,6 +248,9 @@ export namespace Holders {
       then();
     } else if (msg.$ === "call" && typeof msg.id === "string" && typeof msg.tool === "string") {
       on.call(id, msg.id, msg.tool, rec(msg.input) ? msg.input : {});
+    } else if (msg.$ === "repos" && typeof msg.id === "string" && typeof msg.device === "string") {
+      const ask = msg.id;
+      void on.repos(msg.device, list(msg.paths).filter((p) => typeof p === "string")).then((found) => Wire.send(sock, { $: "repos", id: ask, found }));
     } else if (msg.$ === "took" && typeof msg.id === "string") {
       on.took(id, msg.id);
     } else if (msg.$ === "live" && rec(msg.ev)) {

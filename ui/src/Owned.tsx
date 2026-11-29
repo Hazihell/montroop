@@ -1,6 +1,7 @@
 import { ArrowDownIcon, ArrowUpIcon, XIcon } from "@phosphor-icons/react";
 import { Fragment, useEffect, type ReactNode } from "react";
 import { create } from "zustand";
+import { REPO } from "../../Acts.ts";
 import type { Vendor } from "../../AskAI.ts";
 import { err_why } from "../../Err.ts";
 import { text_of } from "../../Json.ts";
@@ -364,7 +365,7 @@ function Ask(): ReactNode {
   );
   return (
     <div className="set">
-      <span><small>Your mons wait for your yes before a tool call that matches a rule: a card in the chat, and a notification on devices with notifications on. A rule names tools (<code>*</code> for any characters, <code>!</code> to leave one out; device MCP tools are named <code>device_server__tool</code>) and, if any, a regular expression its arguments must match, in which <code>{SCRATCH}</code> is the device's scratch folder. Only what a call does counts, not what it reads: of a shell command, the commands that can change something, one per line; a browser command among them (agent-browser) also counts as the tool <code>shell__browser_&lt;command&gt;</code>, its target and values as the arguments. A rule that also counts reads matches what only reads too, and all of a call's arguments.</small></span>
+      <span><small>Your mons wait for your yes before a tool call that matches a rule: a card in the chat, and a notification on devices with notifications on. A rule names tools (<code>*</code> for any characters, <code>!</code> to leave one out; device MCP tools are named <code>device_server__tool</code>) and, if any, a regular expression its arguments must match, in which <code>{SCRATCH}</code> is the device's scratch folder, and <code>{REPO}</code> a folder a recursive delete removes that is a git repository or holds one. Only what a call does counts, not what it reads: of a shell command, the commands that can change something, one per line; a browser command among them (agent-browser) also counts as the tool <code>shell__browser_&lt;command&gt;</code>, its target and values as the arguments. A rule that also counts reads matches what only reads too, and all of a call's arguments.</small></span>
       {rules.map((_, i) => (
         <div key={i} className="prof">
           <div className="flex gap-2">

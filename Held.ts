@@ -150,6 +150,7 @@ export namespace Held {
       },
       scratch : () => Tools.scratch(tools),
       rules   : (id) => Gate.rules({ agent: DOING.get(id)?.port.id ?? "", script: "" }),
+      repos   : (device, paths) => Tools.repos(tools, device, paths),
     });
   }
 

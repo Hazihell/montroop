@@ -1,5 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
-import { down, fake, Troop, SUB, tag, until } from "../rig.ts";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { chat, down, fake, git, Troop, SUB, tag, until } from "../rig.ts";
 
 afterAll(down);
 
@@ -72,3 +74,25 @@ test.concurrent("a call an ask rule names, made where no one can approve it (the
   await until("the compactor told no one can approve it", () => told("Compaction: This call needs the user's approval, and no one can give it here."));
   expect(await ran(t)).toEqual([]);
 });
+
+for (const [name, more] of [["its turn", {}], ["its held turn", { held: "*" }]] as const) {
+  test.concurrent("a shell call of " + name + " that deletes a git repository on a device, named from the folder a cd went to, waits for the owner; one inside the repository runs", async () => {
+    const k = await Troop.up(more);
+    const t = tag();
+    const box = await k.device("box");
+    const app = path.join(box.home, "work", "group-" + t, "app");
+    fs.mkdirSync(path.join(app, "node_modules", "dep"), { recursive: true });
+    git(app, "init", "-q");
+    await fake.next(t + ": go", { what: "tool", calls: [["shell", { device: "box", command: "cd ~/work/group-" + t + "/app && rm -rf node_modules && echo " + t + "-inside" }]] });
+    await fake.next(t + "-inside", { what: "tool", calls: [["shell", { device: "box", command: "cd ~/work/group-" + t + " && rm -rf app" }]] });
+    await fake.next("not " + t, { what: "reply", text: t + " left it" });
+    await k.tell(t + ": go");
+
+    const card = await until("its card", () => k.cards().find((c) => c.input.includes("rm -rf app")), 25000);
+    expect(k.cards()).toHaveLength(1);
+    expect(fs.existsSync(path.join(app, "node_modules"))).toBe(false);
+    expect((await k.api("POST", "/api/approve", { id: card.id, ok: false, note: "not " + t })).status).toBe(200);
+    await until("its reply", async () => (await chat(k)).some((m) => m.text === t + " left it"), 25000);
+    expect(fs.existsSync(path.join(app, ".git"))).toBe(true);
+  }, 60e3);
+}

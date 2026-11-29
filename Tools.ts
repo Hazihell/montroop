@@ -7,7 +7,7 @@ import { Push } from "./Push.ts";
 import { Rules } from "./Rules.ts";
 import { QUESTION, Question, type Answers } from "./Question.ts";
 import { Limit } from "./Limit.ts";
-import { INT, STR, TOOLS, spec, type Bg, type Job, type Skill, type Spec } from "./Machine.ts";
+import { INT, Machine, STR, TOOLS, spec, type Bg, type Job, type Skill, type Spec } from "./Machine.ts";
 import { Mcp, NAME_MOST, type Held, type Servers } from "./Mcp.ts";
 import { Memory } from "./Memory.ts";
 import { Search } from "./Search.ts";
@@ -110,6 +110,9 @@ const SESSION = "mcp-session-id";
 
 
 const LOOK = 3000;
+
+// how long a device is given to tell which folders hold a repository
+const REPOS = 5000;
 
 // the most a notification says
 const NOTIFY = 1000;
@@ -283,6 +286,25 @@ export namespace Tools {
     }));
   }
 
+  // of the folders a call deletes whole on a device, those that are, or
+  // hold, a repository, as the device finds them (Machine.repos); none when
+  // it can't tell in time
+  export async function repos(tools: Tools, device: string, felled: string[]): Promise<string[]> {
+    const run = start_job(tools, device, { name: "repos", input: { paths: felled }, cwd: "main" }, crypto.randomUUID());
+    if (typeof run === "string") {
+      return [];
+    }
+    const timer = setTimeout(() => run.end({ text: "Late.", fail: true }), REPOS);
+    const out = await run.out;
+    clearTimeout(timer);
+    try {
+      const found: unknown = out.fail ? [] : JSON.parse(out.text);
+      return items(found).filter((p): p is string => typeof p === "string" && felled.includes(p));
+    } catch {
+      return [];
+    }
+  }
+
   export function at_work(tools: Tools, who: string): Block {
     const jobs = [...tools.devices].flatMap(([device, d]) => d.bg.jobs.filter((j) => j.agent === who).map((j) => j.id + " (" + [device, j.command.replace(/\s+/g, " ").trim().slice(0, 60), Math.round((Date.now() - j.since) / 60e3) + " min"].join(", ") + ")"));
     const text = (jobs.length === 0 ? "" : Prompts.prompt("jobs", { jobs: jobs.join(", ") }) + "\n") + Prompts.prompt("room", { room: Room.said(Room.now(who)) }) + "\n";
@@ -376,7 +398,7 @@ export namespace Tools {
   // a call a rule names runs once the owner approves it; by: a script's
   // call as who's, its card saying so
   export async function gated(tools: Tools, who: string, name: string, args: Record<string, unknown>, device: string | null, signal: AbortSignal, run: () => Promise<Out>, by: By = ""): Promise<Out> {
-    const rule = Rules.montroop(Gate.rules({ agent: who, script: by }), name, args, device, Tools.scratch(tools));
+    const rule = await Rules.montroop(Gate.rules({ agent: who, script: by }), name, args, device, Tools.scratch(tools), (on, felled) => (on === null ? Machine.repos(felled) : Tools.repos(tools, on, felled)));
     if (rule === null) {
       return await run();
     }

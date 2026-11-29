@@ -89,6 +89,10 @@ const RUN_FLAGS = /^(-[dirtPqT]+|--(rm|privileged|init|read-only|tty|interactive
 
 const ABSOLUTE = /^(\/|~(\/|$)|\$HOME\b|\$\{HOME\}|\$env:|[A-Za-z]:[\\/])/;
 
+// a shell command's text where a folder it deletes whole is, or holds, a
+// repository
+export const REPO = "<repo>";
+
 // ssh's options that are flags, and those that take a value
 const SSH_FLAGS  = "46AaCfGgKkMNnqsTtVvXxYy";
 const SSH_VALUED = "bBcDEeFIiJLlmOoPpQRSWw";
@@ -521,21 +525,24 @@ function parsed(src: string): Seq | null {
 }
 
 // what a shell command does: its commands that can change something, one
-// line each, and the browser acts among them
-function shell(tool: string, command: string): Act[] {
+// line each, and the browser acts among them; and the folders it deletes
+// whole
+function shell(tool: string, command: string, repos: ReadonlySet<string>): { acts: Act[]; felled: string[] } {
   const seq = parsed(command);
   if (seq === null) {
-    return [{ tool, text: command }];
+    return { acts: [{ tool, text: command }], felled: [] };
   }
   const lines: string[] = [];
   const acts: Act[] = [];
-  run(seq, { vars: new Map(), cd: [], back: [], files: new Map(), far: false }, { tool, command, lines, acts, tunnel: { open: false } });
-  return [...(lines.length === 0 ? [] : [{ tool, text: lines.join("\n") }]), ...acts];
+  const felled: string[] = [];
+  run(seq, { vars: new Map(), cd: [], back: [], files: new Map(), far: false }, { tool, command, lines, acts, tunnel: { open: false }, repos, felled });
+  return { acts: [...(lines.length === 0 ? [] : [{ tool, text: lines.join("\n") }]), ...acts], felled };
 }
 
 // tunnel: the call has opened one from this computer to another so far,
-// in any scope
-type Out = { tool: string; command: string; lines: string[]; acts: Act[]; tunnel: { open: boolean } };
+// in any scope; repos: the folders it deletes whole that are, or hold, a
+// repository, each shown as REPO; felled: the folders it deletes whole
+type Out = { tool: string; command: string; lines: string[]; acts: Act[]; tunnel: { open: boolean }; repos: ReadonlySet<string>; felled: string[] };
 
 function run(seq: Seq, st: State, out: Out): void {
   for (const stages of seq) {
@@ -586,6 +593,55 @@ function written(redirs: Redir[], st: State, out: Out, head: string, given: stri
   const runs = files.some((f) => RUNNABLE.test(f.to) || ran(f.to)) || (given ?? "").startsWith("#!");
   const where = [head, ...redirs.filter((r) => r.body === null).map((r) => r.op + place(value(r.to, st), st))].join(" ");
   return !runs ? where : given !== null ? where + "\n" + given : out.command;
+}
+
+// the folders a command deletes with all in them, as it names them: rm's
+// and rimraf's when recursive, Remove-Item's with -Recurse and no filter,
+// find's when it deletes and no test narrows what it finds, and what's
+// fed to them on stdin
+function felled(name: string, args: string[], fed: string | null): string[] {
+  const given = [...args, ...(fed ?? "").split(/\s+/).filter((s) => s !== "")];
+  if (name === "rm" || name === "rimraf") {
+    const end = args.indexOf("--");
+    const opts = end === -1 ? args : args.slice(0, end);
+    const whole = name === "rimraf" || opts.some((a) => /^-[a-zA-Z]*[rR]/.test(a) || a === "--recursive");
+    return whole ? given.filter((a, n) => (end !== -1 && n > end) || !a.startsWith("-")) : [];
+  }
+  if (/^remove-item$/i.test(name)) {
+    const whole = args.some((a) => /^-r(e(c(u(r(se?)?)?)?)?)?$/i.test(a)) && !args.some((a) => /^-(filter|include|exclude)$/i.test(a));
+    return whole ? given.filter((a) => !a.startsWith("-")) : [];
+  }
+  if (name !== "find") {
+    return [];
+  }
+  const start = args.findIndex((a) => /^[-(!]/.test(a));
+  const from = start === -1 ? args : args.slice(0, start);
+  const test = start === -1 ? [] : args.slice(start);
+  let deletes = false;
+  for (let n = 0; n < test.length; n++) {
+    const a = test[n] ?? "";
+    if (/^-(mindepth|maxdepth|type)$/.test(a)) {
+      n++;
+    } else if (/^-(exec|execdir|ok|okdir)$/.test(a)) {
+      deletes ||= /^(rm|unlink|shred)$/.test(base(test[n + 1] ?? ""));
+      while (n < test.length && test[n] !== ";" && test[n] !== "+") {
+        n++;
+      }
+    } else if (a === "-delete") {
+      deletes = true;
+    } else if (!/^-(depth|xdev|mount|print0?)$/.test(a)) {
+      return [];
+    }
+  }
+  return !deletes ? [] : from.length === 0 ? ["."] : from;
+}
+
+// a path from home (~) or the root: from where the commands run, when
+// that is known that way; null when it can't be told
+function rooted(st: State, path: string): string | null {
+  const h = here(st);
+  const at = ABSOLUTE.test(path) ? path : h !== null && ABSOLUTE.test(h) ? h + "/" + path : null;
+  return at === null ? null : tidy(at.replace(/^(\$HOME|\$\{HOME\})(?=\/|$)/, "~"));
 }
 
 // a path with its . and .. steps taken, as far as they go
@@ -797,6 +853,21 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   const writes = (name === "sed" && argv.some((a) => /^(-i|--in-place|-[a-zA-Z]*i)/.test(a))) || (name === "git" && argv.some((a) => /^--output(=|$)/.test(a))) || (name === "sort" && argv.some((a) => /^(-[a-zA-Z]*o|--output)/.test(a))) || (name === "find" && argv.some((a) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a))) || (browses && argv.some((a) => /^(pdf|screenshot|record|download)$/.test(a)));
   // what a shell or source runs: its -c, its script, or what's fed in
   const fedin = input ?? (k > 0 ? piped(stages, k, st) : null);
+  const opened = fields.slice(fields.length - argv.length);
+
+  // the folders it deletes whole, where the call says they are (not on
+  // another computer); one that is or holds a repository is shown as REPO
+  const filled = new Set(opened.filter((x) => x.open).map((x) => x.v));
+  const fell = st.far ? [] : felled(name, argv.slice(1), fed ? fedin : null).filter((p) => !filled.has(p)).flatMap((p) => rooted(st, p) ?? []);
+  out.felled.push(...fell);
+  const repo = (p: string) => {
+    const at = rooted(st, p);
+    return at !== null && fell.includes(at) && out.repos.has(at);
+  };
+  if (fell.some((f) => out.repos.has(f))) {
+    const fed_repo = fed && fedin !== null && fedin.split(/\s+/).some(repo);
+    return { ...keep, line: [...c.words.map((w) => (repo(value(w, st).v) ? REPO : shown_as(w).shown)), ...c.redirs.map((r) => r.op + place(value(r.to, st), st))].join(" ") + (fed_repo ? " " + REPO : "") };
+  }
   const shell = SHELLS.has(name);
   const dash = shell ? argv.findIndex((a, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) : -1;
   const at = shell ? (dash === -1 ? argv.findIndex((a, n) => n > 0 && !a.startsWith("-")) : -1) : name === "source" || name === "." ? 1 : (argv[0] ?? "").includes("/") ? 0 : -1;
@@ -867,7 +938,6 @@ function one(c: Cmd, stages: (Cmd | Group)[], k: number, st: State, out: Out): D
   // it's run with. One the call wrote is read as it wrote it; one it
   // changed some other way, or that the shell fills in (eval or -c of a
   // substitution), is judged by its line alone
-  const opened = fields.slice(fields.length - argv.length);
   const sshes = /^(auto)?ssh$/.test(name);
   const script = dash !== -1 ? ((opened[dash + 1]?.open ?? false) ? null : argv[dash + 1] ?? null) : at !== -1 ? text ?? null : shell ? fedin : name === "eval" ? (open ? null : argv.slice(1).join(" ")) : sshes ? remote(argv, name, fedin) : boxed;
   const away = sshes || boxed !== null;
@@ -1106,19 +1176,34 @@ function browser(tool: string, server: string, verb: string, args: Record<string
   return acts.map((t) => ({ tool: t, text, ...(read ? { read: true as const } : {}) }));
 }
 
+function shell_command(tool: string, args: Record<string, unknown>): string | null {
+  const cut = tool.lastIndexOf("__");
+  return /^(shell|bash)$/i.test(cut === -1 ? tool : tool.slice(cut + 2)) && typeof args.command === "string" ? args.command : null;
+}
+
 export namespace Acts {
 
-  export function of(tool: string, args: Record<string, unknown>): Act[] {
+  // repos: the folders it deletes whole (felled) that are, or hold, a
+  // repository
+  export function of(tool: string, args: Record<string, unknown>, repos: ReadonlySet<string> = new Set()): Act[] {
     const { device: _, ...rest } = args;
     const cut = tool.lastIndexOf("__");
     const [server, verb] = cut === -1 ? ["", tool] : [tool.slice(0, cut), tool.slice(cut + 2)];
-    if (/^(shell|bash)$/i.test(verb) && typeof rest.command === "string") {
-      return shell(tool, rest.command);
+    const command = shell_command(tool, rest);
+    if (command !== null) {
+      return shell(tool, command, repos).acts;
     }
     if (/browser|playwright|puppeteer|chrome|chromium|firefox|webkit/i.test(server) || /^browser_/i.test(verb)) {
       return browser(tool, server, verb, rest);
     }
     return [{ tool, text: Acts.all(rest) }];
+  }
+
+  // the folders a shell command deletes with all in them, as paths from
+  // home (~) or the root, where the command says where they are
+  export function felled(tool: string, args: Record<string, unknown>): string[] {
+    const command = shell_command(tool, args);
+    return command === null ? [] : [...new Set(shell(tool, command, new Set()).felled)];
   }
 
   // all of a call's arguments: each string or number on its own line

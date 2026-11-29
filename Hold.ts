@@ -19,7 +19,7 @@ import type { Out } from "./Agent.ts";
 import { AskAI, type Ask as Given, type End as Ended, type Img, type Said, type Shared, type Steer } from "./AskAI.ts";
 import type { Call, End, Gated, Inbox, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
-import { get, rec, str, text_of } from "./Json.ts";
+import { get, list, rec, str, text_of } from "./Json.ts";
 import { Machine, SCRATCH, spec, STR, type Spec as Tool } from "./Machine.ts";
 import { Limit, type Limits } from "./Limit.ts";
 import { MCP_VERSION, NAME_MOST } from "./Mcp.ts";
@@ -62,7 +62,8 @@ type Box = { queue: Item[]; wake: () => void; shut: boolean };
 // the driver's inbox, the rules that park a call and the devices' scratch
 // folders they read, the connection that owns it now, how it tells an
 // event; turn: it runs a main turn, which the server may stop or
-// wake
+// wake; repos: the server's answers awaited to which folders on a device
+// hold a repository
 type Held = {
   out     : Outbox;
   asks    : Map<string, Parked>;
@@ -75,6 +76,7 @@ type Held = {
   conn    : net.Socket | null;
   emit    : Io["emit"];
   turn    : { stop: () => void; wake: () => void } | null;
+  repos   : Map<string, (found: string[]) => void>;
 };
 
 // Montroop's tools the holder answers itself, before those the server
@@ -87,6 +89,10 @@ const ASKED: Rule = { what: "Answer a question", tools: QUESTION, args: "" };
 // a gate's wait no one ends: a call of Montroop's waits for its answer
 // while the run does
 const NEVER = new AbortController().signal;
+
+// how long the server is given to tell which folders on a device hold a
+// repository: longer than it gives the device
+const REPOS = 8000;
 
 // what a run tells once its first message is the provider's: a new
 // session began, or the model answered
@@ -174,6 +180,8 @@ export namespace Hold {
       h.calls.delete(msg.id);
       Wire.send(s, { $: "took", id: msg.id });
       sent?.done(Wire.out(msg.out));
+    } else if (msg.$ === "repos" && typeof msg.id === "string") {
+      h.repos.get(msg.id)?.(list(msg.found).filter((p) => typeof p === "string"));
     } else if (msg.$ === "answer") {
       answer(h, String(msg.id), msg.ok === true, str(msg.note) ?? "", Question.answers(msg.answers) ?? {});
     } else if (msg.$ === "say" && typeof msg.id === "string" && typeof msg.text === "string" && !h.says.has(msg.id) && !h.box.shut) {
@@ -225,6 +233,26 @@ export namespace Hold {
         box.wake();
       },
     };
+  }
+
+  // of the folders a call deletes whole, those that are, or hold, a
+  // repository: here, or on the device named, as the server has it find
+  // them; none when it can't tell in time
+  function find(h: Held, device: string | null, felled: string[]): string[] | Promise<string[]> {
+    if (device === null) {
+      return Machine.repos(felled);
+    }
+    const id = crypto.randomUUID();
+    return new Promise((ok) => {
+      const done = (found: string[]) => {
+        clearTimeout(timer);
+        h.repos.delete(id);
+        ok(found);
+      };
+      const timer = setTimeout(() => done([]), REPOS);
+      h.repos.set(id, done);
+      Wire.send(h.conn, { $: "repos", id, device, paths: felled });
+    });
   }
 
   // a call parked under the rule it matched (null: none, it runs) till
@@ -283,7 +311,7 @@ export namespace Hold {
     if (tool === undefined) {
       return { text: "No tool " + c.tool + ".", fail: true };
     }
-    const said = await gate(h, Rules.montroop(h.rules, c.tool, c.args, tool.device, h.scratch), c, stop, c.tool);
+    const said = await gate(h, await Rules.montroop(h.rules, c.tool, c.args, tool.device, h.scratch, (on, felled) => find(h, on, felled)), c, stop, c.tool);
     if (!said.ok) {
       return { text: said.note, fail: true };
     }
@@ -400,7 +428,7 @@ export namespace Hold {
       case "gate": {
         const name = String(params.name);
         const args = rec(params.arguments) ? params.arguments : {};
-        const said = await gate(h, Rules.montroop(h.rules, name, args, null, h.scratch), { id, tool: name, args, native: name, input: args }, signal, name);
+        const said = await gate(h, await Rules.montroop(h.rules, name, args, null, h.scratch, (on, felled) => find(h, on, felled)), { id, tool: name, args, native: name, input: args }, signal, name);
         return { ok: said.ok, text: said.ok && said.note !== "" ? "(" + said.note + ")" : said.note };
       }
       case "ping": {
@@ -420,7 +448,7 @@ export namespace Hold {
       fs.writeSync(log, "\n");
     }
     const first: Item[] = "job" in start ? [{ id: "", text: start.prompt, from: "", imgs: [] }] : [];
-    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), waits: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null };
+    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), waits: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null, repos: new Map() };
     h.emit = (ev) => {
       if (TAKEN.has(ev.k)) {
         Setup.taken(dir);
@@ -460,8 +488,9 @@ export namespace Hold {
       // the provider's own tools work on this computer: its scratch folder
       // is the one the rules read their arguments with
       const scratch = Machine.home(SCRATCH);
-      const own = (call: Call) => Rules.match(h.rules, call.tool, call.args, scratch);
-      const io: Io = { emit: h.emit, inbox: inbox(h.box), parks: (call) => own(call) !== null, gate: (call, stop) => gate(h, own(call), call, stop), ask: (call, stop) => gate(h, ASKED, call, stop), call: (c) => call(h, start.tools, c) };
+      const own = (call: Call) => Rules.checked(h.rules, call.tool, call.args, scratch, Machine.repos);
+      const parks = (call: Call) => Rules.match(h.rules, call.tool, call.args, scratch) !== null || Rules.felled(call.tool, call.args, scratch).length > 0;
+      const io: Io = { emit: h.emit, inbox: inbox(h.box), parks, gate: async (call, stop) => gate(h, await own(call), call, stop), ask: (call, stop) => gate(h, ASKED, call, stop), call: (c) => call(h, start.tools, c) };
       try {
         end = typeof driver === "string" ? { ok: false, text: driver } : await driver(job, io);
       } catch (err) {

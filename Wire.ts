@@ -17,7 +17,8 @@
 // tells the setup of its new worktree; 6: a run asks the owner the
 // questions of its provider's own tool, and an answer gives theirs; 7: a
 // start may run a main agent's turn (Held), whose events cross whole, its
-// live text outside the outbox, and the server stops or wakes it).
+// live text outside the outbox, and the server stops or wakes it; 8: a
+// holder asks the server which folders on a device hold a repository).
 
 import type * as net from "node:net";
 import type { Out } from "./Agent.ts";
@@ -86,7 +87,7 @@ export type Ev =
 
 export type Told = { seq: number; at: number; ev: Ev };
 
-export const VERSION = 7;
+export const VERSION = 8;
 
 const CLIP = 2000;
 
@@ -97,7 +98,8 @@ const CLIP = 2000;
 // pictures); result: what a call did, kept by the server till the holder
 // took it; poke: the owner says the usage limits were reset, so a wait for
 // one asks again; stop: a main turn is stopped; wake: a main turn's wait
-// for a busy service asks again now
+// for a busy service asks again now; repos: of the folders a repos asked
+// about, those that are, or hold, a repository
 export type ToHold =
   | { $: "hello"; v: number; ack: number; rules: Rule[]; scratch: Scratch }
   | { $: "ack"; seq: number }
@@ -107,17 +109,21 @@ export type ToHold =
   | { $: "result"; id: string; out: Out }
   | { $: "poke" }
   | { $: "stop" }
-  | { $: "wake" };
+  | { $: "wake" }
+  | { $: "repos"; id: string; found: string[] };
 
 // call: told when made and again after each welcome till its result comes;
 // took: a result is in, the server forgets it; live: a main turn's text as
-// it comes, sent only while linked, never kept
+// it comes, sent only while linked, never kept; repos: which of the folders
+// a call deletes whole on a device are, or hold, a repository, asked
+// only while linked
 export type FromHold =
   | { $: "welcome"; v: number; seq: number; asks: Ask[]; questions: Asking[] }
   | ({ $: "ev" } & Told)
   | ({ $: "call" } & Calling)
   | { $: "took"; id: string }
-  | { $: "live"; ev: Extract<Event, { $: "Delta" }> };
+  | { $: "live"; ev: Extract<Event, { $: "Delta" }> }
+  | { $: "repos"; id: string; device: string; paths: string[] };
 
 export type Outbox = { seq: number; kept: Told[] };
 

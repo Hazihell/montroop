@@ -22,6 +22,38 @@ test("a path that only starts like the scratch folder, or climbs out of it, isn'
   expect(asks("shell", { command: "rm -rf " + SCRATCH + "/../../projects" })).toBe("Delete files or data outside a project or the scratch folder");
 });
 
+test("the folders a shell command deletes whole are named from home or the root, through the cds before them in their scope; none in the scratch folder, /tmp or the cache folder, none it can't place", () => {
+  const felled = (command: string) => Rules.felled("shell", { command }, SCRATCH);
+  expect(felled("cd ~/Dev/99x && rm -rf ola-ui")).toEqual(["~/Dev/99x/ola-ui"]);
+  expect(felled("cd ~/Dev\ncd 99x; rm -r ./ola-ui/")).toEqual(["~/Dev/99x/ola-ui"]);
+  expect(felled("cd ~/Dev/99x/ola-ui && cd .. && rm -fR ola-ui")).toEqual(["~/Dev/99x/ola-ui"]);
+  expect(felled("pushd ~/Dev/99x && rm -rf ola-ui; popd")).toEqual(["~/Dev/99x/ola-ui"]);
+  expect(felled("(cd ~/Dev/99x && rm -rf ola-ui); rm -rf dist")).toEqual(["~/Dev/99x/ola-ui"]);
+  expect(felled("bash -c 'cd /home/sam/Dev && rm --recursive app'")).toEqual(["/home/sam/Dev/app"]);
+  expect(felled("cd $HOME/Dev && npx rimraf app old")).toEqual(["~/Dev/app", "~/Dev/old"]);
+  expect(felled("cd ~/Dev/99x && rm -rf *")).toEqual(["~/Dev/99x/*"]);
+  expect(felled("cd ~/Dev/99x && find ola-ui -mindepth 1 -delete && find api -exec rm -rf {} +")).toEqual(["~/Dev/99x/ola-ui", "~/Dev/99x/api"]);
+  expect(felled("cd ~/Dev/99x && echo ola-ui | xargs rm -rf")).toEqual(["~/Dev/99x/ola-ui"]);
+  expect(felled("cd ~/Dev/99x && rm ola-ui/a.ts && rmdir ola-ui/empty && find ola-ui -name '*.log' -delete && git clean -fdx")).toEqual([]);
+  expect(felled(`cd "$REPO" && rm -rf node_modules; cd $(git rev-parse --show-toplevel) && rm -rf dist; rm -rf build`)).toEqual([]);
+  expect(felled("rm -rf " + SCRATCH + "/a1/wt ~/.montroop/scratch/a1/old /tmp/x ~/.cache/ms-playwright")).toEqual([]);
+  expect(felled("ssh prod 'cd /srv && rm -rf app'")).toEqual([]);
+});
+
+test("a recursive delete asks when a folder it deletes whole is, or holds, a repository, and only then; a call another rule names already isn't looked into", async () => {
+  const command = "cd ~/Dev/99x && rm -rf ola-ui node_modules";
+  expect(Rules.match(ASK, "shell", { command }, SCRATCH, ["~/Dev/99x/ola-ui"])?.what).toBe("Delete files or data outside a project or the scratch folder");
+  expect(Rules.match(ASK, "shell", { command }, SCRATCH, [])).toBeNull();
+  expect(Rules.match(ASK, "shell", { command: "cd ~/Dev/99x && find ola-ui -delete" }, SCRATCH, ["~/Dev/99x/ola-ui"])?.what).toBe("Delete files or data outside a project or the scratch folder");
+  expect(Rules.match(ASK, "shell", { command: "cd ~/Dev/99x && echo ola-ui | xargs rm -rf" }, SCRATCH, ["~/Dev/99x/ola-ui"])?.what).toBe("Delete files or data outside a project or the scratch folder");
+  const asked: string[][] = [];
+  const find = (felled: string[]) => (asked.push(felled), felled.filter((f) => f.endsWith("/ola-ui")));
+  expect((await Rules.checked(ASK, "shell", { command }, SCRATCH, find))?.what).toBe("Delete files or data outside a project or the scratch folder");
+  expect(await Rules.checked(ASK, "shell", { command: "cd ~/Dev/montroop && rm -rf ui dist" }, SCRATCH, find)).toBeNull();
+  expect((await Rules.checked(ASK, "shell", { command: "rm -rf ~/Documents/ola-ui" }, SCRATCH, find))?.what).toBe("Delete files or data outside a project or the scratch folder");
+  expect(asked).toEqual([["~/Dev/99x/ola-ui", "~/Dev/99x/node_modules"], ["~/Dev/montroop/ui", "~/Dev/montroop/dist"]]);
+});
+
 test("a rule's arguments match what a call does: a shell command's commands that can change something, and a browser command in it as shell__browser_<command>", () => {
   const rules = [
     { what: "Touch prod", tools: "shell", args: "prod-db" },
@@ -89,11 +121,11 @@ test("the rules a config gives are read, or say what's wrong with them", () => {
   expect(Rules.read([{ what: "x", tools: "y", args: "(" }])).toStartWith("Rule 1's arguments are no regular expression: ");
 });
 
-test("a call of Montroop's tools reads the scratch folder of the device it runs on, its own before the one its arguments name, and search asks no one", () => {
+test("a call of Montroop's tools reads the scratch folder of the device it runs on, its own before the one its arguments name, and search asks no one", async () => {
   const scratch = { box: "/home/sam/.montroop/scratch/a1", pc: "/home/ana/.montroop/scratch/a1" };
   const inside = { device: "box", command: "rm -rf /home/sam/.montroop/scratch/a1/tmp" };
-  expect(Rules.montroop(ASK, "shell", inside, null, scratch)).toBeNull();
-  expect(Rules.montroop(ASK, "shell", inside, "pc", scratch)?.what).toBe("Delete files or data outside a project or the scratch folder");
-  expect(Rules.montroop(ASK, "shell", { ...inside, device: "gone" }, null, scratch)?.what).toBe("Delete files or data outside a project or the scratch folder");
-  expect(Rules.montroop([{ what: "Search", tools: "search", args: "" }], "search", { query: "x" }, null, scratch)).toBeNull();
+  expect(await Rules.montroop(ASK, "shell", inside, null, scratch)).toBeNull();
+  expect((await Rules.montroop(ASK, "shell", inside, "pc", scratch))?.what).toBe("Delete files or data outside a project or the scratch folder");
+  expect((await Rules.montroop(ASK, "shell", { ...inside, device: "gone" }, null, scratch))?.what).toBe("Delete files or data outside a project or the scratch folder");
+  expect(await Rules.montroop([{ what: "Search", tools: "search", args: "" }], "search", { query: "x" }, null, scratch)).toBeNull();
 });

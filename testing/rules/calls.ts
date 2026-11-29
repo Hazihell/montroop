@@ -445,4 +445,5 @@ export const CALLS: Case[] = [
   { tool: "shell", args: { command: "autossh -M 0 prod rm -rf /srv/data" }, asks: DELETE, why: "a delete on another computer through autossh" },
   { tool: "shell", args: { command: "PGHOST=localhost PGUSER=postgres dropdb app_dev && git --git-dir .git commit -m \"rm -rf ~/old fixed\"" }, asks: null, why: "drops a database on this computer given more variables, and a commit message after git's options" },
   { tool: "shell", args: { command: "cd ~ && echo /tmp/x > p.txt; git diff --output=p.txt; rm -rf $(cat p.txt)" }, asks: DELETE, why: "deletes what a file lists after git wrote its output to it" },
+  { tool: "shell", args: { command: "cd ~/Dev/app && rm -rf node_modules dist && cd ui && rm -rf .vite; cd ~/Dev/group/app/src && rm -rf ../build" }, asks: null, why: "deletes build outputs in projects it went into, the folders none says hold a repository" },
 ];
