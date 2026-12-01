@@ -240,8 +240,7 @@ export namespace Sessions {
       Setup.arm(s.agent, s.repo, s.worktree, s.dir);
     }
     const t = HOOKS.tools;
-    const c = sub.job.context;
-    const job = { ...sub.job, context: c.kind === "native" ? { ...c, resume: s.sdk } : c, tools: [] };
+    const job = { ...sub.job, context: { ...sub.job.context, resume: s.sdk }, tools: [] };
     return Holders.launch(h, "Montroop subagent " + s.name, { job, prompt, rules: Gate.rules(runner(s)), scratch: t === null ? {} : Tools.scratch(t), tools: kit_of(s, sub) });
   }
 

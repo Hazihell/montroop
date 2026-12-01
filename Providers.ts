@@ -1,10 +1,9 @@
 // Providers
 // =========
 // Which driver runs a job: its provider's, for the kind of account it
-// runs on and the kind of context it has. A plan runs on its provider's
-// harness (Claude Code, in either context; Codex, which keeps its own) or,
-// given its context, on its plan's API (ChatGPT's), an API key on the API,
-// with Montroop's own loop (Loop) over the vendor's wire. A model or
+// runs on. A plan runs on its provider's harness (Claude Code, Codex), an
+// API key on the API, with Montroop's own loop (Loop) over the vendor's
+// wire. A model or
 // effort the provider doesn't offer is refused before any call; Claude
 // Code takes names of its own for its models too (opus), as its default.
 
@@ -13,7 +12,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Vendor } from "./AskAI.ts";
 import { Anthropic } from "./Anthropic.ts";
-import { ChatGPT } from "./ChatGPT.ts";
 import { Code } from "./Code.ts";
 import { Codex } from "./Codex.ts";
 import * as config from "./Config.ts";
@@ -26,13 +24,13 @@ type Kind = Job["account"]["kind"];
 
 // each provider's accounts, as the vendors the rest of Montroop names, and
 // the driver for a job on each
-const PROVIDERS: Record<string, Record<Kind, { vendor: Vendor; driver: (job: Job) => Driver }>> = {
+const PROVIDERS: Record<string, Record<Kind, { vendor: Vendor; driver: () => Driver }>> = {
   claude: {
-    plan : { vendor: "claude-sub", driver: (job) => (job.context.kind === "given" ? Code.given : Code.native) },
+    plan : { vendor: "claude-sub", driver: () => Code.native },
     key  : { vendor: "claude-api", driver: () => Loop.over(Anthropic.wire, "claude-api") },
   },
   openai: {
-    plan : { vendor: "openai-sub", driver: (job) => (job.context.kind === "given" ? Loop.over(ChatGPT.wire, "openai-sub") : Codex.native) },
+    plan : { vendor: "openai-sub", driver: () => Codex.native },
     key  : { vendor: "openai-api", driver: () => Loop.over(OpenAI.wire, "openai-api") },
   },
 };
@@ -68,7 +66,7 @@ export namespace Providers {
     if (model !== undefined && job.effort !== "" && !Pick.offers(model, job.effort)) {
       return Pick.no_effort(model, job.effort) + ".";
     }
-    return driver(job);
+    return driver();
   }
 
   // the folders of the skills a provider's harness lists to its model by

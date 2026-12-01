@@ -1,6 +1,6 @@
 import {
-  AlarmIcon, BookOpenTextIcon, CalendarBlankIcon, CaretDownIcon, CaretRightIcon, ChatCircleTextIcon, FilePlusIcon, HandPalmIcon, type Icon, MagnifyingGlassIcon,
-  MagnifyingGlassPlusIcon, PencilSimpleLineIcon, TerminalWindowIcon, UsersThreeIcon, WrenchIcon, XCircleIcon,
+  AlarmIcon, BookOpenTextIcon, CalendarBlankIcon, CaretDownIcon, CaretRightIcon, FilePlusIcon, type Icon, MagnifyingGlassIcon,
+  MagnifyingGlassPlusIcon, PencilSimpleLineIcon, TerminalWindowIcon, WrenchIcon, XCircleIcon,
 } from "@phosphor-icons/react";
 import { Link } from "@tanstack/react-router";
 import { memo, useEffect, useState, type CSSProperties, type ReactNode } from "react";
@@ -83,9 +83,6 @@ const TOOLS: Record<string, Icon> = {
   schedule   : AlarmIcon,
   schedules  : AlarmIcon,
   unschedule : AlarmIcon,
-  spawn      : UsersThreeIcon,
-  tell       : ChatCircleTextIcon,
-  stop       : HandPalmIcon,
 };
 
 export function ToolIcon({ name }: { name: string }): ReactNode {

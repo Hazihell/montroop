@@ -117,7 +117,7 @@ export namespace Anthropic {
     switch (item.$) {
       case "User": {
         const texts = item.parts.map((p) => ({ type: "text", text: p.text, cache_control: p.mark && p !== tail ? HOUR : undefined }));
-        return { role: "user", content: [...texts, ...item.imgs.map(Anthropic.image)] };
+        return { role: "user", content: [...texts, ...item.imgs.map(image)] };
       }
       case "Turn": {
         return { role: "assistant", content: [...item.out] };
@@ -136,10 +136,10 @@ export namespace Anthropic {
 
   export function content(texts: string[], imgs: Img[]): object[] {
     const blocks = texts.filter((text) => text !== "").map((text) => ({ type: "text", text }));
-    return [...blocks, ...imgs.map(Anthropic.image)];
+    return [...blocks, ...imgs.map(image)];
   }
 
-  export function image(img: Img): object {
+  function image(img: Img): object {
     return { type: "image", source: { type: "base64", media_type: img.type, data: img.data } };
   }
 

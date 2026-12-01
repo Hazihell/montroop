@@ -175,3 +175,22 @@ test("a record from an earlier version's tables opens with today's columns, its 
   expect(got.runs).toMatchObject([{ n: 1, prompt: "the old prompt", report: "" }]);
   expect(got.calls).toEqual([]);
 });
+
+test("a record with the questions of a version before opens without them, its approvals kept", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "old-"));
+  const file = path.join(dir, "montroop.db");
+  const old = new Database(file);
+  old.run("create table work_asks (id text primary key, session text not null, tool text not null, input text not null, what text not null, ok integer, note text not null default '', answers text not null default '', at integer not null)");
+  old.run("create table work_questions (id text primary key, session text not null, questions text not null, at integer not null)");
+  old.run("insert into work_asks values ('k1', 'a1d5e551', 'Bash', '{}', 'Run it', 1, 'fine', '', 1)");
+  old.run("insert into work_questions values ('q1', 'a1d5e551', '[]', 1)");
+  old.close();
+  const out = Bun.spawnSync(["bun", "-e", "import { Session } from './Session.ts'; Session.get('a1d5e551')"], { cwd: path.resolve(import.meta.dir, "../.."), env: { ...process.env, TROOP_DIR: dir } });
+  expect(out.exitCode).toBe(0);
+
+  const db = new Database(file);
+  expect(db.query("select name from sqlite_master where name = 'work_questions'").all()).toEqual([]);
+  expect((db.query("select name from pragma_table_info('work_asks')").all() as { name: string }[]).map((c) => c.name)).toEqual(["id", "session", "tool", "input", "what", "ok", "note", "at"]);
+  expect(db.query("select id, ok, note from work_asks").all()).toEqual([{ id: "k1", ok: 1, note: "fine" }]);
+  db.close();
+});

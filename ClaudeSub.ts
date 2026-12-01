@@ -61,7 +61,7 @@ const OWNER_ANSWERS = 7 * 24 * 3600;
 
 const OFF = ["server_error", "overloaded", "billing_error", "account_on_hold", "oauth_org_not_allowed", "verification_required", "model_not_found"];
 
-export const BUSY_ERRORS = ["server_error", "overloaded"];
+const BUSY_ERRORS = ["server_error", "overloaded"];
 
 // the personal folder's files every other account's folder links to, so
 // all of them run on the owner's one set of global settings
@@ -125,7 +125,7 @@ export namespace ClaudeSub {
 
   // an ask's Claude account ("": personal), whose sign-in Claude Code
   // runs with and whose usage limits it's under
-  export function account(ask: { account?: string }): string {
+  function account(ask: { account?: string }): string {
     return ask.account === undefined || ask.account === config.PERSONAL ? "" : ask.account;
   }
 
@@ -133,7 +133,7 @@ export namespace ClaudeSub {
     return account === "" ? "claude-sub" : "claude-sub:" + account;
   }
 
-  export function sign_in(account: string): string {
+  function sign_in(account: string): string {
     const named = account === "" ? "" : " (account " + account + ")";
     return "claude-sub" + named + " is not signed in, or its sign-in expired: run `troop serve claude login" + (account === "" ? "" : " --account " + account) + "` on the server";
   }
@@ -226,9 +226,9 @@ export namespace ClaudeSub {
     return { wake, stop, done };
   }
 
-  export function options(ask: Ask, builtin: readonly string[], boundary: string): Options {
+  function options(ask: Ask, builtin: readonly string[], boundary: string): Options {
     const deny = [...builtin, ...MORE].filter((t) => !TOOLS.includes(t));
-    const dir = config.claude_dir(ClaudeSub.account(ask));
+    const dir = config.claude_dir(account(ask));
     return {
       abortController        : new AbortController(),
       env                    : { ...ClaudeSub.env(dir), ...Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, ask.model])) },
@@ -320,9 +320,9 @@ export namespace ClaudeSub {
       PreToolUse    : [{ hooks: [(input: HookInput, _: unknown, { signal }: { signal: AbortSignal }) => gate(ask, input, signal)], timeout: OWNER_ANSWERS, onFailure: "block" as const }],
       PostToolBatch : [{ hooks: [() => Promise.resolve(ClaudeSub.after_tools(code, ask))] }],
     };
-    const options = { ...ClaudeSub.options(ask, sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY), pathToClaudeCodeExecutable: bin, spawnClaudeCodeProcess: spawn, hooks };
+    const all = { ...options(ask, sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY), pathToClaudeCodeExecutable: bin, spawnClaudeCodeProcess: spawn, hooks };
     try {
-      code.q = sdk.query({ prompt: box.read(), options });
+      code.q = sdk.query({ prompt: box.read(), options: all });
     } catch (err) {
       gone();
       throw err;
@@ -397,7 +397,7 @@ export namespace ClaudeSub {
     let lead: string[] = [];
     try {
       for (let tries = 0; !signal.aborted; ) {
-        const guarded = await Limit.guard(limit, ClaudeSub.limit_key(ClaudeSub.account(ask)), acted.v);
+        const guarded = await Limit.guard(limit, ClaudeSub.limit_key(account(ask)), acted.v);
         if (guarded !== null) {
           return ClaudeSub.off(ask, guarded, acted.v);
         }
@@ -554,7 +554,7 @@ export namespace ClaudeSub {
       }
       if (msg.type === "rate_limit_event") {
         info = msg.rate_limit_info;
-        ClaudeSub.note(info, ClaudeSub.account(ask));
+        ClaudeSub.note(info, account(ask));
         code.over ||= info.isUsingOverage === true;
       }
       if (msg.type === "assistant" && msg.error === undefined) {
@@ -564,7 +564,7 @@ export namespace ClaudeSub {
       }
       if (msg.type === "assistant" && msg.error === "authentication_failed") {
         await ClaudeSub.settle(code);
-        return { text: ClaudeSub.sign_in(ClaudeSub.account(ask)) };
+        return { text: sign_in(account(ask)) };
       }
       hit ||= msg.type === "assistant" && msg.error === "rate_limit";
       err = msg.type === "assistant" ? msg.error ?? err : err;

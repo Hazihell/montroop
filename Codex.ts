@@ -81,7 +81,7 @@ export namespace Codex {
 
   export const native: Driver = async (job, io) => {
     const c = job.context;
-    if (job.cwd === null || c.kind !== "native") {
+    if (job.cwd === null) {
       throw new Error("Codex keeps its own thread in a folder, and this job names none.");
     }
     const home = home_of(job);

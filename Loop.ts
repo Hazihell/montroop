@@ -2,13 +2,12 @@
 // ====
 // The driver over a vendor's API (a Wire, Agent): Montroop runs the model's
 // loop, each tool call it makes run through the holder (io.call) and its
-// result sent in the next request, till a turn ends with none. Given, the
-// first message is the job's blocks; native, the job's first blocks and
-// the holder's first message, and the conversation is kept in a
-// transcript in the holder's folder, which a later holder resumes by its
-// id. The messages that come in go in before the next request, and those
-// still waiting when a turn ends start another. A usage limit is waited
-// out (Agent.step).
+// result sent in the next request, till a turn ends with none. Its first
+// message is the job's first blocks and the holder's first message, and
+// the conversation is kept in a transcript in the holder's folder, which
+// a later holder resumes by its id. The messages that come in go in
+// before the next request, and those still waiting when a turn ends start
+// another. A usage limit is waited out (Agent.step).
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -37,7 +36,6 @@ export namespace Loop {
   // the call the server's own path makes for the job (AskAI.ask): one
   // that waits out what it can
   export function asked(job: Job, vendor: Vendor): Ask {
-    const c = job.context;
     return {
       vendor,
       model    : job.model,
@@ -45,8 +43,8 @@ export namespace Loop {
       speed    : job.speed,
       system   : job.system,
       own      : job.own,
-      blocks   : c.kind === "given" ? c.blocks : GROWS,
-      imgs     : c.kind === "given" ? c.imgs : [],
+      blocks   : GROWS,
+      imgs     : [],
       searches : job.web,
       server   : "",
       patient  : true,
@@ -76,30 +74,23 @@ export namespace Loop {
       const on = Loop.limits(io);
       const run = { ask, on, abort, end: AskAI.end(""), limit: Limit.make(ask, on, abort.signal) };
       const c = job.context;
-      const items: Item[] = [];
-      let keep = (more: Item[]) => void items.push(...more);
-      if (c.kind === "given") {
-        const texts = await Loop.taken(io);
-        keep([{ $: "User", parts: [...c.blocks, ...texts.map((text) => ({ text, mark: false }))].filter((b) => b.text !== ""), imgs: c.imgs }]);
-      } else {
-        const id = c.resume === "" ? crypto.randomUUID() : c.resume;
-        const file = Loop.transcript(job.dir, id);
-        items.push(...(c.resume === "" ? [] : read(file)));
-        keep = (more) => {
-          items.push(...more);
-          if (more.length > 0) {
-            fs.appendFileSync(file, JSON.stringify(more) + "\n", { mode: 0o600 });
-          }
-        };
-        if (c.resume === "") {
-          io.emit({ k: "began", sdk: id });
+      const id = c.resume === "" ? crypto.randomUUID() : c.resume;
+      const file = Loop.transcript(job.dir, id);
+      const items: Item[] = c.resume === "" ? [] : read(file);
+      const keep = (more: Item[]) => {
+        items.push(...more);
+        if (more.length > 0) {
+          fs.appendFileSync(file, JSON.stringify(more) + "\n", { mode: 0o600 });
         }
-        const text = await io.inbox.next();
-        if (text === null) {
-          return { ok: true, text: "" };
-        }
-        keep([{ $: "User", parts: [...(items.length === 0 ? c.first : []), { text, mark: false }].filter((b) => b.text !== ""), imgs: [] }]);
+      };
+      if (c.resume === "") {
+        io.emit({ k: "began", sdk: id });
       }
+      const text = await io.inbox.next();
+      if (text === null) {
+        return { ok: true, text: "" };
+      }
+      keep([{ $: "User", parts: [...(items.length === 0 ? c.first : []), { text, mark: false }].filter((b) => b.text !== ""), imgs: [] }]);
       for (;;) {
         keep(await steered(io, items));
         const step = await Agent.step(wire, run, key, (max) => wire.body(ask, items, job.tools, max), items);
@@ -148,7 +139,7 @@ export namespace Loop {
   }
 
   // the messages that came in, each once (an empty one dropped)
-  export async function taken(io: Io): Promise<string[]> {
+  async function taken(io: Io): Promise<string[]> {
     const texts: string[] = [];
     while (io.inbox.pending()) {
       const text = await io.inbox.next();
@@ -166,7 +157,7 @@ export namespace Loop {
     if (turn?.$ === "Turn" && turn.open === true) {
       return [];
     }
-    const texts = await Loop.taken(io);
+    const texts = await taken(io);
     return texts.length === 0 ? [] : [{ $: "User", parts: texts.map((text) => ({ text, mark: false })), imgs: [] }];
   }
 

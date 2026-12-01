@@ -1,25 +1,22 @@
 // Code
 // ====
-// The Claude Code driver, two ways. Native: one Claude Code session in the
-// job's folder, with its own tools, settings and compaction, resumed by
-// its session id, running until it has nothing left to do: no message
-// waiting, no task in the background, no call parked. Given: one turn on
-// the job's blocks, made as the server's own path makes it (ClaudeSub):
-// no tools of its own but web search, nothing kept once it ends. Either
-// way Montroop's tools (Job.tools) are an MCP server in it, each call run by
-// the holder (io.call), which gates them; every other call it makes passes
-// the holder's gate first. A usage limit is waited out (Limit), then the
-// turn it cut goes on. Both run on the account's folder, with the owner's
-// own settings and instructions for Claude Code (ClaudeSub.home).
+// The Claude Code driver: one Claude Code session in the job's folder,
+// with its own tools, settings and compaction, resumed by its session id,
+// running until it has nothing left to do: no message waiting, no task in
+// the background, no call parked. Montroop's tools (Job.tools) are an MCP
+// server in it, each call run by the holder (io.call), which gates them;
+// every other call it makes passes the holder's gate first. A usage limit
+// is waited out (Limit), then the turn it cut goes on. It runs on the
+// account's folder, with the owner's own settings and instructions for
+// Claude Code (ClaudeSub.home).
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { CanUseTool, HookCallback, HookInput, McpSdkServerConfigWithInstance, Options, Query, SDKMessage, SDKRateLimitInfo, SDKResultMessage, SDKUserMessage, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
-import { Agent, BUSY } from "./Agent.ts";
+import type { CanUseTool, HookCallback, HookInput, McpSdkServerConfigWithInstance, Options, SDKMessage, SDKRateLimitInfo, SDKResultMessage, SDKUserMessage, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import { Anthropic } from "./Anthropic.ts";
 import { AskAI } from "./AskAI.ts";
 import { BIN } from "./Browser.ts";
-import { BUSY_ERRORS, ClaudeSub } from "./ClaudeSub.ts";
+import { ClaudeSub } from "./ClaudeSub.ts";
 import { MCP_VERSION } from "./Mcp.ts";
 import type { Call, Driver, End, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
@@ -65,10 +62,6 @@ type Limits = { info: SDKRateLimitInfo | null; hit: boolean; over: boolean; cut:
 // the messages Claude Code reads (feed)
 type Feed = { put: (content: object[]) => void; pause: () => void; busy: () => boolean; read: () => AsyncGenerator<SDKUserMessage> };
 
-// how a turn ended: its end, a usage limit (with when it resets, if told),
-// the messages that came in to go on it, or Claude Code gone
-type Turn = { end: End } | { limit: number | null } | { steered: true } | { died: string };
-
 export namespace Code {
 
   // the files of a native session (id sdk) Claude Code keeps in its config
@@ -93,17 +86,17 @@ export namespace Code {
     const sdk = await ClaudeSub.sdk();
     const dir = signed_in(job);
     const c = job.context;
-    const brief = c.kind === "native" ? c.brief : "";
-    const first = c.kind === "native" && c.resume === "" ? c.first.filter((b) => b.text !== "") : [];
+    const brief = c.brief;
+    const first = c.resume === "" ? c.first.filter((b) => b.text !== "") : [];
     const marked = first.findLastIndex((b) => b.mark);
     const env = Object.fromEntries(Object.entries(ClaudeSub.bare_env()).filter(([k]) => k !== "DISABLE_AUTO_COMPACT"));
     // the API refuses an hour's mark after Claude Code's own 5 minutes'
     // one, and a resumed session sends its first message again
-    const ttl = c.kind === "native" && c.first.some((b) => b.mark) ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" } : {};
+    const ttl = c.first.some((b) => b.mark) ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" } : {};
     const watch: Limits = { info: null, hit: false, over: false, cut: null };
     const limit = Limit.make(Loop.asked(job, "claude-sub"), Loop.limits(io), new AbortController().signal);
     const gates = gated(io);
-    let id = c.kind === "native" ? c.resume : "";
+    let id = c.resume;
     let tasks = 0;
     const asked: { id: string; window?: number } = { id: "" };
     let end: End = { ok: false, text: "Claude Code ended before its turn did." };
@@ -169,90 +162,6 @@ export namespace Code {
     return end;
   };
 
-  export const given: Driver = async (job, io) => {
-    const c = job.context;
-    if (c.kind !== "given") {
-      throw new Error("Claude Code runs a given turn on given blocks.");
-    }
-    const sdk = await ClaudeSub.sdk();
-    const bin = ClaudeSub.bin();
-    signed_in(job);
-    const ask = Loop.asked(job, "claude-sub");
-    const limit = Limit.make(ask, Loop.limits(io), new AbortController().signal);
-    const base = ClaudeSub.options(ask, sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
-    // its own tools (web search, tool search): a turn that called no
-    // other waits out a limit in a new Claude Code (ClaudeSub.run)
-    const own = (base.tools ?? []) as string[];
-    const signin = ClaudeSub.sign_in(ClaudeSub.account(ask));
-    const watch: Limits = { info: null, hit: false, over: false, cut: null };
-    const asked = { id: "" };
-    const gates = gated(io);
-    const options: Options = {
-      ...base,
-      pathToClaudeCodeExecutable: bin,
-      settingSources  : ["user"],
-      // the owner's instructions and settings are read, but hooks they
-      // name don't run (the holder's own still do), and calls they allow
-      // still pass the holder's gate
-      settings        : { ...(typeof base.settings === "object" ? base.settings : {}), disableAllHooks: true },
-      permissionMode  : "default",
-      allowedTools    : [...own, "mcp__" + MCP],
-      mcpServers      : { [MCP]: montroop(io, job.tools) },
-      canUseTool      : gates.can,
-      hooks           : {
-        PreToolUse    : [{ hooks: [gates.pre], onFailure: "block" }],
-        PostToolUse   : [{ hooks: [gates.post] }],
-        PostToolBatch : [{ hooks: [() => Promise.resolve(cut(watch, io.inbox.pending()))] }],
-      },
-    };
-    const blocks = c.blocks.filter((b) => b.text !== "");
-    let code: { q: Query; box: Feed } | null = null;
-    let lead: string[] = [];
-    // the messages taken in, for a new Claude Code's first message
-    const steered = await Loop.taken(io);
-    let acted = false;
-    try {
-      for (let tries = 0; ;) {
-        if (code === null) {
-          const box = feed(null, () => []);
-          code = { q: sdk.query({ prompt: box.read(), options: { ...options, abortController: new AbortController() } }), box };
-          box.put([...marked_content([...blocks.map((b) => b.text), ...steered], blocks.slice(0, -1).findLastIndex((b) => b.mark)), ...c.imgs.map(Anthropic.image)]);
-        } else {
-          const texts = await Loop.taken(io);
-          steered.push(...texts);
-          const said = [...lead, ...texts];
-          code.box.put(Anthropic.content(said.length === 0 ? [labeled(Prompts.prompt("continue"))] : said, []));
-        }
-        const said = { v: false };
-        const got = await turn(code.q, io, watch, asked, own, signin, said, (v) => (acted ||= v));
-        if ("died" in got) {
-          if (said.v || tries > 0) {
-            return { ok: false, text: got.died };
-          }
-          tries += 1;
-          code.q.close();
-          code = null;
-          continue;
-        }
-        if ("end" in got && (!got.end.ok || !io.inbox.pending())) {
-          return got.end;
-        }
-        lead = [];
-        if ("limit" in got) {
-          lead = [go_on()];
-          if (!acted) {
-            code.q.close();
-            code = null;
-          }
-          limit.n += 1;
-          await Limit.hit(limit, got.limit, acted, "usage limit");
-        }
-      }
-    } finally {
-      code?.q.close();
-    }
-  };
-
   // the account's sign-in folder Claude Code runs with
   function signed_in(job: Job): string {
     if (job.account.kind !== "plan") {
@@ -287,7 +196,7 @@ export namespace Code {
   // and the holder's (from, each as first makes it a message) unless a
   // limit paused them, till the holder's inbox closes; a put of the
   // driver's goes on with them. busy: paused, or holding some
-  function feed(from: Io["inbox"] | null, first: (text: string) => object[]): Feed {
+  function feed(from: Io["inbox"], first: (text: string) => object[]): Feed {
     const mine: SDKUserMessage[] = [];
     const later: SDKUserMessage[] = [];
     let paused = false;
@@ -302,10 +211,6 @@ export namespace Code {
           continue;
         }
         const came = new Promise<undefined>((ok) => (wake = () => ok(undefined)));
-        if (from === null) {
-          await came;
-          continue;
-        }
         next ??= from.next();
         const text = await Promise.race([next, came]);
         if (text === undefined) {
@@ -444,65 +349,6 @@ export namespace Code {
   function cut(l: Limits, steer: boolean): SyncHookJSONOutput {
     l.cut = l.over ? "over" : steer ? "steer" : null;
     return l.cut === null ? {} : { continue: false, stopReason: l.cut === "over" ? "usage limit: extra usage" : "new messages came in; they follow" };
-  }
-
-  // one given turn's messages till its result (ClaudeSub.turn); signin:
-  // what an expired sign-in ends it with; said: it told something; acted:
-  // it called a tool not its own; asked: as used_of's
-  async function turn(q: Query, io: Io, watch: Limits, asked: { id: string }, own: string[], signin: string, said: { v: boolean }, acted: (v: boolean) => void): Promise<Turn> {
-    let err: string | undefined;
-    for (;;) {
-      let r: IteratorResult<SDKMessage>;
-      try {
-        r = await q.next();
-      } catch (e) {
-        return { died: e instanceof Error ? e.message : String(e) };
-      }
-      if (r.done) {
-        return { died: "Claude Code ended early" };
-      }
-      const msg = r.value;
-      seen(watch, msg);
-      const evs = told_of(msg);
-      said.v ||= evs.length > 0;
-      evs.forEach(io.emit);
-      used_of(msg, asked).forEach(io.emit);
-      if (msg.type === "assistant" && msg.error === undefined) {
-        acted(msg.message.content.some((b) => b.type === "tool_use" && !own.includes(b.name)));
-      }
-      if (msg.type === "assistant" && msg.error === "authentication_failed") {
-        await settle(q);
-        return { end: { ok: false, text: signin } };
-      }
-      err = msg.type === "assistant" ? msg.error ?? err : err;
-      if (msg.type !== "result") {
-        continue;
-      }
-      const steered = watch.cut === "steer";
-      const end = outcome(msg);
-      const limit = limited(watch, end.ok);
-      if (limit !== undefined) {
-        return { limit };
-      }
-      if (end.ok && steered) {
-        return { steered: true };
-      }
-      if (!end.ok) {
-        const why = (err ? err + ": " : "") + (end.text || msg.subtype);
-        return { end: { ok: false, text: BUSY_ERRORS.includes(err ?? "") ? BUSY : Agent.said(why) } };
-      }
-      return { end: { ok: true, text: end.text.trim() } };
-    }
-  }
-
-  // the rest of a turn read, its result the last
-  async function settle(q: Query): Promise<void> {
-    for (;;) {
-      const r = await q.next();
-      if (r.done || r.value.type === "result") {
-        return;
-      }
-    }
   }
 
   // a tool's input or result as text

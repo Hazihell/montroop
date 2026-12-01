@@ -94,11 +94,24 @@ const TABLES: Record<string, string[]> = {
   work_wakes      : ["id text primary key", "agent text not null", "text text not null", "sent integer not null default 0", "at integer not null"],
 };
 
+// what an earlier version made and none reads now: a subagent's
+// questions, and the owner's answers to them
+const GONE = { tables: ["work_questions"], columns: [["work_asks", "answers"]] };
+
 let MADE = false;
 
 const LAST = 300;
 
 export const LIVE: Status[] = ["running", "waiting"];
+
+function gone(db: Database): void {
+  GONE.tables.forEach((name) => db.run("drop table if exists " + name));
+  for (const [name, column] of GONE.columns) {
+    if ((db.query("select 1 from pragma_table_info(?) where name = ?").all(name, column)).length > 0) {
+      db.run("alter table " + name + " drop column " + column);
+    }
+  }
+}
 
 function fit(db: Database, name: string, columns: string[]): void {
   db.run("create table if not exists " + name + " (" + columns.join(", ") + ")");
@@ -127,6 +140,7 @@ export namespace Session {
     const db = Owner.open();
     if (!MADE) {
       db.transaction(() => {
+        gone(db);
         Object.entries(TABLES).forEach(([name, columns]) => fit(db, name, columns));
       })();
       MADE = true;
