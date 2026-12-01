@@ -42,12 +42,15 @@ export const EMAIL = "tester@example.com";
 export const ACCOUNT = "5e1f0c2a-7d3b-4f6e-9a8c-1b2d3e4f5a6b";
 const B62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-// a claude.ai connector the fake account has, its calls answered by the
-// fake: one tool that only reads, one that acts
-const CONNECTOR = { id: "mcpsrv_01FakeGmail000000000000", name: "Gmail" };
-const GMAIL_TOOLS = [
+// the claude.ai connectors the fake account has, their calls answered by
+// the fake: each with one tool that only reads, one that acts
+const MAIL_TOOLS = [
   { name: "list_messages", description: "List the inbox's latest messages.", inputSchema: { type: "object", properties: {} } },
   { name: "send_message", description: "Send an email.", inputSchema: { type: "object", properties: { to: { type: "string" }, body: { type: "string" } }, required: ["to", "body"] } },
+];
+const CONNECTORS = [
+  { id: "mcpsrv_01FakeGmail000000000000", name: "Gmail", url: "https://gmail.example.com/mcp" },
+  { id: "mcpsrv_01FakeOutlook0000000000", name: "Microsoft 365", url: "https://outlook.example.com/mcp" },
 ];
 
 const id = (prefix: string, n = 24, abc = B62) => prefix + Array.from(crypto.randomBytes(n), (b) => abc[b % abc.length]).join("");
@@ -392,12 +395,12 @@ async function sign_in(url: URL, req: Request): Promise<Response | null> {
 }
 
 function connectors(): Response {
-  return json(200, { data: [{ type: "mcp_server", id: CONNECTOR.id, display_name: CONNECTOR.name, url: "https://gmail.example.com/mcp", created_at: "2026-01-01T00:00:00Z" }], has_more: false, next_page: null });
+  return json(200, { data: CONNECTORS.map((c) => ({ type: "mcp_server", id: c.id, display_name: c.name, url: c.url, created_at: "2026-01-01T00:00:00Z" })), has_more: false, next_page: null });
 }
 
-// the connector over MCP, as Claude Code reaches it through claude.ai's
+// a connector over MCP, as Claude Code reaches it through claude.ai's
 // proxy; called: a tool call's name and arguments, for the log
-async function gmail(req: Request): Promise<{ answer: Response; called: string }> {
+async function connector(req: Request): Promise<{ answer: Response; called: string }> {
   if (req.method !== "POST") {
     return { answer: new Response(null, { status: 405 }), called: "" };
   }
@@ -409,9 +412,9 @@ async function gmail(req: Request): Promise<{ answer: Response; called: string }
   const answer = (result: object, called = "") => ({ answer: json(200, { jsonrpc: "2.0", id: rpc, result }), called });
   switch (method) {
     case "initialize":
-      return answer({ protocolVersion: str(get(params, "protocolVersion")) ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-gmail", version: "1" } });
+      return answer({ protocolVersion: str(get(params, "protocolVersion")) ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-mail", version: "1" } });
     case "tools/list":
-      return answer({ tools: GMAIL_TOOLS });
+      return answer({ tools: MAIL_TOOLS });
     case "tools/call": {
       const name = str(get(params, "name")) ?? "";
       const text = name === "send_message" ? "Sent to " + (str(get(get(params, "arguments"), "to")) ?? "") + "." : "No new messages.";
@@ -549,7 +552,7 @@ if (import.meta.main) {
       if (url.pathname === "/v1/messages/count_tokens") {
         return json(200, { input_tokens: tokens(await req.text()) });
       }
-      const { answer, called } = url.pathname === "/v1/mcp_servers" ? { answer: connectors(), called: "" } : url.hostname === "mcp-proxy.anthropic.com" ? await gmail(req) : { answer: await sign_in(url, req), called: "" };
+      const { answer, called } = url.pathname === "/v1/mcp_servers" ? { answer: connectors(), called: "" } : url.hostname === "mcp-proxy.anthropic.com" ? await connector(req) : { answer: await sign_in(url, req), called: "" };
       LOG.push({ n: LOG.length + 1, at: new Date().toISOString(), vendor: url.hostname, path: url.pathname, model: "", answer: answer === null ? "{}" : String(answer.status), system: "", tools: [], said: [], latest: called, compaction: false, headers: Object.fromEntries(req.headers), body: null });
       return answer ?? json(200, {});
     },

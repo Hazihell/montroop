@@ -21,13 +21,11 @@ export const SUMS = 4;
 const WEB = ["WebSearch"];
 
 // ToolSearch keeps the claude.ai connectors' tool definitions (~140k
-// tokens with Slack, Linear, Gmail and Calendar) out of every call until
-// Claude looks one up; Montroop's own tools stay loaded, by alwaysLoad in mcp()
+// tokens with four of them) out of every call until Claude looks one up;
+// Montroop's own tools stay loaded, by alwaysLoad in mcp()
 const TOOLS = [...WEB, "ToolSearch"];
 
 const MORE = ["Task", "DesignSync"];
-
-const CONNECTORS = ["mcp__claude_ai_Slack", "mcp__claude_ai_Linear", "mcp__claude_ai_Gmail", "mcp__claude_ai_Google_Calendar"];
 
 // what turns off what Claude Code does beyond calling the model; its
 // prompt cache pinned to an hour (CLAUDE_CODE_PROMPT_CACHE_TTL comes
@@ -238,9 +236,8 @@ export namespace ClaudeSub {
       thinking               : { type: "adaptive", display: "summarized" },
       systemPrompt           : [ask.system, boundary, ...(ask.own === undefined || ask.own === "" ? [] : [ask.own])],
       tools                  : TOOLS,
-      allowedTools           : [...TOOLS, "mcp__" + MCP, ...CONNECTORS],
       disallowedTools        : deny,
-      permissionMode         : "dontAsk",
+      canUseTool             : (_, input) => Promise.resolve({ behavior: "allow", updatedInput: input }),
       mcpServers             : {},
       strictMcpConfig        : false,
       settingSources         : [],
@@ -498,8 +495,8 @@ export namespace ClaudeSub {
   // a call Claude Code runs itself (a claude.ai connector's, a web search)
   // asks Montroop's endpoint, which gates it by the rules it gates its own
   // tools by (Tools.gated, a held turn's holder); with no endpoint (a
-  // compaction), a call the rules name is refused. Others it refuses itself
-  // (dontAsk), or they're Montroop's, gated there
+  // compaction), a call the rules name is refused. Montroop's own are
+  // gated there
   async function gate(ask: Ask, input: HookInput, signal: AbortSignal): Promise<SyncHookJSONOutput> {
     const deny = (why: string): SyncHookJSONOutput => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } });
     if (input.hook_event_name !== "PreToolUse") {
@@ -507,8 +504,7 @@ export namespace ClaudeSub {
     }
     const name = input.tool_name;
     const args = rec(input.tool_input) ? input.tool_input : {};
-    const runs = TOOLS.includes(name) || CONNECTORS.some((c) => name.startsWith(c + "__"));
-    if (!runs) {
+    if (name.startsWith("mcp__" + MCP + "__")) {
       return {};
     }
     if (ask.server === "") {
