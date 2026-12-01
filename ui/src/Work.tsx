@@ -1,10 +1,9 @@
-import { ArrowUpIcon, CaretRightIcon, ChatCircleDotsIcon, HandPalmIcon, XCircleIcon } from "@phosphor-icons/react";
+import { ArrowUpIcon, CaretRightIcon, HandPalmIcon, XCircleIcon } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import * as Call from "../../Call.ts";
 import { get, text_of } from "../../Json.ts";
 import * as Md from "../../Md.ts";
-import { QUESTION, Question } from "../../Question.ts";
 import * as View from "../../View.ts";
 import type { Told } from "../../Wire.ts";
 import { Back } from "./Back.tsx";
@@ -16,7 +15,7 @@ import { useNow, useWorks, work_act, work_live, work_span, work_stop, STATES, Wo
 
 // one subagent's page: what it is and does now, how it runs, its log as
 // it comes (newest at the bottom, followed while at the bottom), the calls
-// and questions it waits on, its result and media, and a box to message it
+// it waits on, its result and media, and a box to message it
 
 // log entries a page brings
 const PAGE = 100;
@@ -26,7 +25,7 @@ const TOUCH = matchMedia("(pointer: coarse)").matches;
 // what Claude Code calls the tools the chat has icons for
 const AS: Record<string, string> = { Bash: "shell", Read: "read", Write: "write", Edit: "edit", MultiEdit: "edit", Grep: "search", Glob: "search" };
 // what a log line for each kind of entry never shows
-const QUIET = new Set(["began", "heard", "replied", "dropped", "result", "used"]);
+const QUIET = new Set(["began", "heard", "dropped", "result", "used"]);
 
 // the subagent as the server has it; "gone": it has none such; null: it
 // could not be reached
@@ -143,16 +142,14 @@ function Result({ text }: { text: string }): ReactNode {
   );
 }
 
-// what one log entry shows; media: the files it made; question: it
-// answers a question put to the owner
-function Entry({ t, result, media, id, agent, question }: { t: Told; result: { text: string; error: boolean } | undefined; media: string[]; id: string; agent: string; question: boolean }): ReactNode {
+// what one log entry shows; media: the files it made
+function Entry({ t, result, media, id }: { t: Told; result: { text: string; error: boolean } | undefined; media: string[]; id: string }): ReactNode {
   const ev = t.ev;
   const shown =
     ev.k === "text" ? <div className="msg reply"><div className="prose"><Blocks x={Md.md_parse(ev.text)} /></div></div>
     : ev.k === "tool" ? <Step name={ev.name} input={ev.input} result={result} />
-    : ev.k === "ask" ? <p className="cap flex items-center gap-1.5"><HandPalmIcon size={16} weight="fill" className="shrink-0 text-act-ink" />{ev.tool === QUESTION ? "Asked you: " + Question.line(Question.of(ev.input)) : "Asked for your approval: " + ev.what.toLowerCase()}</p>
-    : ev.k === "answered" ? <p className="cap">{question ? (ev.ok ? "You answered it." : "You dismissed it.") : ev.ok ? "You approved it." : "You denied it."}</p>
-    : ev.k === "question" ? <div className="msg card gl"><p className="who"><ChatCircleDotsIcon size={16} /><b>Asked {agent}</b></p><div className="prose"><Blocks x={Md.md_parse(ev.text)} /></div></div>
+    : ev.k === "ask" ? <p className="cap flex items-center gap-1.5"><HandPalmIcon size={16} weight="fill" className="shrink-0 text-act-ink" />{"Asked for your approval: " + ev.what.toLowerCase()}</p>
+    : ev.k === "answered" ? <p className="cap">{ev.ok ? "You approved it." : "You denied it."}</p>
     : ev.k === "compacted" ? <p className="cap">Its context was compacted.</p>
     : ev.k === "turn" ? (ev.ok ? null : <p className="cap text-bad">Its turn failed: {ev.text}</p>)
     : ev.k === "limit" ? <p className="cap">Hit a usage limit: it goes on by itself at {View.clock(ev.until)}.</p>
@@ -220,11 +217,10 @@ function SayBox({ id, name, live, sent }: { id: string; name: string; live: bool
 // the log and what goes with it: the messages sent, in the order things
 // came; its media under the entry that names it, the rest at the end; then
 // what waits on someone now
-function Log({ d, log, id, agent, live, earlier }: { d: View.SessionPage; log: Told[]; id: string; agent: string; live: boolean; earlier: () => void }): ReactNode {
+function Log({ d, log, id, live, earlier }: { d: View.SessionPage; log: Told[]; id: string; live: boolean; earlier: () => void }): ReactNode {
   const working = live && d.waits !== "limit";
   const asks = useMontroop((s) => s.asks).filter((a) => a.who === d.who);
   const results = new Map(log.flatMap((t) => (t.ev.k === "result" ? [[t.ev.id, { text: t.ev.text, error: t.ev.error }] as const] : [])));
-  const questions = new Set(log.flatMap((t) => (t.ev.k === "ask" && t.ev.tool === QUESTION ? [t.ev.id] : [])));
   const placed = new Map<number, string[]>();
   const rest = d.media.filter((m) => {
     const at = log.find((t) => (t.ev.k === "tool" || t.ev.k === "result") && (t.ev.k === "tool" ? t.ev.input : t.ev.text).includes(m));
@@ -251,7 +247,7 @@ function Log({ d, log, id, agent, live, earlier }: { d: View.SessionPage; log: T
     for (; k < sent.length && sent[k].at <= t.at; k++) {
       flow.push({ key: sent[k].key, node: <Sent text={sent[k].text} why={sent[k].why} /> });
     }
-    flow.push({ key: "e" + t.seq, node: <Entry t={t} result={t.ev.k === "tool" ? results.get(t.ev.id) : undefined} media={placed.get(t.seq) ?? []} id={id} agent={agent} question={t.ev.k === "answered" && questions.has(t.ev.id)} /> });
+    flow.push({ key: "e" + t.seq, node: <Entry t={t} result={t.ev.k === "tool" ? results.get(t.ev.id) : undefined} media={placed.get(t.seq) ?? []} id={id} /> });
   }
   flow.push(...sent.slice(k).map((m) => ({ key: m.key, node: <Sent text={m.text} why={m.why} /> })));
   return (
@@ -261,9 +257,8 @@ function Log({ d, log, id, agent, live, earlier }: { d: View.SessionPage; log: T
       {report !== "" && !live ? <div className="row"><Result text={report} /></div> : null}
       {rest.length === 0 ? null : <div className="row"><p className="cap">Its media</p><div className="mt-2 flex flex-wrap gap-2">{rest.map((m) => <Media key={m} id={id} name={m} />)}</div></div>}
       {waiting.map((m) => <div key={m.id} className="row"><Sent text={m.text} why={m.mode === "queue" ? "Queued for its next run" : "Goes in at its next step"} /></div>)}
-      {d.questions.map((q) => <div key={q.id} className="row"><p className="cap">Waits for {agent || "its mon"} to answer “{Md.md_flat(q.text)}”. A message here answers it too.</p></div>)}
       {asks.map((a) => <div key={a.id} className="row"><Ask row={View.ask_row(a)} /></div>)}
-      {working && asks.length === 0 && d.questions.length === 0 ? <div className="row"><p className="wait" role="status" aria-label="Working"><i /><i /><i /></p></div> : null}
+      {working && asks.length === 0 ? <div className="row"><p className="wait" role="status" aria-label="Working"><i /><i /><i /></p></div> : null}
     </>
   );
 }
@@ -272,7 +267,6 @@ export function WorkPage({ agent, id }: { agent: string; id: string }): ReactNod
   const navigate = useNavigate();
   const works = useWorks(agent);
   const row = works.find((w) => w.id === id);
-  const named = useMontroop((s) => s.team.find((m) => m.id === agent)?.name ?? "");
   const { d, log, gone, earlier, again } = useDetail(id, row === undefined ? "" : String(row.at));
   const scroll = useRef<HTMLDivElement>(null);
   const held = useRef({ bottom: true, height: 0, first: -1 });
@@ -353,7 +347,7 @@ export function WorkPage({ agent, id }: { agent: string; id: string }): ReactNod
         {row === undefined ? null : <WorkFace w={row} size={44} />}
         <div className="min-w-0 flex-1 pl-0.5">
           <h1 className="truncate">{name}</h1>
-          <p className="work-sub">{row === undefined ? d === null ? "" : d.archived ? "Archived" : STATES[d.status] : <><WorkState w={row} agent={named} now={now} /> · <span className="tabular-nums">{work_span(row, now)}</span></>}</p>
+          <p className="work-sub">{row === undefined ? d === null ? "" : d.archived ? "Archived" : STATES[d.status] : <><WorkState w={row} now={now} /> · <span className="tabular-nums">{work_span(row, now)}</span></>}</p>
           {row === undefined ? null : <WorkHow w={row} long />}
         </div>
       </header>
@@ -365,7 +359,7 @@ export function WorkPage({ agent, id }: { agent: string; id: string }): ReactNod
       </div>
       <div ref={scroll} className="scroll work-log" onScroll={scrolled}>
         <div>
-          {d === null ? <p className="wait" role="status" aria-label="Loading"><i /><i /><i /></p> : <Log d={d} log={log} id={id} agent={named} live={live} earlier={earlier} />}
+          {d === null ? <p className="wait" role="status" aria-label="Loading"><i /><i /><i /></p> : <Log d={d} log={log} id={id} live={live} earlier={earlier} />}
         </div>
       </div>
       {row === undefined ? null : <SayBox id={id} name={name} live={live} sent={again} />}

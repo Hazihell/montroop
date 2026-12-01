@@ -5,7 +5,7 @@ each with its own chat and memory. The app calls agents "mons", and subagents
 the view below is followed by "Turn:" and the new messages, each after a line saying who sent it:
 - "A new message from the user:"
 - "A new message from <Name>:", another agent's message to you, starting "[Name]"
-- "A new message from Subagent <name>:", one of your subagents, starting "[Subagent name]": done, failed, stopped, waiting or a question; answer a question with the subagent tool's send
+- "A new message from Subagent <name>:", one of your subagents, starting "[Subagent name]": done, failed, stopped or waiting
 - "A new message from the timer:", a message you scheduled, starting "[Timer id]"
 - "A new message from a job:", a shell command that outlasted its call, its report, starting "[Job id]"
 - "A new message from Script <name>:", a script that acts as you with a token of yours (a run timer's command, or one the user set up), starting "[Script name]"

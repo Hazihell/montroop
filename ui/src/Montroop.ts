@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import type { Asked } from "../../Gate.ts";
 import { get, parse as parsed, text_of } from "../../Json.ts";
-import type { Answers } from "../../Question.ts";
 import type { Timer } from "../../Timer.ts";
 import * as View from "../../View.ts";
 import type { Mood } from "./Avatar.tsx";
@@ -94,12 +93,12 @@ export function mood_of(m: View.Mate, s: { agent: string; loaded: boolean; mood:
 }
 
 // a subagent's mood: at work, asleep till a usage
-// limit's reset, waiting on the owner or on its agent, or ended and not
-// yet seen by the owner; null once it ended and was seen
+// limit's reset, waiting on the owner, or ended and not yet seen by the
+// owner; null once it ended and was seen
 export function work_mood(w: View.SessionRow): Mood | null {
   return w.waits === "limit" ? "sleeping"
     : w.status === "running" ? "working"
-    : w.status === "waiting" ? (w.waits === "answer" ? "listening" : "asking")
+    : w.status === "waiting" ? "asking"
     : !w.unseen ? null
     : w.status === "done" ? "done"
     : w.status === "failed" ? "error"
@@ -112,8 +111,6 @@ const WORK_SAID: Record<View.SessionRow["status"] | NonNullable<View.Waits>, [st
   running  : ["working", "working"],
   waiting  : ["waits", "wait"],
   approval : ["needs you", "need you"],
-  question : ["asks you", "ask you"],
-  answer   : ["waits on its mon", "wait on their mon"],
   limit    : ["waits on a usage limit", "wait on a usage limit"],
   done     : ["done", "done"],
   failed   : ["failed", "failed"],
@@ -137,7 +134,6 @@ export const MOODS: Record<Mood, string> = {
   working   : "Working",
   writing   : "Writing",
   asking    : "Needs you",
-  listening : "Listening",
   done      : "New for you",
   error     : "Stuck",
   sleeping  : "Asleep",
@@ -545,9 +541,8 @@ export function note(text: string): void {
   useMontroop.setState({ note: text });
 }
 
-// to a question (Question), the owner's answers
-export async function answer(id: string, ok: boolean, note: string, answers: Answers = {}): Promise<boolean> {
-  const out = await View.post("/api/approve", { id, ok, note, answers });
+export async function answer(id: string, ok: boolean, note: string): Promise<boolean> {
+  const out = await View.post("/api/approve", { id, ok, note });
   if (out.ok !== true) {
     useMontroop.setState({ note: text_of(out.error, "Could not send the answer.") });
   }

@@ -23,7 +23,6 @@ import { Hold, START } from "./Hold.ts";
 import { Holders, type Holder } from "./Holders.ts";
 import { parse, rec } from "./Json.ts";
 import { Limit } from "./Limit.ts";
-import { Question } from "./Question.ts";
 import { Tools } from "./Tools.ts";
 import { Wire, type Ask as Parked, type Told, type ToHold } from "./Wire.ts";
 
@@ -315,7 +314,7 @@ export namespace Held {
     }
     for (const { act, said } of t.port.queued()) {
       if (!t.says.has(act)) {
-        const msg: ToHold = { $: "say", id: act, text: said.text, from: said.from, imgs: said.imgs, answer: false };
+        const msg: ToHold = { $: "say", id: act, text: said.text, from: said.from, imgs: said.imgs };
         t.says.set(act, msg);
         Holders.send(t.rec.holder.id, msg);
       }
@@ -361,7 +360,7 @@ export namespace Held {
     void Gate.wait(t.port.tools.gate, t.port.id, "", ask.tool, ask.input, ask.what, stop.signal, HOOKS.asked).then((said) => {
       t.cards.delete(ask.id);
       if (said !== null) {
-        const msg: ToHold = { $: "answer", id: ask.id, ok: said.ok, note: said.note, answers: Question.answers(said.answers) ?? {} };
+        const msg: ToHold = { $: "answer", id: ask.id, ok: said.ok, note: said.note };
         t.answers.set(ask.id, msg);
         Holders.send(t.rec.holder.id, msg);
       }

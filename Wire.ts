@@ -6,9 +6,10 @@
 // newest hello owns the holder, the connection it replaces is closed.
 // Either side may run an older program than the other (a holder outlives
 // the server that started it): a message or event a side doesn't know is
-// ignored (an event still acked), and a message's fields are only ever
-// added, never renamed or removed. v: the sender's VERSION, raised with
-// each change, so a side can tell what the other knows (2: the holder's
+// ignored (an event still acked), and a message's fields are never
+// renamed, and only removed when the other side can do without them. v:
+// the sender's VERSION, raised with each change, so a side can tell what
+// the other knows (2: the holder's
 // start names its driver; 3: a start may give a whole job to the driver
 // its provider picks, a run tells a usage limit it waits out, the server
 // runs Montroop's tools for holders, and the devices' scratch folders the
@@ -18,7 +19,10 @@
 // questions of its provider's own tool, and an answer gives theirs; 7: a
 // start may run a main agent's turn (Held), whose events cross whole, its
 // live text outside the outbox, and the server stops or wakes it; 8: a
-// holder asks the server which folders on a device hold a repository).
+// holder asks the server which folders on a device hold a repository;
+// 9: a run asks no questions, of its agent or of the owner: no question
+// or replied event, a welcome's questions, a say's answer or an answer's
+// answers).
 
 import type * as net from "node:net";
 import type { Out } from "./Agent.ts";
@@ -26,12 +30,11 @@ import type { End, Event, Img, Shared } from "./AskAI.ts";
 import { get, list, rec, text_of } from "./Json.ts";
 import type { Limits } from "./Limit.ts";
 import type { Spec } from "./Machine.ts";
-import type { Answers } from "./Question.ts";
 import type { Rule } from "./Rules.ts";
 
-// a call a rule named, or a question for the owner (Question), parked
-// until the owner answers it (id: the provider's tool use id, which the
-// answer names; tool and input: the provider's own)
+// a call a rule named, parked until the owner answers it (id: the
+// provider's tool use id, which the answer names; tool and input: the
+// provider's own)
 export type Ask = { id: string; tool: string; input: Record<string, unknown>; what: string };
 
 // a call of one of Montroop's tools, which the server runs, once however
@@ -52,13 +55,8 @@ export const HELD = "mcp__" + MCP + "__";
 // each open device's scratch folder, by its name
 export type Scratch = Record<string, string>;
 
-// a question the run asked its agent (ask), its call waiting
-// for the answer
-export type Asking = { id: string; text: string };
-
 // what a run did. began: the provider's session id, which resumes it;
-// heard: a message the server sent went in; replied: a question got its
-// answer; turn: the model finished a turn; limit: a usage limit stopped it,
+// heard: a message the server sent went in; turn: the model finished a turn; limit: a usage limit stopped it,
 // till until (ms since 1970), when it goes on by itself; used: the tokens
 // of its latest request, and the window its provider measures them
 // against when it tells one; setup: its new worktree's setup began (ok null,
@@ -73,8 +71,6 @@ export type Ev =
   | { k: "answered"; id: string; ok: boolean }
   | { k: "dropped"; id: string }
   | { k: "heard"; id: string }
-  | ({ k: "question" } & Asking)
-  | { k: "replied"; id: string }
   | { k: "compacted" }
   | { k: "turn"; ok: boolean; text: string }
   | { k: "limit"; until: number }
@@ -87,15 +83,13 @@ export type Ev =
 
 export type Told = { seq: number; at: number; ev: Ev };
 
-export const VERSION = 8;
+export const VERSION = 9;
 
 const CLIP = 2000;
 
 // rules: the ask rules or the scratch folders changed; answer: the
-// owner's to a parked call (answers: to a question, by its text); say: a
-// message for the run (answer: the answer to its first question waiting,
-// if one still waits; from and imgs: a main turn's, who sent it and its
-// pictures); result: what a call did, kept by the server till the holder
+// owner's to a parked call; say: a message for the run (from and imgs: a
+// main turn's, who sent it and its pictures); result: what a call did, kept by the server till the holder
 // took it; poke: the owner says the usage limits were reset, so a wait for
 // one asks again; stop: a main turn is stopped; wake: a main turn's wait
 // for a busy service asks again now; repos: of the folders a repos asked
@@ -104,8 +98,8 @@ export type ToHold =
   | { $: "hello"; v: number; ack: number; rules: Rule[]; scratch: Scratch }
   | { $: "ack"; seq: number }
   | { $: "rules"; rules: Rule[]; scratch: Scratch }
-  | { $: "answer"; id: string; ok: boolean; note: string; answers?: Answers }
-  | { $: "say"; id: string; text: string; answer: boolean; from?: string; imgs?: Img[] }
+  | { $: "answer"; id: string; ok: boolean; note: string }
+  | { $: "say"; id: string; text: string; from?: string; imgs?: Img[] }
   | { $: "result"; id: string; out: Out }
   | { $: "poke" }
   | { $: "stop" }
@@ -118,7 +112,7 @@ export type ToHold =
 // a call deletes whole on a device are, or hold, a repository, asked
 // only while linked
 export type FromHold =
-  | { $: "welcome"; v: number; seq: number; asks: Ask[]; questions: Asking[] }
+  | { $: "welcome"; v: number; seq: number; asks: Ask[] }
   | ({ $: "ev" } & Told)
   | ({ $: "call" } & Calling)
   | { $: "took"; id: string }

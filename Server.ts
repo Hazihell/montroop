@@ -16,7 +16,6 @@ import { OpenAI } from "./OpenAI.ts";
 import { Owner } from "./Owner.ts";
 import { Pick } from "./Pick.ts";
 import { ACTIVE_MS, Push } from "./Push.ts";
-import { QUESTION, Question } from "./Question.ts";
 import { Reap } from "./Reap.ts";
 import { Settings } from "./Settings.ts";
 import { Setup } from "./Setup.ts";
@@ -1782,13 +1781,12 @@ export namespace Main {
   export let tools: Tools;
   export let server: Bun.Server<Sock["data"]>;
 
-  // a risky call waiting for the owner's yes, or a question for them,
-  // pushed to every browser with notifications on, its agent's chat in
+  // a risky call waiting for the owner's yes, pushed to every browser with notifications on, its agent's chat in
   // view or not
   export function asked(a: Asked): void {
     const agent = Team.get(a.agent);
     const by = a.who === "" ? agent?.name ?? "" : asker(a.who);
-    Push.notify(Owner.open(), (a.tool === QUESTION ? "Asks you" : ASKS + ": " + a.what.toLowerCase()) + ": " + Gate.line(a), { title: by, url: "/a/" + a.agent, tag: "ask-" + a.id });
+    Push.notify(Owner.open(), ASKS + ": " + a.what.toLowerCase() + ": " + Gate.line(a), { title: by, url: "/a/" + a.agent, tag: "ask-" + a.id });
   }
 
   export async function approve(req: Request): Promise<Response> {
@@ -1800,11 +1798,10 @@ export namespace Main {
     }
     const body: unknown = await req.json().catch(() => null);
     const [id, ok, note] = [get(body, "id"), get(body, "ok"), get(body, "note") ?? ""];
-    const answers = Question.answers(get(body, "answers") ?? {});
-    if (typeof id !== "string" || typeof ok !== "boolean" || typeof note !== "string" || answers === null) {
-      return Response.json({ error: "An answer is { id, ok, note }, and to a question { answers } too: each question's answer by its text." }, { status: 400 });
+    if (typeof id !== "string" || typeof ok !== "boolean" || typeof note !== "string") {
+      return Response.json({ error: "An answer is { id, ok, note }." }, { status: 400 });
     }
-    const why = Tools.decide(Main.tools, id, ok, note.trim().slice(0, NOTE), answers);
+    const why = Tools.decide(Main.tools, id, ok, note.trim().slice(0, NOTE));
     return Response.json(why === null ? {} : { error: why }, { status: why === null ? 200 : 409 });
   }
 

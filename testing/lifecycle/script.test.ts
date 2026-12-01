@@ -118,7 +118,7 @@ test.concurrent("an ephemeral subagent is archived once its run is over, its fol
   expect(String((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).json.text).split("\n")[0]).toBe("You have no subagents.");
 });
 
-test.concurrent("a bare subagent is told its brief and how to report, and offered no tool of Montroop's but ask; one with only pins gets the pins and no devices", async () => {
+test.concurrent("a bare subagent is told its brief and how to report, and offered no tool of Montroop's; one with only pins gets the pins and no devices", async () => {
   const k = await Troop.up();
   const t = tag();
   await fake.next(t + ": pin", { what: "tool", calls: [["pin", { action: "add", text: "pin-" + t, from: 0 }]] });
@@ -139,11 +139,10 @@ test.concurrent("a bare subagent is told its brief and how to report, and offere
   expect(JSON.stringify(bare.system)).not.toContain("pin-" + t);
   const first = (bare.messages as Array<{ content: Array<{ type: string; text?: string }> }>)[0].content;
   expect(first.flatMap((c) => (c.type === "text" && c.text?.startsWith("<system-reminder>") !== true ? [c.text?.trim()] : []))).toEqual([t + ": bare"]);
-  expect(montroop(bare)).toEqual(["mcp__montroop__ask"]);
+  expect(montroop(bare)).toEqual([]);
   expect(JSON.stringify(pinned.system)).toContain("pin-" + t);
-  expect(JSON.stringify(pinned.system)).not.toContain(prompt("bare"));
   expect(JSON.stringify(pinned.messages)).not.toContain(devices);
-  expect(montroop(pinned)).toEqual(["mcp__montroop__ask"]);
+  expect(montroop(pinned)).toEqual([]);
 });
 
 test.concurrent("a script's notification reaches the owner's browsers through their push service, encrypted to each", async () => {

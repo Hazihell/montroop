@@ -5,11 +5,10 @@
 // (Driver) does the run, until it has nothing left to do, or (a main
 // agent's turn, Held) the server's own call does it (AskAI.ask), its
 // Montroop tools on an MCP endpoint of the holder's own; the holder tells
-// the server everything it does (Wire), parks each call a rule names, and
-// each question the run asks the owner, until the server sends the owner's
-// answer, has the server run Montroop's tools, and passes on the questions
-// the run asks its agent and the messages sent to it. A new worktree is set
-// up first (Setup). What it tells is also kept in its log, which the server
+// the server everything it does (Wire), parks each call a rule names
+// until the server sends the owner's answer, has the server run
+// Montroop's tools, and passes on the messages sent to the run. A new
+// worktree is set up first (Setup). What it tells is also kept in its log, which the server
 // reads what it missed from once the holder is gone.
 
 import * as fs from "node:fs";
@@ -19,16 +18,15 @@ import type { Out } from "./Agent.ts";
 import { AskAI, type Ask as Given, type End as Ended, type Img, type Said, type Shared, type Steer } from "./AskAI.ts";
 import type { Call, End, Gated, Inbox, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
-import { get, list, rec, str, text_of } from "./Json.ts";
-import { Machine, SCRATCH, spec, STR, type Spec as Tool } from "./Machine.ts";
+import { get, list, rec, str } from "./Json.ts";
+import { Machine, SCRATCH } from "./Machine.ts";
 import { Limit, type Limits } from "./Limit.ts";
 import { MCP_VERSION, NAME_MOST } from "./Mcp.ts";
 import { Providers } from "./Providers.ts";
-import { QUESTION, Question, type Answers } from "./Question.ts";
 import { Rules, type Rule } from "./Rules.ts";
 import { reap } from "./Service.ts";
 import { Setup } from "./Setup.ts";
-import { VERSION, Wire, type Ask, type Asking, type Calling, type Ev, type Kit, type Outbox, type Scratch, type Told } from "./Wire.ts";
+import { VERSION, Wire, type Ask, type Calling, type Ev, type Kit, type Outbox, type Scratch, type Told } from "./Wire.ts";
 
 // a main agent's turn (Held): the call as the server would make it (but
 // its closures and its tools' endpoint), the tools' notes for its first
@@ -47,8 +45,6 @@ type Parked = { ask: Ask; done: (g: Gated) => void };
 
 type Sent = { calling: Calling; done: (out: Out) => void };
 
-type Waiting = { q: Asking; done: (answer: string) => void };
-
 // a message for the run, by the id the server sent it with (a main
 // turn's: who sent it, and its pictures)
 type Item = { id: string; text: string; from: string; imgs: Img[] };
@@ -58,7 +54,7 @@ type Box = { queue: Item[]; wake: () => void; shut: boolean };
 
 // a holder's state: what it told and the server hasn't acked, the calls
 // parked, the calls the server runs till their results come, the
-// questions waiting for an answer, the messages the server sent (by id),
+// messages the server sent (by id),
 // the driver's inbox, the rules that park a call and the devices' scratch
 // folders they read, the connection that owns it now, how it tells an
 // event; turn: it runs a main turn, which the server may stop or
@@ -68,7 +64,6 @@ type Held = {
   out     : Outbox;
   asks    : Map<string, Parked>;
   calls   : Map<string, Sent>;
-  waits   : Map<string, Waiting>;
   says    : Set<string>;
   box     : Box;
   rules   : Rule[];
@@ -78,13 +73,6 @@ type Held = {
   turn    : { stop: () => void; wake: () => void } | null;
   repos   : Map<string, (found: string[]) => void>;
 };
-
-// Montroop's tools the holder answers itself, before those the server
-// runs: its result is its last reply
-export const HOLDS: Tool[] = [spec("ask", "Ask the agent that started you a question, when you can't go on without its answer (a decision, missing information). The call waits for the answer, which can take a while; it comes back as this call's result.", { question: STR }, ["question"])];
-
-// what a question for the owner is parked under (Io.ask)
-const ASKED: Rule = { what: "Answer a question", tools: QUESTION, args: "" };
 
 // a gate's wait no one ends: a call of Montroop's waits for its answer
 // while the run does
@@ -164,7 +152,7 @@ export namespace Hold {
       h.conn = s;
       ruled(h, msg);
       Wire.ack(h.out, Number(msg.ack) || 0);
-      Wire.send(s, { $: "welcome", v: VERSION, seq: h.out.seq, asks: [...h.asks.values()].map((a) => a.ask), questions: [...h.waits.values()].map((w) => w.q) });
+      Wire.send(s, { $: "welcome", v: VERSION, seq: h.out.seq, asks: [...h.asks.values()].map((a) => a.ask) });
       h.out.kept.forEach((t) => Wire.send(s, { $: "ev", ...t }));
       h.calls.forEach((c) => Wire.send(s, { $: "call", ...c.calling }));
     } else if (s !== h.conn) {
@@ -183,22 +171,15 @@ export namespace Hold {
     } else if (msg.$ === "repos" && typeof msg.id === "string") {
       h.repos.get(msg.id)?.(list(msg.found).filter((p) => typeof p === "string"));
     } else if (msg.$ === "answer") {
-      answer(h, String(msg.id), msg.ok === true, str(msg.note) ?? "", Question.answers(msg.answers) ?? {});
+      answer(h, String(msg.id), msg.ok === true, str(msg.note) ?? "");
     } else if (msg.$ === "say" && typeof msg.id === "string" && typeof msg.text === "string" && !h.says.has(msg.id) && !h.box.shut) {
       h.says.add(msg.id);
-      const [first] = h.waits.values();
       if (h.turn !== null) {
         // a main turn's message is heard when its call takes it (turn)
         put(h.box, { id: msg.id, text: msg.text, from: str(msg.from) ?? "", imgs: Wire.out({ imgs: msg.imgs }).imgs ?? [] });
         return;
       }
-      if (msg.answer !== true || first === undefined) {
-        put(h.box, { id: msg.id, text: msg.text, from: "", imgs: [] });
-      } else {
-        h.waits.delete(first.q.id);
-        h.emit({ k: "replied", id: first.q.id });
-        first.done(msg.text);
-      }
+      put(h.box, { id: msg.id, text: msg.text, from: "", imgs: [] });
       h.emit({ k: "heard", id: msg.id });
     } else if (msg.$ === "stop") {
       h.turn?.stop();
@@ -279,9 +260,9 @@ export namespace Hold {
     });
   }
 
-  // the owner's answer to a parked call (to a question: their answers);
-  // one it already had, or for a call no longer parked, does nothing
-  function answer(h: Held, id: string, ok: boolean, note: string, answers: Answers): void {
+  // the owner's answer to a parked call; one it already had, or for a call
+  // no longer parked, does nothing
+  function answer(h: Held, id: string, ok: boolean, note: string): void {
     const parked = h.asks.get(id);
     if (parked === undefined) {
       return;
@@ -294,22 +275,15 @@ export namespace Hold {
       return;
     }
     const said = note === "" ? "." : ": “" + note + "”.";
-    if (parked.ask.tool === QUESTION) {
-      parked.done(ok ? { ok, note: "", answers } : { ok, note: "The user dismissed the question without answering it" + said + " Go on as best you can without the answer; if you can't, say so when you finish." });
-      return;
-    }
     parked.done(ok ? { ok, note: note === "" ? "" : "The user approved this with a note: “" + note + "”" } : { ok, note: "The user denied this (" + parked.ask.what.toLowerCase() + ")" + said + " Don't do it another way; if it's still needed, say so when you finish." });
   }
 
-  // one of Montroop's tools: the holder's own answered here; the server's
-  // gated as the in-server endpoint gates them (by Montroop's name, reading
-  // the scratch folder of the device it runs on), then sent to the server,
-  // and again after each hello till its result comes; stop: a main turn's
-  // call no longer waited for drops its card
+  // one of Montroop's tools, gated as the in-server endpoint gates them
+  // (by Montroop's name, reading the scratch folder of the device it runs
+  // on), then sent to the server, and again after each hello till its
+  // result comes; stop: a main turn's call no longer waited for drops its
+  // card
   async function call(h: Held, kit: Kit[], c: Call, stop = NEVER): Promise<Out> {
-    if (c.tool === "ask" && h.turn === null) {
-      return { text: "The answer: " + await ask(h, text_of(c.args.question)), fail: false };
-    }
     const tool = kit.find((t) => t.name === c.tool);
     if (tool === undefined) {
       return { text: "No tool " + c.tool + ".", fail: true };
@@ -324,16 +298,6 @@ export namespace Hold {
       Wire.send(h.conn, { $: "call", ...calling });
     });
     return said.note === "" ? out : { ...out, text: out.text + "\n\n(" + said.note + ")" };
-  }
-
-  // a question for the run's agent, answered by the next message the
-  // server sends as an answer
-  function ask(h: Held, text: string): Promise<string> {
-    const id = crypto.randomUUID();
-    return new Promise<string>((done) => {
-      h.waits.set(id, { q: { id, text }, done });
-      h.emit({ k: "question", id, text });
-    });
   }
 
   // a main turn (Held): the server's own call, run here on what the
@@ -451,7 +415,7 @@ export namespace Hold {
       fs.writeSync(log, "\n");
     }
     const first: Item[] = "job" in start ? [{ id: "", text: start.prompt, from: "", imgs: [] }] : [];
-    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), waits: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null, repos: new Map() };
+    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null, repos: new Map() };
     h.emit = (ev) => {
       if (TAKEN.has(ev.k)) {
         Setup.taken(dir);
@@ -486,14 +450,14 @@ export namespace Hold {
       if (failed !== "" && h.box.queue[0] !== undefined) {
         h.box.queue[0].text = failed + "\n\n" + h.box.queue[0].text;
       }
-      const job: Job = { ...start.job, dir, tools: [...HOLDS, ...start.tools] };
+      const job: Job = { ...start.job, dir, tools: start.tools };
       const driver = Providers.driver(job);
       // the provider's own tools work on this computer: its scratch folder
       // is the one the rules read their arguments with
       const scratch = Machine.home(SCRATCH);
       const own = (call: Call) => Rules.checked(h.rules, call.tool, call.args, scratch, Machine.repos);
       const parks = (call: Call) => Rules.match(h.rules, call.tool, call.args, scratch) !== null || Rules.felled(call.tool, call.args, scratch).length > 0;
-      const io: Io = { emit: h.emit, inbox: inbox(h.box), parks, gate: async (call, stop) => gate(h, await own(call), call, stop), ask: (call, stop) => gate(h, ASKED, call, stop), call: (c) => call(h, start.tools, c) };
+      const io: Io = { emit: h.emit, inbox: inbox(h.box), parks, gate: async (call, stop) => gate(h, await own(call), call, stop), call: (c) => call(h, start.tools, c) };
       try {
         end = typeof driver === "string" ? { ok: false, text: driver } : await driver(job, io);
       } catch (err) {

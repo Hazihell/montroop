@@ -5,7 +5,6 @@ import { Gate, type Asked } from "./Gate.ts";
 import { Owner } from "./Owner.ts";
 import { Push } from "./Push.ts";
 import { Rules } from "./Rules.ts";
-import { QUESTION, Question, type Answers } from "./Question.ts";
 import { Limit } from "./Limit.ts";
 import { INT, Machine, STR, TOOLS, spec, type Bg, type Job, type Skill, type Spec } from "./Machine.ts";
 import { Mcp, NAME_MOST, type Held, type Servers } from "./Mcp.ts";
@@ -158,7 +157,7 @@ const boss = (): Spec[] => [
   spec("resume", "Wake every call on this server waiting for an AI service's usage limit (other turns, summaries), when the user says a limit was reset early. Each asks again once; one still limited waits again.", {}, []),
 ];
 // the subagent tool
-const SUBAGENT = (): Spec => spec("subagent", "Subagents: workers of your own, each on one task, that run on their own for as long as it takes, through server restarts, each in its own folder on this server's computer (with a repo, its own worktree), with that computer's tools of its provider (files, shell, web) and Montroop's device tools. start: tasks, started at once, their names returned at once; how many is your judgment of what they need beside what this computer has free and the usage limits allow (each turn, start and list tell its free cores and memory and what the running ones use), and none starts while it's nearly out of memory. It never waits on you while it runs: you get one message \"[Subagent name] done|failed|stopped|waiting|question: …\" when its run ends (done: with its last reply, its result), it waits on the user's approval of a call (only the user can give it, in the app) or on a usage limit, or it asks you something; that message starts your turn, so don't wait for it, read it to check, or schedule a check. send: a message (text) to it, by name: mode steer (default: into its work now; to one that asked you something, the answer) or queue (for its next run, once this one ends); to one done or stopped it starts a new run where it left off; request: an id of yours for this message, the same on a retry, so it's sent once. read: its state, what it waits on, what it uses, its result and its latest lines; after (a line's number) and n for its log from there. stop: stop it at once (why: for its record; its folder stays). list: your subagents, with what each uses, and this computer's free cores and memory. archive: remove its folder, worktree and branch once its work is merged or not wanted (force: even with commits or changes found nowhere else). " + SETUP, {
+const SUBAGENT = (): Spec => spec("subagent", "Subagents: workers of your own, each on one task, that run on their own for as long as it takes, through server restarts, each in its own folder on this server's computer (with a repo, its own worktree), with that computer's tools of its provider (files, shell, web) and Montroop's device tools. start: tasks, started at once, their names returned at once; how many is your judgment of what they need beside what this computer has free and the usage limits allow (each turn, start and list tell its free cores and memory and what the running ones use), and none starts while it's nearly out of memory. It asks no one, and never waits on you while it runs: what it can't settle comes in its result. You get one message \"[Subagent name] done|failed|stopped|waiting: …\" when its run ends (done: with its last reply, its result) or it waits on the user's approval of a call (only the user can give it, in the app) or on a usage limit; that message starts your turn, so don't wait for it, read it to check, or schedule a check. send: a message (text) to it, by name: mode steer (default: into its work now) or queue (for its next run, once this one ends); to one done or stopped it starts a new run where it left off; request: an id of yours for this message, the same on a retry, so it's sent once. read: its state, what it waits on, what it uses, its result and its latest lines; after (a line's number) and n for its log from there. stop: stop it at once (why: for its record; its folder stays). list: your subagents, with what each uses, and this computer's free cores and memory. archive: remove its folder, worktree and branch once its work is merged or not wanted (force: even with commits or changes found nowhere else). " + SETUP, {
   action  : { type: "string", enum: ["start", "send", "read", "stop", "list", "archive", "setup"] },
   tasks   : { type: "array", items: { type: "object", properties: {
     task   : { type: "string", description: "Its whole brief: it knows only this, what the other options give it, and the pins." },
@@ -173,7 +172,7 @@ const SUBAGENT = (): Spec => spec("subagent", "Subagents: workers of your own, e
     mcp    : { type: "boolean", description: "Whether it gets the devices' MCP tools; default true." },
     browser: { type: "boolean", description: "Whether it gets a headless browser of its own (when agent-browser is on this server's computer); default true." },
     context: { type: "array", items: { type: "string", enum: [...PARTS] }, description: "In place of memory, mcp and browser: every part of your context it starts with (view: your view and memory tools; pins; devices: the devices and their tools; skills; mcp; browser). [] for a bare worker: only its brief, how to report, and its provider's own tools. Default: as memory, mcp and browser say, the rest all." },
-    report : { type: "string", enum: ["agent", "none"], description: "none: its end and waits don't wake you, only a question does; read it for its result. Default agent." },
+    report : { type: "string", enum: ["agent", "none"], description: "none: nothing it does wakes you; read it for its result. Default agent." },
     ephemeral: { type: "boolean", description: "true: archived once its run is over, its folder and transcript removed, its record kept. Default false." },
   }, required: ["task"] } },
   name    : { type: "string", description: "The subagent's name, for send, read, stop and archive." },
@@ -420,13 +419,13 @@ export namespace Tools {
   // the owner's answer to a call that asked, from a browser: a note in the
   // asking agent's chat, and, with no call waiting, a message to it (not
   // for a subagent's call: its holder keeps it)
-  export function decide(tools: Tools, id: string, ok: boolean, note: string, answers: Answers): string | null {
-    const said = Gate.decide(tools.gate, id, { ok, note, answers });
+  export function decide(tools: Tools, id: string, ok: boolean, note: string): string | null {
+    const said = Gate.decide(tools.gate, id, { ok, note });
     if (said === null) {
       return "This was already answered, or its call was stopped.";
     }
     const { agent, who, tool, what } = said.held;
-    const text = tool === QUESTION ? (ok ? "Answered by the user: " + Question.said(answers) : "Dismissed by the user, unanswered: " + Gate.line(said.held)) : (ok ? "Approved" : "Denied") + " by the user: " + what.toLowerCase() + " (" + Gate.line(said.held) + ")." + (note === "" ? "" : " Note: “" + note + "”");
+    const text = (ok ? "Approved" : "Denied") + " by the user: " + what.toLowerCase() + " (" + Gate.line(said.held) + ")." + (note === "" ? "" : " Note: “" + note + "”");
     const seat = tools.seats.get(agent);
     seat?.note(text);
     if (!said.waited && who === "") {

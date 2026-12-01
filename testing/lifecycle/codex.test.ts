@@ -22,9 +22,9 @@ function codex(home: string, more: Partial<Omit<Job, "dir">> = {}): Omit<Job, "d
 }
 
 // a server of the test's own for the holder in dir: each call parked
-// answered as ok says (a question with answers, any with note), each call
-// of Montroop's tools answered "done"
-async function owner(dir: string, rules: Rule[], ok: (ask: Ask) => boolean, answers: Record<string, string> = {}, note = ""): Promise<void> {
+// answered as ok says (with note), each call of Montroop's tools answered
+// "done"
+async function owner(dir: string, rules: Rule[], ok: (ask: Ask) => boolean, note = ""): Promise<void> {
   const send = (c: { write: (s: string) => unknown }, msg: object) => c.write(JSON.stringify(msg) + "\n");
   let rest = "";
   await connect(dir, {
@@ -36,7 +36,7 @@ async function owner(dir: string, rules: Rule[], ok: (ask: Ask) => boolean, answ
         if (msg.$ === "call") {
           send(c, { $: "result", id: msg.id, out: { text: "done", fail: false } });
         } else if (msg.$ === "ev" && msg.ev?.k === "ask") {
-          send(c, { $: "answer", id: msg.ev.id, ok: ok(msg.ev), note, answers });
+          send(c, { $: "answer", id: msg.ev.id, ok: ok(msg.ev), note });
         }
       }
     },
@@ -262,7 +262,7 @@ test.concurrent("codex: a message that comes in while its turn waits on the owne
 
   const told = (await hold(home, codex(home), t + ": work", async (dir) => {
     const ask = await until("its ask", () => Hold.told(dir).find((x) => x.ev.k === "ask")?.ev);
-    await tell(dir, { $: "say", id: t + "-1", text: t + " also this", answer: false });
+    await tell(dir, { $: "say", id: t + "-1", text: t + " also this" });
     await until("the message heard", () => Hold.told(dir).some((x) => x.ev.k === "heard"));
     await tell(dir, { $: "answer", id: ask.k === "ask" ? ask.id : "", ok: true, note: "" });
   }, undefined, {}, { rules: EVERY })).map((x) => x.ev);
@@ -315,7 +315,7 @@ test.concurrent("codex: the owner's note to a call its own subagent made reaches
   await fake.next(t + ": work", { what: "tool", calls: [["spawn_agent", { task_name: "kid_" + t, message: "Make the file." }]] });
   await fake.next('{"task_name":"' + name + '"}', { what: "tool", calls: [["wait_agent", { timeout_ms: 10000 }]] });
 
-  const told = (await hold(home, job, t + ": work", (dir) => owner(dir, EVERY, () => true, {}, "kindly " + t), undefined, {}, { rules: EVERY })).map((x) => x.ev);
+  const told = (await hold(home, job, t + ": work", (dir) => owner(dir, EVERY, () => true, "kindly " + t), undefined, {}, { rules: EVERY })).map((x) => x.ev);
   expect(told.filter((e) => e.k === "ask")).toHaveLength(1);
   expect(fs.existsSync(path.join(String(job.cwd), "kid.txt"))).toBe(true);
   expect((await fake.seen("The user approved this with a note: “kindly " + t + "”")).some((x) => x.model !== "")).toBe(true);

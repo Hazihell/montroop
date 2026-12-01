@@ -112,7 +112,7 @@ export namespace Subagents {
     const any = live.length > 0;
     const repos = [...new Set(live.flatMap((m) => (m.repo === "" ? [] : [m.repo])))];
     const asks = repos.filter((r) => Setup.mark_asked(agent, r)).map((repo) => "\n\n" + Prompts.prompt("subagents-setup", { repo }));
-    const told = live.some((m) => m.report === "agent") ? " Each works on its own: you get one message \"[Subagent name] …\" when it's done (with its result), fails, waits on the user's approval or a usage limit, or asks you something. Don't wait for them or read them to check: go on with other work, or end your turn." : " Each works on its own; one that reports to no one wakes you only with a question: read it for its result.";
+    const told = live.some((m) => m.report === "agent") ? " Each works on its own: you get one message \"[Subagent name] …\" when it's done (with its result), fails, or waits on the user's approval or a usage limit. Don't wait for them or read them to check: go on with other work, or end your turn." : " Each works on its own and wakes no one: read it for its result.";
     const started = live.map((m) => ({ id: m.id, name: m.name }));
     return { text: (any ? "Started " : "") + said.join("; ") + "." + (any ? told + " This computer now: " + Room.said(Room.now(agent)) + "." : "") + asks.join(""), fail: !any, data: { started } };
   }

@@ -3,13 +3,12 @@
 // What runs a model's work in a holder (Hold), whichever provider it is: a
 // driver is given the job and the holder's Io, and runs until the work is
 // done. The holder keeps the rest: the socket to the server, what was told
-// and not acked, the log, the calls parked for the owner, the questions
-// waiting for an answer. Providers picks a job's driver.
+// and not acked, the log, the calls parked for the owner. Providers picks
+// a job's driver.
 
 import type { Out } from "./Agent.ts";
 import type { Block, Img } from "./AskAI.ts";
 import type { Spec } from "./Machine.ts";
-import type { Answers } from "./Question.ts";
 import type { Ev } from "./Wire.ts";
 
 // the credential a run uses: a plan's sign-in folder, or the server's API
@@ -47,9 +46,8 @@ export type Job = {
 // and as the provider made it, which the owner's card shows
 export type Call = { id: string; tool: string; args: Record<string, unknown>; native: string; input: Record<string, unknown> };
 
-// ok: it may run; note: what the model is told with it ("": nothing);
-// answers: the owner's, to a question (Io.ask)
-export type Gated = { ok: boolean; note: string; answers?: Answers };
+// ok: it may run; note: what the model is told with it ("": nothing)
+export type Gated = { ok: boolean; note: string };
 
 // the messages for the model, each once: pending, whether one waits to be
 // taken; next, the next one, waiting for it (null: closed, no more come);
@@ -58,16 +56,13 @@ export type Inbox = { pending: () => boolean; next: () => Promise<string | null>
 
 // emit: an event told to the server and logged; parks: whether a rule may
 // have the owner answer the call first, so gate is asked; gate: before a tool of the provider's
-// own runs, parked if a rule says so (stop: dropped); ask: a question a
-// tool of the provider's own puts to the owner (Question), parked till
-// they answer it; call: one of Montroop's tools (Job.tools), run once,
-// gated where a rule says so
+// own runs, parked if a rule says so (stop: dropped); call: one of
+// Montroop's tools (Job.tools), run once, gated where a rule says so
 export type Io = {
   emit  : (ev: Ev) => void;
   inbox : Inbox;
   parks : (call: Call) => boolean;
   gate  : (call: Call, stop: AbortSignal) => Promise<Gated>;
-  ask   : (call: Call, stop: AbortSignal) => Promise<Gated>;
   call  : (call: Call) => Promise<Out>;
 };
 

@@ -4,13 +4,12 @@
 // session has runs (a message it works on until it's done with it), each
 // tried again (an attempt) when its holder died; the calls it has parked
 // for the owner's answer; the calls of Montroop's tools its holder had the
-// server run; the questions it asked its agent; the messages sent to it
-// not yet taken in; the messages that wake its agent.
+// server run; the messages sent to it not yet taken in; the messages that
+// wake its agent.
 
 import type { Database } from "bun:sqlite";
 import type { Out } from "./Agent.ts";
 import { Owner } from "./Owner.ts";
-import { QUESTION, Question, type Answers } from "./Question.ts";
 import { clock, SUBAGENT } from "./View.ts";
 import { Wire, type Told } from "./Wire.ts";
 import { wake_text, type Wake } from "./Wake.ts";
@@ -33,7 +32,7 @@ type Step = "ask" | "answered" | "ended" | "failed" | "stop" | "run";
 // named at its launch; last: its latest words; seen: when the owner last
 // looked at it; script: the name of the token whose script started it
 // ("": its agent); report: "agent" if its end and waits wake its agent,
-// "none" if only a question does; ephemeral: 1 if it's archived once its
+// "none" if nothing does; ephemeral: 1 if it's archived once its
 // run is over
 export type Session = {
   id: string; name: string; agent: string; repo: string; base: string; branch: string; worktree: string;
@@ -48,22 +47,18 @@ export type Report = "agent" | "none";
 // report: what the session gave as the run's result
 export type Run = { session: string; n: number; prompt: string; status: Status; attempts: number; why: string; report: string; started: number; ended: number | null };
 
-// ok: the owner's answer, null till then, with their answers to a
-// question as JSON; it stays till the holder says it took it
-export type Parked = { id: string; session: string; tool: string; input: string; what: string; ok: number | null; note: string; answers: string; at: number };
+// ok: the owner's answer, null till then; it stays till the holder says
+// it took it
+export type Parked = { id: string; session: string; tool: string; input: string; what: string; ok: number | null; note: string; at: number };
 
 // input: its arguments as JSON; out: what it did as JSON, null while it
 // runs; kept till its holder took the result, or the session's work ended
 type Called = { id: string; session: string; tool: string; input: string; out: string | null; at: number };
 
-// queue: taken in once the run at work ends; steer: into it now; answer:
-// the answer to the question the session waits on
-export type Mode = "queue" | "steer" | "answer";
+// queue: taken in once the run at work ends; steer: into it now
+export type Mode = "queue" | "steer";
 
 type Say = { id: string; session: string; text: string; mode: Mode; at: number };
-
-// a question it asked its agent
-type Query = { id: string; session: string; text: string; at: number };
 
 // what the server does once a change to the record is in: deliver a wake;
 // show a parked call's card; take a card down (null: every one of the
@@ -93,10 +88,9 @@ const NEXT: Record<Status, Partial<Record<Step, Status>>> = {
 const TABLES: Record<string, string[]> = {
   work_sessions   : ["id text primary key", "name text not null", "agent text not null", "repo text not null", "base text not null", "branch text not null", "worktree text not null", "account text not null", "model text not null", "provider text not null default ''", "effort text not null default ''", "memory integer not null default 0", "write integer not null default 1", "dir text not null", "status text not null", "sdk text not null default ''", "ack integer not null default 0", "launches integer not null default 0", "unit text not null default ''", "sock text not null default ''", "last text not null default ''", "made integer not null", "at integer not null", "archived integer not null default 0", "seen integer not null default 0", "script text not null default ''", "report text not null default 'agent'", "ephemeral integer not null default 0"],
   work_runs       : ["session text not null", "n integer not null", "prompt text not null", "status text not null", "attempts integer not null default 1", "why text not null default ''", "report text not null default ''", "started integer not null", "ended integer", "primary key (session, n)"],
-  work_asks       : ["id text primary key", "session text not null", "tool text not null", "input text not null", "what text not null", "ok integer", "note text not null default ''", "answers text not null default '{}'", "at integer not null"],
+  work_asks       : ["id text primary key", "session text not null", "tool text not null", "input text not null", "what text not null", "ok integer", "note text not null default ''", "at integer not null"],
   work_says       : ["id text primary key", "session text not null", "text text not null", "mode text not null default 'steer'", "heard integer not null default 0", "at integer not null"],
   work_calls      : ["id text primary key", "session text not null", "tool text not null", "input text not null", "out text", "at integer not null"],
-  work_questions  : ["id text primary key", "session text not null", "text text not null", "at integer not null"],
   work_wakes      : ["id text primary key", "agent text not null", "text text not null", "sent integer not null default 0", "at integer not null"],
 };
 
@@ -213,25 +207,18 @@ export namespace Session {
     } else if (ev.k === "text") {
       db.query("update work_sessions set last = ? where id = ?").run(ev.text.trim().slice(-LAST), s.id);
     } else if (ev.k === "ask" && live) {
-      const parked: Parked = { id: ev.id, session: s.id, tool: ev.tool, input: JSON.stringify(ev.input), what: ev.what, ok: null, note: "", answers: "{}", at };
+      const parked: Parked = { id: ev.id, session: s.id, tool: ev.tool, input: JSON.stringify(ev.input), what: ev.what, ok: null, note: "", at };
       db.query("insert or ignore into work_asks (id, session, tool, input, what, at) values (?, ?, ?, ?, ?, ?)").run(parked.id, s.id, parked.tool, parked.input, parked.what, at);
       step(db, s.id, "ask");
-      const on = ev.tool === QUESTION ? "the user's answer in the app, to: " + Question.line(Question.of(ev.input)) : "the user's approval in the app, for: " + ev.what.toLowerCase() + " (" + ev.tool + ")";
+      const on = "the user's approval in the app, for: " + ev.what.toLowerCase() + " (" + ev.tool + ")";
       const woke = s.status === "running" ? noted(db, s, String(seq), "waiting", on) : [];
       return [{ do: "card", parked }, ...woke];
     } else if (ev.k === "answered" || ev.k === "dropped") {
       db.query("delete from work_asks where id = ?").run(ev.id);
       settle(db, s.id);
       return [{ do: "uncard", ask: ev.id }];
-    } else if (ev.k === "question" && live) {
-      db.query("insert or ignore into work_questions (id, session, text, at) values (?, ?, ?, ?)").run(ev.id, s.id, ev.text, at);
-      step(db, s.id, "ask");
-      return noted(db, s, String(seq), "question", ev.text + "\n\nIt waits for your answer: give it with subagent send. If only the user knows, ask them first.");
     } else if (ev.k === "limit" && live) {
       return noted(db, s, String(seq), "waiting", "a usage limit, till " + clock(ev.until) + ". It goes on by itself then: nothing to do.");
-    } else if (ev.k === "replied") {
-      db.query("delete from work_questions where id = ?").run(ev.id);
-      settle(db, s.id);
     } else if (ev.k === "heard") {
       db.query("update work_says set heard = 1 where id = ?").run(ev.id);
     } else if (ev.k === "end") {
@@ -268,7 +255,6 @@ export namespace Session {
     db.query("update work_runs set status = ?, why = case when ? = '' then why else ? end, ended = ? where session = ? and n = (select max(n) from work_runs where session = ?)").run(to, why, why, end, id, id);
     if (!LIVE.includes(to)) {
       db.query("delete from work_asks where session = ?").run(id);
-      db.query("delete from work_questions where session = ?").run(id);
       db.query("delete from work_calls where session = ?").run(id);
     }
     if (to === "stopped") {
@@ -279,16 +265,16 @@ export namespace Session {
 
   // at work again once nothing it asked waits
   function settle(db: Database, id: string): void {
-    const asked = db.query("select (select count(*) from work_asks where session = ?) + (select count(*) from work_questions where session = ?) n").get(id, id) as { n: number };
+    const asked = db.query("select count(*) n from work_asks where session = ?").get(id) as { n: number };
     if (asked.n === 0) {
       step(db, id, "answered");
     }
   }
 
   // a wake message kept to send, in the transaction of the step it tells;
-  // one that reports to no one wakes its agent only with a question
+  // one that reports to no one wakes no one
   function noted(db: Database, s: Session, about: string, what: string, text: string): Effect[] {
-    if (s.report === "none" && what !== "question") {
+    if (s.report === "none") {
       return [];
     }
     const wake = { id: "session " + s.id + " " + about, agent: s.agent, text: wake_text("subagent", s.name, what + ": " + Wire.clip(text.trim())) };
@@ -354,16 +340,14 @@ export namespace Session {
     return Session.run(id);
   }
 
-  // what a new holder's welcome says it holds: the calls parked and the
-  // questions asked that it no longer does are dropped
-  export function welcome(id: string, asks: string[], questions: string[]): Effect[] {
+  // what a new holder's welcome says it holds: the calls parked that it no
+  // longer does are dropped
+  export function welcome(id: string, asks: string[]): Effect[] {
     const db = opened();
     return db.transaction(() => {
       const gone = Session.parked(id).filter((p) => !asks.includes(p.id)).map((p) => p.id);
-      const unasked = Session.questions(id).filter((q) => !questions.includes(q.id)).map((q) => q.id);
       gone.forEach((ask) => db.query("delete from work_asks where id = ?").run(ask));
-      unasked.forEach((q) => db.query("delete from work_questions where id = ?").run(q));
-      if (gone.length + unasked.length > 0) {
+      if (gone.length > 0) {
         settle(db, id);
       }
       return gone.map((ask) => ({ do: "uncard" as const, ask }));
@@ -374,8 +358,8 @@ export namespace Session {
     return opened().query("select * from work_asks where session = ? order by at").all(session) as Parked[];
   }
 
-  export function answer(id: string, ok: boolean, note: string, answers: Answers): void {
-    opened().query("update work_asks set ok = ?, note = ?, answers = ? where id = ? and ok is null").run(ok ? 1 : 0, note, JSON.stringify(answers), id);
+  export function answer(id: string, ok: boolean, note: string): void {
+    opened().query("update work_asks set ok = ?, note = ? where id = ? and ok is null").run(ok ? 1 : 0, note, id);
   }
 
   export function call(id: string): Called | null {
@@ -418,10 +402,6 @@ export namespace Session {
 
   export function unheard(session: string): Say[] {
     return opened().query("select id, session, text, mode, at from work_says where session = ? and heard = 0 order by at").all(session) as Say[];
-  }
-
-  export function questions(session: string): Query[] {
-    return opened().query("select * from work_questions where session = ? order by at").all(session) as Query[];
   }
 
   export function unsent(): Wake[] {

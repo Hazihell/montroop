@@ -9,7 +9,7 @@ type Shape = { d: string; ey: number; ex: number; top: number; bot: number; hw: 
 
 export type Look = { shape: string; eyes: string; glasses: string; extra: string; c: string; c2: string };
 
-export type Mood = "idle" | "thinking" | "working" | "writing" | "asking" | "listening" | "done" | "error" | "sleeping";
+export type Mood = "idle" | "thinking" | "working" | "writing" | "asking" | "done" | "error" | "sleeping";
 
 const INK = "#0c0c12";
 const { cos, sin, abs, PI, hypot } = Math;
@@ -154,8 +154,7 @@ const FX =
   `<g class="fx-write"><rect x="80" y="8" width="34" height="19" rx="9.5" fill="var(--av-fx)" fill-opacity=".16" stroke="var(--av-fx)" stroke-opacity=".35" stroke-width="1"/><g fill="var(--av-fx)"><circle cx="89" cy="17.5" r="2.5"/><circle cx="97" cy="17.5" r="2.5"/><circle cx="105" cy="17.5" r="2.5"/></g></g>` +
   `<g class="fx-sleep" fill="none" stroke="var(--av-fx)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M88 20h8l-8 9h8"/><path d="M88 20h8l-8 9h8"/><path d="M88 20h8l-8 9h8"/></g>` +
   `<g class="fx-done">${star(20, 34, 1)}${star(101, 26, 1.25)}${star(106, 62, 0.8)}</g>` +
-  `<g class="fx-error"><path d="M94 40q5 7 5 10a5 5 0 0 1-10 0q0-3 5-10Z" fill="#7cc4ff"/></g>` +
-  `<g class="fx-listen" fill="none" stroke="var(--av-act)" stroke-width="3" stroke-linecap="round"><path d="M14 54q-7 12 0 24"/><path d="M5 47q-11 19 0 38"/><path d="M106 54q7 12 0 24"/><path d="M115 47q11 19 0 38"/></g>`;
+  `<g class="fx-error"><path d="M94 40q5 7 5 10a5 5 0 0 1-10 0q0-3 5-10Z" fill="#7cc4ff"/></g>`;
 
 // the look an agent has before its owner draws one: picked by its id, so it
 // is the same on every screen

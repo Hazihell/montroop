@@ -26,8 +26,7 @@ export type Holder = { id: string; dir: string; unit: string; sock: string };
 // held: the holder of id while it's to be linked to (its run live), with
 // the last of its events taken in; null: none. told: an event, taken in
 // once, returning what's left to do once it's acked. welcome: a link's
-// first message, with the ids of the calls the holder has parked and of
-// the questions waiting. gone: the holder ended, its log taken in. call:
+// first message, with the ids of the calls the holder has parked. gone: the holder ended, its log taken in. call:
 // one of Montroop's tools to run for it; took: it has the result of a call.
 // scratch: the devices' scratch folders, which its rules read; rules: the
 // ask rules that park its calls (Gate.rules); repos: which of the folders
@@ -37,7 +36,7 @@ export type Holder = { id: string; dir: string; unit: string; sock: string };
 type On = {
   held    : (id: string) => { holder: Holder; ack: number } | null;
   told    : (id: string, t: Told) => () => void;
-  welcome : (id: string, asks: string[], questions: string[]) => void;
+  welcome : (id: string, asks: string[]) => void;
   gone    : (id: string, holder: Holder) => void;
   call    : (id: string, call: string, tool: string, input: Record<string, unknown>) => void;
   took    : (id: string, call: string) => void;
@@ -239,7 +238,7 @@ export namespace Holders {
     const on = owner(id);
     if (msg.$ === "welcome") {
       const ids = (x: unknown) => (Array.isArray(x) ? x : []).map((a) => str(get(a, "id")) ?? "");
-      on.welcome(id, ids(msg.asks), ids(msg.questions));
+      on.welcome(id, ids(msg.asks));
     } else if (msg.$ === "ev" && typeof msg.seq === "number" && rec(msg.ev)) {
       const then = on.told(id, { seq: msg.seq, at: Number(msg.at) || Date.now(), ev: msg.ev as Ev });
       if (on.acks !== true) {

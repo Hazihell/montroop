@@ -88,21 +88,11 @@ test("the session is at work again once every call parked is answered", () => {
   expect(Session.parked(s.id)).toEqual([]);
 });
 
-test("a question makes the session wait for its agent's answer, and wakes it with the question", () => {
-  const s = session("curious");
-  const q = crypto.randomUUID();
-  expect(woke(told(s, 1, { k: "question", id: q, text: "Which word?" }))).toEqual([wake_text("subagent", "curious", "question: Which word?\n\nIt waits for your answer: give it with subagent send. If only the user knows, ask them first.")]);
-  expect(Session.get(s.id)?.status).toBe("waiting");
-  told(s, 2, { k: "replied", id: q });
-  expect(Session.get(s.id)?.status).toBe("running");
-});
-
-test("one that reports to no one wakes its agent only with a question: not as it ends, waits on the owner or a usage limit, or is stopped", () => {
+test("one that reports to no one never wakes its agent: not as it ends, waits on the owner or a usage limit, or is stopped", () => {
   const s = session("quiet", "none");
   expect(told(s, 1, push()).map((f) => f.do)).toEqual(["card"]);
   expect(woke(told(s, 2, { k: "limit", until: Date.now() + 3600e3 }))).toEqual([]);
-  expect(woke(told(s, 3, { k: "question", id: crypto.randomUUID(), text: "Which one?" }))).toEqual([wake_text("subagent", "quiet", "question: Which one?\n\nIt waits for your answer: give it with subagent send. If only the user knows, ask them first.")]);
-  expect(woke(told(s, 4, { k: "end", ok: true, text: "Done." }))).toEqual([]);
+  expect(woke(told(s, 3, { k: "end", ok: true, text: "Done." }))).toEqual([]);
   expect(Session.run(s.id)).toMatchObject({ status: "done", report: "Done." });
   const stopped = session("hushed", "none");
   expect(woke(Session.move(stopped.id, "stop", "", { about: "stop 1.1", text: "by the user." }) ?? [])).toEqual([]);
@@ -150,13 +140,12 @@ test("a session at work can't start another run; a done one runs again as its ne
   expect(Session.again(s.id, null)).toMatchObject({ n: 2, attempts: 2, why: "", status: "running" });
 });
 
-test("a new holder's welcome drops the calls and questions it no longer holds", () => {
+test("a new holder's welcome drops the calls it no longer holds", () => {
   const s = session();
   const call = crypto.randomUUID();
   told(s, 1, push(call));
-  told(s, 2, { k: "question", id: crypto.randomUUID(), text: "Which word?" });
-  expect(Session.welcome(s.id, [], [])).toEqual([{ do: "uncard", ask: call }]);
-  expect([Session.parked(s.id), Session.questions(s.id), Session.get(s.id)?.status]).toEqual([[], [], "running"]);
+  expect(Session.welcome(s.id, [])).toEqual([{ do: "uncard", ask: call }]);
+  expect([Session.parked(s.id), Session.get(s.id)?.status]).toEqual([[], "running"]);
 });
 
 test("an event and the wake it makes are taken together, or neither is", () => {
@@ -174,15 +163,15 @@ test("a record from an earlier version's tables opens with today's columns, its 
   const db = new Database(path.join(dir, "montroop.db"));
   db.run("create table work_sessions (id text primary key, name text not null, agent text not null, repo text not null, base text not null, branch text not null, worktree text not null, account text not null, model text not null, dir text not null, status text not null, sdk text not null default '', ack integer not null default 0, launches integer not null default 0, last text not null default '', made integer not null, at integer not null, legacy integer not null default 0)");
   db.run("create table work_runs (session text not null, n integer not null, prompt text not null, status text not null, attempts integer not null default 1, why text not null default '', started integer not null, ended integer, primary key (session, n))");
-  db.run("create table work_questions (id text primary key, session text not null, at integer not null)");
+  db.run("create table work_calls (id text primary key, session text not null, input text not null, out text, at integer not null)");
   db.run("insert into work_sessions values ('a1d5e551', 'old', 'agent1', '/repo', 'main', 'old', '/repo-old', '', '', '/old', 'done', '', 3, 2, 'old words', 1, 1, 7)");
   db.run("insert into work_runs values ('a1d5e551', 1, 'the old prompt', 'done', 1, '', 1, 1)");
-  db.run("insert into work_questions values ('q1', 'a1d5e551', 1)");
+  db.run("insert into work_calls values ('c1', 'a1d5e551', '{}', null, 1)");
   db.close();
-  const read = "import { Session } from './Session.ts'; console.log(JSON.stringify({ s: Session.get('a1d5e551'), runs: Session.runs('a1d5e551'), questions: Session.questions('a1d5e551') }))";
+  const read = "import { Session } from './Session.ts'; console.log(JSON.stringify({ s: Session.get('a1d5e551'), runs: Session.runs('a1d5e551'), calls: Session.calls('a1d5e551') }))";
   const out = Bun.spawnSync(["bun", "-e", read], { cwd: path.resolve(import.meta.dir, "../.."), env: { ...process.env, TROOP_DIR: dir } });
-  const got = JSON.parse(out.stdout.toString()) as { s: Record<string, unknown>; runs: Record<string, unknown>[]; questions: unknown[] };
+  const got = JSON.parse(out.stdout.toString()) as { s: Record<string, unknown>; runs: Record<string, unknown>[]; calls: unknown[] };
   expect(got.s).toMatchObject({ name: "old", status: "done", ack: 3, launches: 2, archived: 0, legacy: 7, effort: "", memory: 0, write: 1 });
   expect(got.runs).toMatchObject([{ n: 1, prompt: "the old prompt", report: "" }]);
-  expect(got.questions).toEqual([]);
+  expect(got.calls).toEqual([]);
 });

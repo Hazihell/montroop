@@ -6,13 +6,12 @@ import * as path from "node:path";
 import { AskAI, type Ask, type Vendor } from "../../AskAI.ts";
 import * as config from "../../Config.ts";
 import type { Job } from "../../Driver.ts";
-import { Hold, HOLDS } from "../../Hold.ts";
 import type { Spec } from "../../Machine.ts";
 import { Rules, type Rule } from "../../Rules.ts";
 import { Setup } from "../../Setup.ts";
 import { Tools } from "../../Tools.ts";
 import type { Ev, Told } from "../../Wire.ts";
-import { account_signed, connect, fake, hold, repo, signed, tag, tell, until } from "../rig.ts";
+import { account_signed, connect, fake, hold, repo, signed, tag, tell } from "../rig.ts";
 
 signed(DIR);
 config.config_reload();
@@ -34,18 +33,18 @@ function base(home: string, provider: string, kind: "plan" | "key", model: strin
 
 const evs = (told: Told[]): Ev[] => told.map((x) => x.ev);
 
+// one of Montroop's tools, which the server runs for the holder
+const ECHO: Spec = { name: "echo", info: "Say text back.", schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } };
+
 for (const [name, of] of Object.entries(DRIVERS)) {
-  test.concurrent(name + ": a tool call of Montroop's runs in the holder, its result goes back to the model in the same turn", async () => {
+  test.concurrent(name + ": a tool call of Montroop's runs through the holder, its result goes back to the model in the same turn", async () => {
     const t = tag();
     const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
-    await fake.next(t + ": work", { what: "tool", calls: [["ask", { question: t + " which one?" }]] });
+    await fake.next(t + ": work", { what: "tool", calls: [["echo", { text: t + " this one" }]] });
 
-    const told = evs(await hold(home, of(home, t + ": work"), t + ": work", async (dir) => {
-      await until("its question", () => Hold.told(dir).some((x) => x.ev.k === "question"));
-      await tell(dir, { $: "say", id: t + "-1", text: t + " this one", answer: true });
-    }));
-    expect(told.some((e) => e.k === "tool" && e.name.endsWith("ask"))).toBe(true);
-    expect(told as unknown[]).toContainEqual(expect.objectContaining({ k: "result", text: "The answer: " + t + " this one", error: false }));
+    const told = evs(await hold(home, { ...of(home, t + ": work"), tools: [ECHO] }, t + ": work", (dir) => serve(dir, [], {}, (input) => String(input.text))));
+    expect(told.some((e) => e.k === "tool" && e.name.endsWith("echo"))).toBe(true);
+    expect(told as unknown[]).toContainEqual(expect.objectContaining({ k: "result", text: t + " this one", error: false }));
     expect(told.filter((e) => e.k === "turn")).toEqual([{ k: "turn", ok: true, text: "ok" }]);
     expect(told.at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
   });
@@ -75,13 +74,10 @@ for (const [name, of] of Object.entries(DRIVERS)) {
   test.concurrent(name + ": a message that comes in while it works reaches the model in the same run", async () => {
     const t = tag();
     const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
-    await fake.next(t + ": work", { what: "tool", calls: [["ask", { question: t + " which one?" }]] });
+    await fake.next(t + ": work", { what: "tool", calls: [["echo", { text: t + " the first" }]] });
 
-    const told = evs(await hold(home, of(home, t + ": work"), t + ": work", async (dir) => {
-      await until("its question", () => Hold.told(dir).some((x) => x.ev.k === "question"));
-      await tell(dir, { $: "say", id: t + "-1", text: t + " also this", answer: false }, { $: "say", id: t + "-2", text: t + " the first", answer: true });
-    }));
-    expect(told as unknown[]).toContainEqual(expect.objectContaining({ k: "result", text: "The answer: " + t + " the first" }));
+    const told = evs(await hold(home, { ...of(home, t + ": work"), tools: [ECHO] }, t + ": work", (dir) => serve(dir, [], {}, (input) => String(input.text), [{ $: "say", id: t + "-1", text: t + " also this" }])));
+    expect(told as unknown[]).toContainEqual(expect.objectContaining({ k: "result", text: t + " the first" }));
     expect(told.at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
     // (Claude Code tells a message that came in mid-turn beside the next
     // tool result, so the model's request has it either way)
@@ -133,12 +129,9 @@ for (const id of ["personal", "work"]) {
     fs.writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ autoCompactWindow: 350000 }));
     const job = DRIVERS["claude-code, native"](home, "");
     const account = id === "personal" ? job.account : { provider: "claude", id, kind: "plan" as const, dir: account_signed(path.join(home, "claude-" + id)) };
-    await fake.next(t + ": work", { what: "tool", calls: [["ask", { question: t + " which one?" }]] });
+    await fake.next(t + ": work", { what: "tool", calls: [["echo", { text: t + " this one" }]] });
 
-    const told = evs(await hold(home, { ...job, account }, t + ": work", async (dir) => {
-      await until("its question", () => Hold.told(dir).some((x) => x.ev.k === "question"));
-      await tell(dir, { $: "say", id: t + "-1", text: t + " this one", answer: true });
-    }));
+    const told = evs(await hold(home, { ...job, account, tools: [ECHO] }, t + ": work", (dir) => serve(dir, [], {}, (input) => String(input.text))));
     expect(told.filter((e) => e.k === "used").at(-1)).toMatchObject({ window: 350000 });
   });
 }
@@ -163,15 +156,16 @@ test.concurrent("claude-code, native: a brief is told again after a compaction",
   await fake.next(t + ": work", { what: "stall", ms: 2000 });
 
   const told = evs(await hold(home, job, t + ": work", async (dir) => {
-    await tell(dir, { $: "say", id: t + "-1", text: "/compact", answer: false }, { $: "say", id: t + "-2", text: t + ": after", answer: false });
+    await tell(dir, { $: "say", id: t + "-1", text: "/compact" }, { $: "say", id: t + "-2", text: t + ": after" });
   }));
   expect(told).toContainEqual({ k: "compacted" });
   expect(JSON.stringify(await fake.body(t + ": after"))).toContain("Your task, as you were first given it:\\n\\nThe brief " + t + ".");
 });
 
 // a server of the test's own for a holder: each call of Montroop's tools
-// answered with what out makes of its input, each call parked denied
-async function serve(dir: string, rules: Rule[], scratch: Record<string, string>, out: (input: Record<string, unknown>) => string): Promise<void> {
+// answered with what out makes of its input, says sent to the run just
+// before the first result, each call parked denied
+async function serve(dir: string, rules: Rule[], scratch: Record<string, string>, out: (input: Record<string, unknown>) => string, says: object[] = []): Promise<void> {
   const send = (c: { write: (s: string) => unknown }, msg: object) => c.write(JSON.stringify(msg) + "\n");
   let rest = "";
   await connect(dir, {
@@ -181,6 +175,7 @@ async function serve(dir: string, rules: Rule[], scratch: Record<string, string>
       rest = lines.pop() ?? "";
       for (const msg of lines.map((l) => JSON.parse(l) as { $: string; id: string; input: Record<string, unknown>; ev?: { k: string; id: string } })) {
         if (msg.$ === "call") {
+          says.splice(0).forEach((say) => send(c, say));
           send(c, { $: "result", id: msg.id, out: { text: out(msg.input), fail: false } });
         } else if (msg.$ === "ev" && msg.ev?.k === "ask") {
           send(c, { $: "answer", id: msg.ev.id, ok: false, note: "" });
@@ -252,7 +247,7 @@ test.concurrent("claude-code, native: a job that may not write has its edit tool
   expect(fs.existsSync(file)).toBe(false);
 });
 
-test.concurrent("claude-code, native: Claude Code's tools that act past its holder or its run are neither offered nor run", async () => {
+test.concurrent("claude-code, native: Claude Code's tools that act past its holder or its run, or ask the user, are neither offered nor run", async () => {
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
   const job = DRIVERS["claude-code, native"](home, "");
@@ -261,7 +256,7 @@ test.concurrent("claude-code, native: Claude Code's tools that act past its hold
   const told = evs(await hold(home, job, t + ": work"));
   const offered = (await fake.seen(t + ": work"))[0].tools;
   expect(["Agent", "Bash", "Read", "Edit", "Write", "Skill"].filter((n) => !offered.includes(n))).toEqual([]);
-  expect(offered.filter((n) => ["Workflow", "ListAgents", "SendMessage", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "Monitor", "PushNotification", "EnterWorktree", "ExitWorktree"].includes(n))).toEqual([]);
+  expect(offered.filter((n) => ["Workflow", "ListAgents", "SendMessage", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "Monitor", "PushNotification", "EnterWorktree", "ExitWorktree", "AskUserQuestion"].includes(n))).toEqual([]);
   expect(told.find((e) => e.k === "result")).toMatchObject({ error: true });
 });
 
@@ -340,7 +335,7 @@ test.concurrent.each(GIVEN)("%s: a holder's given turn asks the model what the s
   const t = tag();
   const tools = Tools.list(false, true);
   const blocks = [{ text: "<view>\n" + "a line of the view\n".repeat(200) + "</view>\n", mark: true }, { text: "Devices: box.\n", mark: false }, { text: t + ": compare", mark: false }];
-  const ask: Ask = { vendor, model, effort: "low", speed: "slow", system: "You are a test agent.", own: "Its own part.", blocks, searches: 2, server: endpoint([...HOLDS, ...tools]) };
+  const ask: Ask = { vendor, model, effort: "low", speed: "slow", system: "You are a test agent.", own: "Its own part.", blocks, searches: 2, server: endpoint(tools) };
   expect((await AskAI.ask(ask, () => {}).done).ok).toBe(true);
   const server = await fake.body(t + ": compare");
 

@@ -104,13 +104,4 @@
 @keyframes av-shake{0%,30%,100%{transform:translateX(0)}5%,15%,25%{transform:translateX(-3.5px) rotate(-2deg)}10%,20%{transform:translateX(3.5px) rotate(2deg)}}
 @keyframes av-drip{0%{transform:translateY(-4px);opacity:0}20%{opacity:1}70%,100%{transform:translateY(16px);opacity:0}}
 
-/* Listening (the mic is on): leans in, eyes wide, sound coming in from both sides. */
-.s-listening .av-all{animation:av-lean 2s ease-in-out infinite}
-.s-listening .av-eyes{transform:scale(1.1)}
-.s-listening .fx-listen{display:block}
-.s-listening .fx-listen path{animation:av-wave 1.2s ease-in-out infinite both}
-.fx-listen path:nth-child(even){animation-delay:.3s}
-@keyframes av-lean{0%,100%{transform:scale(1.03)}50%{transform:scale(1.07)}}
-@keyframes av-wave{0%,100%{opacity:.12}50%{opacity:.95}}
-
 @media (prefers-reduced-motion:reduce){.av *{animation:none!important}}

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { wake_read, wake_relayed, wake_text } from "../../Wake.ts";
 
 test("a wake names its sender in brackets: a tag and name, a timer's text on the next line", () => {
-  expect(wake_text("subagent", "scout", "question: Which one?")).toBe("[Subagent scout] question: Which one?");
+  expect(wake_text("subagent", "scout", "done: It is heron.")).toBe("[Subagent scout] done: It is heron.");
   expect(wake_text("timer", "t1", "Water the plants.")).toBe("[Timer t1]\nWater the plants.");
   expect(wake_text("agent", "Ops", "Deployed.")).toBe("[Ops] Deployed.");
 });

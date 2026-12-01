@@ -15,7 +15,6 @@ import { call_parse, call_text } from "./Call.ts";
 import * as config from "./Config.ts";
 import { write_whole } from "./Write.ts";
 import { rec } from "./Json.ts";
-import { QUESTION, type Answers } from "./Question.ts";
 import type { Rule } from "./Rules.ts";
 
 // a waiting call as the chat shows it: agent is the chat it shows in, who
@@ -23,10 +22,9 @@ import type { Rule } from "./Rules.ts";
 // as JSON, whole, so a card shows all that its yes runs
 export type Asked = { id: string; agent: string; who: string; tool: string; input: string; what: string; at: number };
 
-// answers: the owner's, to a question (Question)
-type Said = { ok: boolean; note: string; answers?: Answers };
+type Said = { ok: boolean; note: string };
 
-type Held = Asked & { key: string; ok: boolean | null; note: string; answers?: Answers };
+type Held = Asked & { key: string; ok: boolean | null; note: string };
 
 export type Gate = { file: string; held: Held[]; waits: Map<string, (said: Said | null) => void>; change: () => void };
 
@@ -91,7 +89,7 @@ export namespace Gate {
     const yes = gate.held.find((h) => same(h) && h.ok === true);
     if (yes !== undefined) {
       drop(gate, yes);
-      return Promise.resolve({ ok: true, note: yes.note, answers: yes.answers });
+      return Promise.resolve({ ok: true, note: yes.note });
     }
     let h = gate.held.find((x) => same(x) && x.ok === null && !gate.waits.has(x.id));
     if (h === undefined) {
@@ -133,7 +131,7 @@ export namespace Gate {
     if (wait !== undefined || !said.ok) {
       drop(gate, h);
     } else {
-      Object.assign(h, { ok: true, note: said.note, answers: said.answers, at: Date.now() });
+      Object.assign(h, { ok: true, note: said.note, at: Date.now() });
       save(gate);
     }
     wait?.(said);
@@ -150,10 +148,9 @@ export namespace Gate {
     return { id, agent, who, tool, input, what, at };
   }
 
-  // a card as one line: its call, or the questions it asks
+  // a card as one line: its call
   export function line(a: Asked): string {
-    const call = call_parse(a.tool + " " + a.input);
-    return (a.tool === QUESTION ? call.head : call_text(call)).replace(/\s+/g, " ").trim();
+    return call_text(call_parse(a.tool + " " + a.input)).replace(/\s+/g, " ").trim();
   }
 
 }

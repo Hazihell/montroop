@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chat, down, fake, gate, kill, model, shell, Troop, procs, repo, said, tag, until, VIAS, waiting } from "../rig.ts";
+import { down, fake, gate, kill, model, shell, Troop, procs, repo, said, tag, until, VIAS, waiting } from "../rig.ts";
 
 const GONE = "its holder ended before the run did";
 
@@ -68,35 +68,6 @@ for (const via of VIAS) {
     await until("its holder gone", () => s.holder() === null);
     expect(waiting(t)).toBe(false);
     await until("the failed wake", async () => await said(k, s.woke("failed: " + why)) === 1);
-  });
-
-  test.concurrent(via + ": a question asked while the server is down reaches it once it's back, and is answered; each wake comes once across restarts", async () => {
-    const k = await Troop.on(via);
-    const t = tag();
-    await fake.next(t + ": work", { what: "tool", calls: [shell(via, gate(t))] });
-    await fake.next(t + "-done", { what: "tool", calls: [["ask", { question: "Which word should it be?" }]] });
-    await fake.next("The answer: heron " + t, { what: "reply", text: "It is heron." });
-    await fake.next(t + ": after", { what: "reply", text: t + " after" });
-    const s = await k.work(via, "q", t + ": work", repo());
-    await until("the command running", () => waiting(t));
-    await k.kill();
-    s.open(t);
-    await until("the question asked", () => s.logged().some((x) => x.ev.k === "question"));
-    await k.start();
-
-    const asked = await s.status("waiting");
-    expect(asked.waits).toBe("answer");
-    expect(asked.questions.map((q) => q.text)).toEqual(["Which word should it be?"]);
-    expect((await s.say("heron " + t, "ans-1")).status).toBe(200);
-    await s.status("done");
-    await until("the done wake", async () => await said(k, s.woke("done: It is heron.")) === 1);
-    await k.kill();
-    await k.start();
-    // what the restart delivers again comes before this message's answer
-    await k.tell(t + ": after");
-    await until("the answer after the restart", async () => (await chat(k)).some((m) => m.text === t + " after"));
-    expect(await said(k, s.woke("question: Which word should it be?"))).toBe(1);
-    expect(await said(k, s.woke("done:"))).toBe(1);
   });
 
   test.concurrent(via + ": a run that ends while the server is down is taken from its log at the next start, and the message queued for it runs next", async () => {

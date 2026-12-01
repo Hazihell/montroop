@@ -49,12 +49,9 @@ export function WorkFace({ w, size }: { w: View.SessionRow; size: number }): Rea
 
 export const STATES: Record<View.SessionRow["status"], string> = { running: "Running", waiting: "Waiting", done: "Done", failed: "Failed", stopped: "Stopped" };
 
-// what it does, in words, tinted by it; agent: its agent's name, whom its
-// question waits on
-export function WorkState({ w, agent, now }: { w: View.SessionRow; agent: string; now: number }): ReactNode {
+// what it does, in words, tinted by it
+export function WorkState({ w, now }: { w: View.SessionRow; now: number }): ReactNode {
   const said = w.waits === "approval" ? "Needs your approval"
-    : w.waits === "question" ? "Asks you"
-    : w.waits === "answer" ? "Asks " + (agent || "its mon")
     : w.waits === "limit" ? "Usage limit · " + (w.until === null || w.until <= now ? "trying again" : "resets " + View.clock(w.until, now))
     : STATES[w.status];
   return <span className={"state " + (w.waits === null ? w.status : "waiting")}>{said}</span>;
@@ -104,7 +101,6 @@ export function work_stop(w: View.SessionRow): void {
 
 export function WorkRows({ agent }: { agent: string }): ReactNode {
   const works = useWorks(agent);
-  const name = useMontroop((s) => s.team.find((m) => m.id === agent)?.name ?? "");
   const now = useNow(works.some(work_live));
   return works.map((w) => (
     <div key={w.id} className="item work">
@@ -112,7 +108,7 @@ export function WorkRows({ agent }: { agent: string }): ReactNode {
         <WorkFace w={w} size={32} />
         <p>
           <b className="font-semibold">{w.name}</b>
-          <small><WorkState w={w} agent={name} now={now} /> · <span className="tabular-nums">{work_span(w, now)}</span></small>
+          <small><WorkState w={w} now={now} /> · <span className="tabular-nums">{work_span(w, now)}</span></small>
           {w.task === "" ? null : <small className="task">{w.task}</small>}
           {w.last === "" ? null : <small className="said">{w.last}</small>}
           <WorkHow w={w} />

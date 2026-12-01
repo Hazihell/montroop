@@ -11,8 +11,7 @@
 // read-only (the approval policy "untrusted"), and each request passes the
 // holder's gate, which answers at once when no rule names the call. Codex
 // asks the user questions only in plan mode, which jobs don't use; one that
-// does come waits for the owner's answer (io.ask). The
-// ChatGPT sign-in stays Montroop's own (ChatGPT): Codex is handed its access
+// does come is refused, as no one here answers it. The ChatGPT sign-in stays Montroop's own (ChatGPT): Codex is handed its access
 // token and asks for a fresh one when the backend refuses it, so it never
 // holds or refreshes the refresh token. A usage limit is waited out (Limit),
 // then the run goes on with a new turn.
@@ -32,7 +31,6 @@ import { Limit } from "./Limit.ts";
 import { Loop } from "./Loop.ts";
 import type { Spec } from "./Machine.ts";
 import * as Prompts from "./Prompts.ts";
-import { QUESTION } from "./Question.ts";
 import { HELD, MCP, Wire, type Ev } from "./Wire.ts";
 
 const NO_BIN = "Codex isn't here: install it (npm install -g @openai/codex), or set codex in config.json to its path.";
@@ -451,29 +449,9 @@ export namespace Codex {
       }
       case "account/chatgptAuthTokens/refresh":
         return await tokens(signin, true);
-      case "item/tool/requestUserInput": {
-        const asked = list(get(params, "questions"));
-        const questions = asked.map((q) => ({ question: str(get(q, "question")) ?? "", header: str(get(q, "header")) ?? "", options: list(get(q, "options")).map((o) => ({ label: str(get(o, "label")) ?? "", description: str(get(o, "description")) ?? "" })), multiSelect: false }));
-        const input = { questions };
-        const said = await io.ask({ id, tool: QUESTION, args: input, native: QUESTION, input }, stop);
-        if (!said.ok) {
-          if (!stop.aborted) {
-            note(null, said.note);
-          }
-          return { answers: {} };
-        }
-        return { answers: Object.fromEntries(asked.map((q, k) => [str(get(q, "id")) ?? "", { answers: picks(said.answers?.[questions[k].question] ?? "", questions[k].options.map((o) => o.label)) }])) };
-      }
       default:
         throw new Error(UNANSWERED);
     }
-  }
-
-  // an answer as Codex takes it: the choices picked, or what the owner typed
-  // (an answer joins several picks with ", ", Question.answer)
-  function picks(answer: string, labels: string[]): string[] {
-    const parts = answer.split(", ");
-    return answer === "" ? [] : parts.every((p) => labels.includes(p)) ? parts : [answer];
   }
 
   // how a turn ended, as turn/completed tells it (last: its last reply;

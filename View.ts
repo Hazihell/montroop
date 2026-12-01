@@ -36,10 +36,9 @@ export type Live = { kind: Kind; text: string; of?: string };
 // settings page open on it reads them again
 export type Mate = { id: string; name: string; about: string; picture: string; unread: number; last: string; busy: boolean; asks?: number; archived: number; works?: SessionRow[]; edited?: number };
 
-// what a subagent waits on: the owner's approval of a call it parked,
-// the owner's answer to a question it put to them, its agent's answer to
-// its question, or a usage limit's reset
-export type Waits = "approval" | "question" | "answer" | "limit" | null;
+// what a subagent waits on: the owner's approval of a call it parked, or
+// a usage limit's reset
+export type Waits = "approval" | "limit" | null;
 
 // a subagent as the app lists it: who, the name its cards
 // are asked by; task, its first run's message; model ("": its account's
@@ -56,14 +55,13 @@ export type SessionRow = {
 
 export type Meter = { tokens: number; window: number };
 
-// a subagent's page: its runs, the calls and questions it waits on,
+// a subagent's page: its runs, the calls it waits on,
 // the messages sent to it (heard: 1 taken in, 0 not yet, -1 dropped as it
 // was stopped), its media files and a page of its log
 export type SessionPage = SessionRow & {
   base: string; worktree: string; archived: boolean;
   runs: Array<{ n: number; prompt: string; status: Status; attempts: number; why: string; report: string; started: number; ended: number | null }>;
   parked: Array<{ id: string; tool: string; what: string; input: string }>;
-  questions: Array<{ id: string; text: string }>;
   says: Array<{ id: string; text: string; mode: Mode; heard: number; at: number }>;
   media: string[];
   log: Told[];
