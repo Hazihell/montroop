@@ -226,9 +226,9 @@ export namespace Chat {
   // what every agent shares: the fixed base and the team; then its own:
   // who it is, its prompt
   // the agent's own part: its name, unless its prompt starts with it
-  export function you(chat: Chat, name: string, prompt: string): string {
+  export function you(name: string, prompt: string): string {
     const named = prompt.startsWith("You are " + name + ".") || prompt.startsWith("You are " + name + ",");
-    return Prompts.prompt("you", { intro: named ? "" : "You are " + name + ". ", who: chat.who, prompt });
+    return Prompts.prompt("you", { intro: named ? "" : "You are " + name + ". ", prompt });
   }
 
   export function system(chat: Chat): { system: string; own: string } {
@@ -237,10 +237,12 @@ export namespace Chat {
     const team = Prompts.prompt("team").split("\n").flatMap((line) => (line.includes("{name}") ? Team.active().map((a) => Prompts.fill(line, { name: a.name, about: a.about })) : [line]));
     const shared = [
       Prompts.prompt("prompt"),
+      Prompts.prompt("instructions"),
+      Prompts.prompt("view", { whose: "Your", who: "you", its: "your" }),
       team.join("\n"),
     ];
     const own = [
-      Chat.you(chat, name, agent === null ? "" : Team.prompt(agent)),
+      Chat.you(name, agent === null ? "" : Team.prompt(agent)),
     ];
     return { system: shared.join("\n\n"), own: own.join("\n\n") };
   }
@@ -1781,8 +1783,8 @@ export namespace Main {
   export let tools: Tools;
   export let server: Bun.Server<Sock["data"]>;
 
-  // a risky call waiting for the owner's yes, pushed to every browser with notifications on, its agent's chat in
-  // view or not
+  // a risky call waiting for the owner's yes, pushed to every browser with
+  // notifications on, its agent's chat in view or not
   export function asked(a: Asked): void {
     const agent = Team.get(a.agent);
     const by = a.who === "" ? agent?.name ?? "" : asker(a.who);

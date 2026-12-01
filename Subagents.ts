@@ -26,6 +26,7 @@ import { list, rec, text_of } from "./Json.ts";
 import { Machine } from "./Machine.ts";
 import * as Names from "./Names.ts";
 import { Pick } from "./Pick.ts";
+import { Providers } from "./Providers.ts";
 import * as Prompts from "./Prompts.ts";
 import { Room } from "./Room.ts";
 import { transients } from "./Service.ts";
@@ -112,9 +113,8 @@ export namespace Subagents {
     const any = live.length > 0;
     const repos = [...new Set(live.flatMap((m) => (m.repo === "" ? [] : [m.repo])))];
     const asks = repos.filter((r) => Setup.mark_asked(agent, r)).map((repo) => "\n\n" + Prompts.prompt("subagents-setup", { repo }));
-    const told = live.some((m) => m.report === "agent") ? " Each works on its own: you get one message \"[Subagent name] …\" when it's done (with its result), fails, or waits on the user's approval or a usage limit. Don't wait for them or read them to check: go on with other work, or end your turn." : " Each works on its own and wakes no one: read it for its result.";
     const started = live.map((m) => ({ id: m.id, name: m.name }));
-    return { text: (any ? "Started " : "") + said.join("; ") + "." + (any ? told + " This computer now: " + Room.said(Room.now(agent)) + "." : "") + asks.join(""), fail: !any, data: { started } };
+    return { text: (any ? "Started " : "") + said.join("; ") + "." + (any ? " This computer now: " + Room.said(Room.now(agent)) + "." : "") + asks.join(""), fail: !any, data: { started } };
   }
 
   // the parts of its context a task starts with: those context names ([]:
@@ -224,6 +224,30 @@ export namespace Subagents {
     return role.effort === null || on.model === undefined ? on.given : Pick.on({ ...on.given, effort: role.effort }, on.given.vendor, on.model);
   }
 
+  // a worktree with skills in .agents/skills that Claude Code doesn't
+  // list, as it lists only .claude/skills (Codex lists both)
+  function unlisted(folder: string): boolean {
+    const at = (p: string) => {
+      try {
+        return fs.realpathSync(path.join(folder, p));
+      } catch {
+        return null;
+      }
+    };
+    const agents = at(".agents/skills");
+    return agents !== null && at(".claude/skills") !== agents;
+  }
+
+  // where its instructions are, when its harness doesn't load them: none
+  // on an API key (Montroop's loop), and Claude Code not a worktree's
+  // unlisted skills
+  function instructions(t: Task, folder: string): string {
+    if (t.account.kind === "key") {
+      return "\n" + Prompts.prompt("instructions");
+    }
+    return t.account.provider === "claude" && t.repo !== "" && unlisted(folder) ? "\n" + Prompts.prompt("subagent-skills") : "";
+  }
+
   // a name none of the agent's subagents has: an adjective and an animal
   function fresh(taken: Set<string>): string {
     for (;;) {
@@ -255,8 +279,8 @@ export namespace Subagents {
       Setup.arm(agent, t.repo, folder, dir);
     }
     const media = t.parts.has("browser") && Browser.make(dir, id) ? Prompts.prompt("subagent-browser", { media: path.join(dir, MEDIA) }) : "";
-    const own = "Your folder on this server's computer, where your own tools work: " + folder + (t.repo === "" ? "" : ", a worktree of " + t.repo + (t.branch === "" ? " at " + t.base + " on no branch; your edit tools are denied" : " on your branch " + t.branch + " from " + t.base)) + "." + (media === "" ? "" : "\n" + media);
-    const { system, first } = Brief.subagent(a, view, t.repo !== "", own, HOOKS.tools, t.parts);
+    const own = "Your folder on this server's computer, where your own tools work: " + folder + (t.repo === "" ? "" : ", a worktree of " + t.repo + (t.branch === "" ? " at " + t.base + " on no branch; your edit tools are denied" : " on your branch " + t.branch + " from " + t.base)) + "." + instructions(t, folder) + (media === "" ? "" : "\n" + media);
+    const { system, first } = Brief.subagent(a, view, t.repo !== "", own, HOOKS.tools, t.parts, Providers.skills(t.account));
     const model = Pick.model(t.pick.vendor, t.pick.model)?.id ?? t.pick.model;
     const job: Omit<Job, "dir" | "tools"> = { account: t.account, model, effort: t.pick.effort, speed: t.pick.speed, system, own: "", context: { kind: "native", resume: "", first, brief: t.task }, cwd: folder, write: t.write, web: SEARCHES };
     const kit = { mcp: t.parts.has("mcp"), devices: t.parts.has("devices"), skills: t.parts.has("skills") };

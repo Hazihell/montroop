@@ -9,11 +9,14 @@
 // Code takes names of its own for its models too (opus), as its default.
 
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { Vendor } from "./AskAI.ts";
 import { Anthropic } from "./Anthropic.ts";
 import { ChatGPT } from "./ChatGPT.ts";
 import { Code } from "./Code.ts";
 import { Codex } from "./Codex.ts";
+import * as config from "./Config.ts";
 import type { Driver, Job } from "./Driver.ts";
 import { Loop } from "./Loop.ts";
 import { OpenAI } from "./OpenAI.ts";
@@ -66,6 +69,25 @@ export namespace Providers {
       return Pick.no_effort(model, job.effort) + ".";
     }
     return driver(job);
+  }
+
+  // the folders of the skills a provider's harness lists to its model by
+  // itself, where they really are: Claude Code's in its account's folder
+  // (the owner's own, linked there, while it has none), Codex's in the
+  // owner's ~/.agents and its home; none on an API key
+  export function skills(account: Job["account"]): Set<string> {
+    if (account.kind === "key") {
+      return new Set();
+    }
+    const own = path.join(account.dir, "skills");
+    const roots = account.provider === "claude" ? [fs.existsSync(own) ? own : path.join(config.CLAUDE_HOME, "skills")] : [path.join(os.homedir(), ".agents", "skills"), own];
+    return new Set(roots.flatMap((root) => {
+      try {
+        return fs.readdirSync(root).map((name) => path.join(root, name)).filter((dir) => fs.existsSync(path.join(dir, "SKILL.md"))).map((dir) => fs.realpathSync(dir));
+      } catch {
+        return [];
+      }
+    }));
   }
 
 }

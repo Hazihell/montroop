@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as config from "./Config.ts";
 import AGENT from "./prompts/agent.md" with { type: "text" };
-import BARE from "./prompts/bare.md" with { type: "text" };
 import COMPACT from "./prompts/compact.md" with { type: "text" };
 import COMPACT_AGENT from "./prompts/compact-agent.md" with { type: "text" };
 import CONTINUE from "./prompts/continue.md" with { type: "text" };
@@ -9,8 +8,10 @@ import DEVICE from "./prompts/device.md" with { type: "text" };
 import DEVICE_SHELL from "./prompts/device-shell.md" with { type: "text" };
 import DEVICES from "./prompts/devices.md" with { type: "text" };
 import DEVICES_NONE from "./prompts/devices-none.md" with { type: "text" };
+import DEVICES_SHARED from "./prompts/devices-shared.md" with { type: "text" };
 import GO_ON from "./prompts/go-on.md" with { type: "text" };
 import HELLO from "./prompts/hello.md" with { type: "text" };
+import INSTRUCTIONS from "./prompts/instructions.md" with { type: "text" };
 import GOAL from "./prompts/goal.md" with { type: "text" };
 import GOAL_ASK from "./prompts/goal-ask.md" with { type: "text" };
 import GOAL_NO from "./prompts/goal-no.md" with { type: "text" };
@@ -29,22 +30,26 @@ import SKILLS from "./prompts/skills.md" with { type: "text" };
 import STEER from "./prompts/steer.md" with { type: "text" };
 import SUBAGENT from "./prompts/subagent.md" with { type: "text" };
 import SUBAGENT_BROWSER from "./prompts/subagent-browser.md" with { type: "text" };
+import SUBAGENT_SKILLS from "./prompts/subagent-skills.md" with { type: "text" };
+import SUBAGENT_VIEW from "./prompts/subagent-view.md" with { type: "text" };
 import SUBAGENTS_SETUP from "./prompts/subagents-setup.md" with { type: "text" };
 import TALKING from "./prompts/talking.md" with { type: "text" };
 import TEAM from "./prompts/team.md" with { type: "text" };
 import TURN from "./prompts/turn.md" with { type: "text" };
 import LEADER from "./prompts/leader.md" with { type: "text" };
+import VIEW from "./prompts/view.md" with { type: "text" };
 import YOU from "./prompts/you.md" with { type: "text" };
 
 // the fixed prompts, each read from its file in config.SHARE, which the
 // installer writes again each time, else the copy built in: the base of
-// every agent's system prompt (prompt), the compaction prompt, every
-// summary's and nothing else (compact: with
-// one prompt for both, a turn sometimes came back a summary), the parts
-// the system prompt is laid out with, an agent's default prompt, the goal
-// check's, a new install's first reply, and the fixed text of each turn's
-// and each compaction's request
-const BUILT = { agent: AGENT, bare: BARE, compact: COMPACT, "compact-agent": COMPACT_AGENT, continue: CONTINUE, device: DEVICE, "device-shell": DEVICE_SHELL, devices: DEVICES, "devices-none": DEVICES_NONE, "go-on": GO_ON, goal: GOAL, "goal-ask": GOAL_ASK, "goal-no": GOAL_NO, hello: HELLO, jobs: JOBS, leaf: LEAF, merge: MERGE, message: MESSAGE, "message-working": MESSAGE_WORKING, "not-summarized": NOT_SUMMARIZED, over: OVER, prompt: PROMPT, restarted: RESTARTED, room: ROOM, senders: SENDERS, skills: SKILLS, steer: STEER, subagent: SUBAGENT, "subagent-browser": SUBAGENT_BROWSER, "subagents-setup": SUBAGENTS_SETUP, talking: TALKING, team: TEAM, turn: TURN, leader: LEADER, you: YOU };
+// every agent's system prompt (prompt), what the view is (view: an
+// agent's own, or its subagent's), where a folder's instructions are, for
+// a reader whose harness doesn't load them (instructions), the compaction prompt, every summary's
+// and nothing else (compact: with one prompt for both, a turn sometimes
+// came back a summary), the parts the system prompt is laid out with, an
+// agent's default prompt, the goal check's, a new install's first reply,
+// and the fixed text of each turn's and each compaction's request
+const BUILT = { agent: AGENT, compact: COMPACT, "compact-agent": COMPACT_AGENT, continue: CONTINUE, device: DEVICE, "device-shell": DEVICE_SHELL, devices: DEVICES, "devices-none": DEVICES_NONE, "devices-shared": DEVICES_SHARED, "go-on": GO_ON, goal: GOAL, "goal-ask": GOAL_ASK, "goal-no": GOAL_NO, hello: HELLO, instructions: INSTRUCTIONS, jobs: JOBS, leaf: LEAF, merge: MERGE, message: MESSAGE, "message-working": MESSAGE_WORKING, "not-summarized": NOT_SUMMARIZED, over: OVER, prompt: PROMPT, restarted: RESTARTED, room: ROOM, senders: SENDERS, skills: SKILLS, steer: STEER, subagent: SUBAGENT, "subagent-browser": SUBAGENT_BROWSER, "subagent-skills": SUBAGENT_SKILLS, "subagent-view": SUBAGENT_VIEW, "subagents-setup": SUBAGENTS_SETUP, talking: TALKING, team: TEAM, turn: TURN, leader: LEADER, view: VIEW, you: YOU };
 
 type Which = keyof typeof BUILT;
 

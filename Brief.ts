@@ -13,6 +13,8 @@ export const PARTS = ["view", "pins", "devices", "skills", "mcp", "browser"] as 
 
 export type Part = (typeof PARTS)[number];
 
+const NONE: ReadonlySet<string> = new Set();
+
 // an agent's turn, an agent's goal check; leader: leader mode's block, if
 // on
 type For =
@@ -29,23 +31,27 @@ export namespace Brief {
       return leader;
     }
     const { tools, id, dir } = f.chat;
-    return [Pins.block(id, true), Tools.devices(tools, id, dir), Tools.skills(tools), Tools.at_work(tools, id), ...leader];
+    return [Pins.block(id, true), Tools.devices(tools, id, dir, null), Tools.skills(tools, NONE), Tools.at_work(tools, id), ...leader];
   }
 
   // a subagent's system prompt, the same for its agent's subagents of the
   // same parts so they share a cache entry, and its first message's blocks
-  // before its task: those of its parts (view: its agent's, given with the
-  // view part only), and own, where it works. With a repo the view ends the
-  // system prompt: a worktree's instructions, named by its path, come first
-  // in the first message. A bare one (no parts) is told only how to report
-  export function subagent(agent: { id: string; name: string }, view: Block[], repo: boolean, own: string, tools: Tools | null, parts: ReadonlySet<Part>): { system: string; first: Block[] } {
+  // before its task: those of its parts (view: its agent's, after what it
+  // is, given with the view part only; skills: the devices' but those in
+  // the folders own_skills names, which its provider lists itself), and
+  // own, where it works. With a repo the view ends the system prompt: a
+  // worktree's instructions, named by its path, come first in the first
+  // message. A bare one (no parts) is told only how to report
+  export function subagent(agent: { id: string; name: string }, view: Block[], repo: boolean, own: string, tools: Tools | null, parts: ReadonlySet<Part>, own_skills: ReadonlySet<string>): { system: string; first: Block[] } {
+    const intro = Prompts.prompt("subagent", { agent: agent.name });
     if (parts.size === 0) {
-      return { system: Prompts.prompt("bare"), first: [] };
+      return { system: intro, first: [] };
     }
     const pins = parts.has("pins") ? Pins.block(agent.id, false).text.trim() : "";
-    const shared = [Prompts.prompt("subagent", { agent: agent.name, id: agent.id }), pins, ...(repo ? view.map((b) => b.text.trim()) : [])].filter((t) => t !== "").join("\n\n");
+    const told = view.length === 0 ? [] : [{ text: Prompts.prompt("view", { whose: agent.name + "'s", who: agent.name, its: "its" }) + "\n\n" + Prompts.prompt("subagent-view") + "\n\n", mark: false }, ...view];
+    const shared = [intro, pins, ...(repo ? told.map((b) => b.text.trim()) : [])].filter((t) => t !== "").join("\n\n");
     const dir = tools === null ? undefined : Tools.seat(tools, agent.id)?.mem.dir;
-    const kit = tools === null || dir === undefined ? [] : [...(parts.has("devices") ? [Tools.devices(tools, agent.id, dir)] : []), ...(parts.has("skills") ? [Tools.skills(tools)] : [])];
-    return { system: shared, first: [...(repo ? [] : view), ...kit, { text: own + "\n\n", mark: false }] };
+    const kit = tools === null || dir === undefined ? [] : [...(parts.has("devices") ? [Tools.devices(tools, agent.id, dir, agent.name)] : []), ...(parts.has("skills") ? [Tools.skills(tools, own_skills)] : [])];
+    return { system: shared, first: [...(repo ? [] : told), ...kit, { text: own + "\n\n", mark: false }] };
   }
 }

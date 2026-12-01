@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import type { Block } from "./AskAI.ts";
 import type { Out } from "./Agent.ts";
 import * as config from "./Config.ts";
@@ -120,7 +121,7 @@ const NOTIFY = 1000;
 const SCRIPTED = ["message", "subagent", "notify"];
 
 const OWN: Spec[] = [
-  spec("zoom", "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole. A long text comes in pages from character at, saying where to go on. With agent, a line of that agent's memory, by its name.", { id: INT, n: INT, at: INT, agent: STR }, ["id"]),
+  spec("zoom", "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole, with its images. A long text comes in pages from character at, saying where to go on. With agent, a line of that agent's memory, by its name.", { id: INT, n: INT, at: INT, agent: STR }, ["id"]),
   spec("search", "Search every message in this chat for a literal, case-insensitive word or phrase (1–500 characters), however old. Returns oldest first: message id, UTC date, kind and a short matching excerpt; zoom(id, 1) opens the full message. since/until are inclusive YYYY-MM-DD dates. limit defaults to 20, at most 100. after continues after a message id. No regular expressions.", { query: STR, since: STR, until: STR, limit: INT, after: INT }, ["query"]),
   spec("date", "The date and time of message id.", { id: INT }, ["id"]),
 ];
@@ -157,7 +158,7 @@ const boss = (): Spec[] => [
   spec("resume", "Wake every call on this server waiting for an AI service's usage limit (other turns, summaries), when the user says a limit was reset early. Each asks again once; one still limited waits again.", {}, []),
 ];
 // the subagent tool
-const SUBAGENT = (): Spec => spec("subagent", "Subagents: workers of your own, each on one task, that run on their own for as long as it takes, through server restarts, each in its own folder on this server's computer (with a repo, its own worktree), with that computer's tools of its provider (files, shell, web) and Montroop's device tools. start: tasks, started at once, their names returned at once; how many is your judgment of what they need beside what this computer has free and the usage limits allow (each turn, start and list tell its free cores and memory and what the running ones use), and none starts while it's nearly out of memory. It asks no one, and never waits on you while it runs: what it can't settle comes in its result. You get one message \"[Subagent name] done|failed|stopped|waiting: …\" when its run ends (done: with its last reply, its result) or it waits on the user's approval of a call (only the user can give it, in the app) or on a usage limit; that message starts your turn, so don't wait for it, read it to check, or schedule a check. send: a message (text) to it, by name: mode steer (default: into its work now) or queue (for its next run, once this one ends); to one done or stopped it starts a new run where it left off; request: an id of yours for this message, the same on a retry, so it's sent once. read: its state, what it waits on, what it uses, its result and its latest lines; after (a line's number) and n for its log from there. stop: stop it at once (why: for its record; its folder stays). list: your subagents, with what each uses, and this computer's free cores and memory. archive: remove its folder, worktree and branch once its work is merged or not wanted (force: even with commits or changes found nowhere else). " + SETUP, {
+const SUBAGENT = (): Spec => spec("subagent", "Subagents: workers of your own, each on one task, that run on their own for as long as it takes, through server restarts, each in its own folder on this server's computer (with a repo, its own worktree), with that computer's tools of its provider (files, shell, web) and Montroop's device tools. start: tasks, started at once in one call, their names returned at once; none starts while this computer is nearly out of memory. How many is your judgment: estimate what each needs from the project and the work (builds, installs, browsers and test suites take cores and gigabytes each; reading, searching and reviewing take little), leave room for other agents and the user's own work, mind the usage limits (many at once reach them sooner), and start fewer when unsure: more can start as these finish. Each turn, start and list tell this computer's free cores and memory and what the running ones use; list and read tell what each uses now and the most it used in its run (after a while, and kept once it ends), so you learn what a kind of task costs. It asks no one, and never waits on you while it runs: what it can't settle comes in its result. You get one message \"[Subagent name] done|failed|stopped|waiting: …\" when its run ends (done: with its last reply, its result) or it waits on the user's approval of a call (only the user can give it, in the app) or on a usage limit; that message starts your turn, so don't wait for it, read it to check, or schedule a check. send: a message (text) to it, by name: mode steer (default: into its work now) or queue (for its next run, once this one ends); to one done or stopped it starts a new run where it left off; request: an id of yours for this message, the same on a retry, so it's sent once. read: its state, what it waits on, what it uses, its result and its latest lines; after (a line's number) and n for its log from there. stop: stop it at once (why: for its record; its folder stays). list: your subagents, with what each uses, and this computer's free cores and memory. archive: remove its folder, worktree and branch once its work is merged or not wanted (force: even with commits or changes found nowhere else). " + SETUP, {
   action  : { type: "string", enum: ["start", "send", "read", "stop", "list", "archive", "setup"] },
   tasks   : { type: "array", items: { type: "object", properties: {
     task   : { type: "string", description: "Its whole brief: it knows only this, what the other options give it, and the pins." },
@@ -203,7 +204,7 @@ const SETTINGS = spec("settings", "Your own settings, the ones the user sees in 
   name     : { type: "string", description: "Set: your new name." },
   about    : { type: "string", description: "Set: your one line for the chat list and the other mons." },
   picture  : { type: "string", description: "Set: a drawn look, av:shape.eyes.glasses.extra.body.detail, of the parts show lists." },
-  prompt   : { type: "string", description: "Set: your whole system prompt, lasting rules only." },
+  prompt   : { type: "string", description: "Set: your whole system prompt: lasting rules only, never a one-time step or setup." },
   model    : { type: "string", description: "Set: the model your chat runs on, one show lists as offered; vendor:model for another vendor's." },
   effort   : { type: "string", description: "Set: how hard your model thinks, one of the levels show lists." },
   leader   : { type: "boolean", description: "Set: Leader mode, the newest lines of every other mon's memory in each turn." },
@@ -222,7 +223,16 @@ const READS = [...OWN.map((t) => t.name), "schedules"];
 // what a call a restart cut gets, when running it again could do twice
 // what it did
 const UNKNOWN: Out = { text: "The server restarted during this call, so whether it ran is unknown: check before calling it again.", fail: true };
-const SKILL: Spec = spec("skill", "Load a skill listed under Skills: its SKILL.md, with the folder its other files are in on that device (read or run them there with your other tools).", { ...DEVICE, name: STR }, ["device", "name"]);
+const SKILL: Spec = spec("skill", "Load a skill listed under Skills, when a task matches its description, before you do the task, then follow it: its SKILL.md, with the folder its other files are in on that device (read or run them there with your other tools).", { ...DEVICE, name: STR }, ["device", "name"]);
+
+// a path where it really is on this computer; as given if it isn't here
+function real(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+}
 
 export namespace Tools {
 
@@ -246,18 +256,24 @@ export namespace Tools {
     return tools.url + who;
   }
 
-  // id, dir: the agent whose store the chat's media are in
-  export function devices(tools: Tools, id: string, dir: string): Block {
+  // id, dir: the agent whose store the chat's media are in, and whose
+  // scratch folders they are; worker: that agent's name, when one of its
+  // subagents is told, who shares them
+  export function devices(tools: Tools, id: string, dir: string, worker: string | null): Block {
     const work  = (d: Device) => [...d.terms.values()][0]?.work;
     const temp  = (d: Device) => [...d.terms.values()][0]?.scratch ?? work(d);
     const shell = (d: Device) => [...d.terms.values()][0]?.shell;
     const line  = ([name, d]: [string, Device]) => Prompts.prompt("device", { name, work: work(d) ?? "", scratch: temp(d) ?? "" }) + (shell(d) ? Prompts.prompt("device-shell", { shell: shell(d) ?? "" }) : "");
     const lines = Tools.opened(tools).map(line);
-    return { text: Prompts.prompt("devices", { devices: lines.length === 0 ? Prompts.prompt("devices-none") : lines.join("\n"), id, media: dir + "/docs/media/" }) + "\n\n", mark: false };
+    const shared = worker === null ? "" : " " + Prompts.prompt("devices-shared", { agent: worker });
+    return { text: Prompts.prompt("devices", { devices: lines.length === 0 ? Prompts.prompt("devices-none") : lines.join("\n"), id, media: dir + "/docs/media/", shared }) + "\n\n", mark: false };
   }
 
-  export function skills(tools: Tools): Block {
-    const lines = Tools.opened(tools).flatMap(([name, d]) => d.skills.toSorted((a, b) => Mcp.by_name(a.name, b.name)).map((s) => "- " + name + ": " + s.name + ": " + s.description.replace(/\s+/g, " ")));
+  // the devices' skills, but those in a folder its reader's provider lists
+  // itself (own: their real paths on this computer)
+  export function skills(tools: Tools, own: ReadonlySet<string>): Block {
+    const listed = (s: Skill) => !own.has(real(s.dir));
+    const lines = Tools.opened(tools).flatMap(([name, d]) => d.skills.filter(listed).toSorted((a, b) => Mcp.by_name(a.name, b.name)).map((s) => "- " + name + ": " + s.name + ": " + s.description.replace(/\s+/g, " ")));
     return { text: lines.length === 0 ? "" : Prompts.prompt("skills") + "\n" + lines.join("\n") + "\n\n", mark: false };
   }
 

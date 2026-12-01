@@ -135,7 +135,7 @@ test.concurrent("a bare subagent is told its brief and how to report, and offere
   const montroop = (b: Body) => (b.tools ?? []).map((x) => x.name).filter((n) => n.startsWith("mcp__montroop__"));
   const prompt = (name: string) => JSON.stringify(fs.readFileSync(path.join(ROOT, "prompts", name + ".md"), "utf8").trim()).slice(1, -1);
   const devices = prompt("devices").split("\\n")[0];
-  expect(JSON.stringify(bare.system)).toContain(prompt("bare"));
+  expect(JSON.stringify(bare.system)).toContain(prompt("subagent").split("\\n")[0]);
   expect(JSON.stringify(bare.system)).not.toContain("pin-" + t);
   const first = (bare.messages as Array<{ content: Array<{ type: string; text?: string }> }>)[0].content;
   expect(first.flatMap((c) => (c.type === "text" && c.text?.startsWith("<system-reminder>") !== true ? [c.text?.trim()] : []))).toEqual([t + ": bare"]);

@@ -239,7 +239,7 @@ for (const via of ["subagent", "codex"] as const) {
   });
 }
 
-test.concurrent("one on an API key runs Montroop's loop, and its calls of Montroop's tools, on a device and on its agent's memory, are answered; its latest request's tokens make its meter", async () => {
+test.concurrent("one on an API key runs Montroop's loop, told to read a folder's instructions, and its calls of Montroop's tools, on a device and on its agent's memory, are answered; its latest request's tokens make its meter", async () => {
   const model = "claude-api:haiku-5.5:low:slow";
   const k = await Troop.up({ vendors: "claude-api", pick: model, compactor: model }, ROOT, { anthropic: "sk-ant-api03-test-" + tag() });
   const t = tag();
@@ -254,6 +254,7 @@ test.concurrent("one on an API key runs Montroop's loop, and its calls of Montro
   expect(new Set((await fake.seen(t + ": work")).map((x) => x.vendor))).toEqual(new Set(["claude-api"]));
   expect(done.runs[0].report).toBe(t + " finished");
   expect(done.meter).toEqual({ tokens: 41500, window: 1e6 });
+  expect(JSON.stringify(await fake.body(t + ": work"))).toContain("read its AGENTS.md");
 });
 
 for (const via of VIAS) {
@@ -306,7 +307,43 @@ test.concurrent("a mon is told to split work into subagents and judge how many f
   await until("its turn", async () => (await fake.seen(t + ": hello")).length > 0);
 
   const asked = JSON.stringify(await fake.body(t + ": hello"));
-  expect(asked).toContain("Split large or parallel work into subagents:");
-  expect(asked).toContain("How many to start is your judgment.");
+  expect(asked).toContain("Split large or parallel work into");
+  expect(asked).toContain("How many is your judgment:");
   expect(asked).toMatch(new RegExp("This computer as this turn started: " + FACTS.source));
+});
+
+test.concurrent("one is told the devices' skills, but not those Claude Code lists to it itself", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const d = await k.device("box", {}, { ["both-" + t]: "On the device and in Claude Code's own.", ["box-" + t]: "On the device only." });
+  fs.mkdirSync(path.join(k.home, ".claude", "skills"), { recursive: true });
+  fs.symlinkSync(path.join(d.home, ".agents", "skills", "both-" + t), path.join(k.home, ".claude", "skills", "both-" + t));
+  const [s] = await k.subagents({ task: t + ": work", name: "sk" });
+
+  await s.status("done");
+  const first = JSON.stringify((await fake.body(t + ": work") as { messages: unknown[] }).messages[0]);
+  expect(first).toContain("- box: box-" + t + ": On the device only.");
+  expect(first).not.toContain("- box: both-" + t);
+});
+
+test.concurrent("one on a repo whose .agents/skills Claude Code doesn't list is told where they are; on one that links them into .claude/skills it isn't", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const [apart, linked] = [repo(), repo()];
+  for (const r of [apart, linked]) {
+    fs.mkdirSync(path.join(r, ".agents", "skills", "a"), { recursive: true });
+    fs.writeFileSync(path.join(r, ".agents", "skills", "a", "SKILL.md"), "---\nname: a\ndescription: A.\n---\n");
+  }
+  fs.mkdirSync(path.join(linked, ".claude"));
+  fs.symlinkSync("../.agents/skills", path.join(linked, ".claude", "skills"));
+  for (const r of [apart, linked]) {
+    git(r, "add", ".");
+    git(r, "commit", "-qm", "skills");
+  }
+  const [a, b] = await k.subagents({ task: t + ": apart", name: "ap", repo: apart, base: "main" }, { task: t + ": linked", name: "ln", repo: linked, base: "main" });
+
+  await Promise.all([a.status("done"), b.status("done")]);
+  const hint = "This repository's skills in .agents/skills/ aren't listed for you";
+  expect(JSON.stringify(await fake.body(t + ": apart"))).toContain(hint);
+  expect(JSON.stringify(await fake.body(t + ": linked"))).not.toContain(hint);
 });
