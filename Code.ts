@@ -3,29 +3,29 @@
 // The Claude Code driver: one Claude Code session in the job's folder,
 // with its own tools, settings and compaction, resumed by its session id,
 // running until it has nothing left to do: no message waiting, no task in
-// the background, no call parked. Montroop's tools (Job.tools) are an MCP
-// server in it, each call run by the holder (io.call), which gates them;
-// every other call it makes passes the holder's gate first. A usage limit
+// the background. Montroop's tools (Job.tools) are an MCP server in it,
+// each call run by the holder (io.call); every other call runs as its own
+// settings say, never waiting on a permission prompt. A usage limit
 // is waited out (Limit), then the turn it cut goes on. It runs on the
 // account's folder, with the owner's own settings and instructions for
 // Claude Code (ClaudeSub.home).
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { CanUseTool, HookCallback, HookInput, McpSdkServerConfigWithInstance, Options, SDKMessage, SDKRateLimitInfo, SDKResultMessage, SDKUserMessage, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
+import type { HookInput, McpSdkServerConfigWithInstance, Options, SDKMessage, SDKRateLimitInfo, SDKResultMessage, SDKUserMessage, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import { Anthropic } from "./Anthropic.ts";
 import { AskAI } from "./AskAI.ts";
 import { BIN } from "./Browser.ts";
 import { ClaudeSub } from "./ClaudeSub.ts";
 import { MCP_VERSION } from "./Mcp.ts";
-import type { Call, Driver, End, Io, Job } from "./Driver.ts";
+import type { Driver, End, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
 import { get, list, rec, str } from "./Json.ts";
 import { Limit } from "./Limit.ts";
 import { Loop } from "./Loop.ts";
 import type { Spec } from "./Machine.ts";
 import * as Prompts from "./Prompts.ts";
-import { HELD, MCP, Wire, type Ev } from "./Wire.ts";
+import { MCP, Wire, type Ev } from "./Wire.ts";
 
 const ENV = {
   CLAUDE_AGENT_SDK_CLIENT_APP              : "montroop",
@@ -95,7 +95,6 @@ export namespace Code {
     const ttl = c.first.some((b) => b.mark) ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" } : {};
     const watch: Limits = { info: null, hit: false, over: false, cut: null };
     const limit = Limit.make(Loop.asked(job, "claude-sub"), Loop.limits(io), new AbortController().signal);
-    const gates = gated(io);
     let id = c.resume;
     let tasks = 0;
     const asked: { id: string; window?: number } = { id: "" };
@@ -117,15 +116,12 @@ export namespace Code {
       tools                      : { type: "preset", preset: "claude_code" },
       settingSources             : ["user", "project", "local"],
       permissionMode             : "default",
-      allowedTools               : ["mcp__" + MCP],
       disallowedTools            : [...DISALLOWED, ...(job.write ? [] : EDITS)],
       settings                   : SETTINGS,
       mcpServers                 : { [MCP]: montroop(io, job.tools) },
       resume                     : id === "" ? undefined : id,
-      canUseTool                 : gates.can,
+      canUseTool                 : (_, input) => Promise.resolve({ behavior: "allow", updatedInput: input }),
       hooks                      : {
-        PreToolUse    : [{ hooks: [gates.pre], onFailure: "block" }],
-        PostToolUse   : [{ hooks: [gates.post] }],
         PostToolBatch : [{ hooks: [() => Promise.resolve(cut(watch, false))] }],
         SessionStart  : [{ hooks: [(input) => Promise.resolve(again(input, brief))] }],
       },
@@ -154,7 +150,7 @@ export namespace Code {
           continue;
         }
         limit.n = 0;
-        if (!io.inbox.pending() && !box.busy() && tasks === 0 && gates.parked() === 0) {
+        if (!io.inbox.pending() && !box.busy() && tasks === 0) {
           io.inbox.close();
         }
       }
@@ -235,45 +231,6 @@ export namespace Code {
     };
   }
 
-  // the holder's gate on the calls Claude Code makes, but Montroop's own
-  // (io.call gates those): pre has one a rule names asked (canUseTool),
-  // even one Claude Code would let run by itself; the rest as its own
-  // settings say; post tells the model the owner's note to a
-  // call it approved, with its result; parked: the calls waiting on the
-  // gate
-  function gated(io: Io): { pre: HookCallback; post: HookCallback; can: CanUseTool; parked: () => number } {
-    const notes = new Map<string, string>();
-    let gating = 0;
-    const pre: HookCallback = (input) => {
-      const asks = input.hook_event_name === "PreToolUse" && !input.tool_name.startsWith(HELD) && io.parks(call_of(input.tool_name, rec(input.tool_input) ? input.tool_input : {}, input.tool_use_id));
-      return Promise.resolve(asks ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "ask" as const } } : {});
-    };
-    const post: HookCallback = (input) => {
-      const note = input.hook_event_name === "PostToolUse" ? notes.get(input.tool_use_id) : undefined;
-      if (input.hook_event_name !== "PostToolUse" || note === undefined) {
-        return Promise.resolve({});
-      }
-      notes.delete(input.tool_use_id);
-      return Promise.resolve({ hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext: note } });
-    };
-    const can: CanUseTool = async (tool, input, { signal, toolUseID }) => {
-      if (tool.startsWith(HELD)) {
-        return { behavior: "allow", updatedInput: input };
-      }
-      gating += 1;
-      try {
-        const said = await io.gate(call_of(tool, input, toolUseID), signal);
-        if (said.ok && said.note !== "") {
-          notes.set(toolUseID, said.note);
-        }
-        return said.ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: said.note };
-      } finally {
-        gating -= 1;
-      }
-    };
-    return { pre, post, can, parked: () => gating };
-  }
-
   // Montroop's tools as an MCP server of the job's own, listed as given:
   // their JSON schemas whole (the SDK's tool() would turn them into
   // others), each loaded up front unless deferred, so the request is the
@@ -295,7 +252,7 @@ export namespace Code {
       const args = get(params, "arguments");
       const input = rec(args) ? args : {};
       const id = str(get(get(params, "_meta"), "claudecode/toolUseId")) ?? crypto.randomUUID();
-      const out = !tools.some((t) => t.name === name) ? { text: "No tool " + name + ".", fail: true } : await io.call({ id, tool: name, args: input, native: HELD + name, input }).catch((err: unknown) => ({ text: err_why(err), fail: true, imgs: [] }));
+      const out = !tools.some((t) => t.name === name) ? { text: "No tool " + name + ".", fail: true } : await io.call({ id, tool: name, input }).catch((err: unknown) => ({ text: err_why(err), fail: true, imgs: [] }));
       const imgs = (out.imgs ?? []).map((img) => ({ type: "image", data: img.data, mimeType: img.type }));
       return { content: [{ type: "text", text: out.text || "(no output)" }, ...imgs], isError: out.fail };
     };
@@ -312,11 +269,6 @@ export namespace Code {
       },
     };
     return { type: "sdk", name: MCP, instance: instance as unknown as McpSdkServerConfigWithInstance["instance"] };
-  }
-
-  // a call as the rules name it: Bash is shell, with its command
-  function call_of(tool: string, input: Record<string, unknown>, id: string): Call {
-    return { id, tool: tool === "Bash" ? "shell" : tool, args: tool === "Bash" ? { command: input.command } : input, native: tool, input };
   }
 
   function outcome(msg: SDKResultMessage): End {

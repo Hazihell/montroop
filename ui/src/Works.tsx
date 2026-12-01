@@ -16,7 +16,7 @@ export function useWorks(agent: string): View.SessionRow[] {
 }
 
 export function work_live(w: View.SessionRow): boolean {
-  return w.status === "running" || w.status === "waiting";
+  return w.status === "running";
 }
 
 // what a submon's face is drawn from: the same face wherever it shows
@@ -47,12 +47,11 @@ export function WorkFace({ w, size }: { w: View.SessionRow; size: number }): Rea
   return <Face picture="" id={work_seed(w)} mood={work_mood(w) ?? "idle"} size={size} />;
 }
 
-export const STATES: Record<View.SessionRow["status"], string> = { running: "Running", waiting: "Waiting", done: "Done", failed: "Failed", stopped: "Stopped" };
+export const STATES: Record<View.SessionRow["status"], string> = { running: "Running", done: "Done", failed: "Failed", stopped: "Stopped" };
 
 // what it does, in words, tinted by it
 export function WorkState({ w, now }: { w: View.SessionRow; now: number }): ReactNode {
-  const said = w.waits === "approval" ? "Needs your approval"
-    : w.waits === "limit" ? "Usage limit · " + (w.until === null || w.until <= now ? "trying again" : "resets " + View.clock(w.until, now))
+  const said = w.waits === "limit" ? "Usage limit · " + (w.until === null || w.until <= now ? "trying again" : "resets " + View.clock(w.until, now))
     : STATES[w.status];
   return <span className={"state " + (w.waits === null ? w.status : "waiting")}>{said}</span>;
 }

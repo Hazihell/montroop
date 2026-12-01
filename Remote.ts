@@ -80,7 +80,7 @@ async function waited(id: string): Promise<number> {
     if (said.status !== 200 || status === undefined) {
       return told(said);
     }
-    if (status !== "running" && status !== "waiting") {
+    if (status !== "running") {
       const ok = status === "done";
       (ok ? console.log : console.error)(ok ? str(get(said.body, "result")) ?? "" : "troop: " + str(get(said.body, "name")) + " " + status + ": " + (str(get(said.body, "why")) ?? ""));
       return ok ? 0 : 1;

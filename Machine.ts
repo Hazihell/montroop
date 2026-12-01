@@ -76,9 +76,6 @@ export const SCRATCH = (process.env.TROOP_DIR ?? "~/.montroop").replace(/[\\/]+$
 
 const TIMEOUT = [1, 3600];
 
-const REPO_DEPTH = 3;
-const REPO_MS = 2000;
-
 const WAIT = 60;
 
 const EDIT = { type: "object", properties: { path: STR, old: STR, new: STR, all: { type: "boolean" } }, required: ["path", "old", "new"] };
@@ -158,9 +155,6 @@ export namespace Machine {
         }
         case "skill": {
           return Machine.skill(os.homedir(), String(input.name));
-        }
-        case "repos": {
-          return { text: JSON.stringify(Machine.repos(listed(input.paths).filter((x) => typeof x === "string"))), fail: false };
         }
         case "drop": {
           const agent = path.basename(String(input.agent));
@@ -663,17 +657,6 @@ export namespace Machine {
     return { text: "Skill " + name + ", in " + skill.dir + " (its other files are there):\n\n" + text, fail: false };
   }
 
-  // of the folders given (home as ~, a pattern as the shell expands it),
-  // those that are a git repository's folder or its .git folder, or, not
-  // in a repository, hold one at most REPO_DEPTH folders down; looked for
-  // till REPO_MS runs out, not in a link, a hidden folder under it or one
-  // of installed packages. A .git that is a file (a worktree's, a
-  // submodule's) keeps no history
-  export function repos(paths: string[]): string[] {
-    const until = Date.now() + REPO_MS;
-    return paths.filter((p) => expanded(Machine.home(p), until).some((dir) => holds(dir, until)));
-  }
-
   export function nap(ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((ok) => {
       const done = () => {
@@ -686,86 +669,6 @@ export namespace Machine {
     });
   }
 
-}
-
-// the folders a path names: itself, or what its pattern matches till
-// until, a folder level at a time as a shell does (** as *)
-function expanded(p: string, until: number): string[] {
-  if (!/[*?[{]/.test(p)) {
-    return [p];
-  }
-  const steps = p.split(/[\\/]/);
-  let found = [steps[0] === "" ? "/" : steps[0] ?? ""];
-  for (const step of steps.slice(1)) {
-    if (step === "" || !/[*?[{]/.test(step)) {
-      found = found.map((f) => path.join(f, step));
-      continue;
-    }
-    const glob = new Bun.Glob(step.replace(/\*\*+/g, "*"));
-    found = found.flatMap((f) => {
-      try {
-        return Date.now() > until ? [] : fs.readdirSync(f).filter((name) => (/(^|[{,])\./.test(step) || !name.startsWith(".")) && glob.match(name)).map((name) => path.join(f, name));
-      } catch {
-        return [];
-      }
-    });
-  }
-  return found;
-}
-
-// a folder, not a link to one (followed: one named with a / after it, as
-// rm follows it)
-function is_dir(p: string, followed = false): boolean {
-  try {
-    return (followed ? fs.statSync(p) : fs.lstatSync(p)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-// a folder in a repository: one of the folders it's in, below home, has a
-// .git folder with a HEAD, so neither a repository of the home folder
-// itself nor a stray empty .git hides what's below it
-function inside_repo(dir: string): boolean {
-  const home = fs.realpathSync(os.homedir());
-  for (let up = path.dirname(dir); up !== path.dirname(up) && up !== home; up = path.dirname(up)) {
-    if (is_dir(path.join(up, ".git")) && fs.existsSync(path.join(up, ".git", "HEAD"))) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// dir, where it really is, is a repository or its .git; one not in a
-// repository is also asked
-// whether it holds one further down (in one, what's below it, such as a
-// build's or a package manager's clones, goes with it)
-function holds(dir: string, until: number): boolean {
-  const named = dir.replace(/[\\/]+$/, "") || dir;
-  if (!is_dir(dir, named !== dir) || path.basename(named) === "node_modules") {
-    return false;
-  }
-  const bare = fs.realpathSync(named);
-  if (path.basename(bare) === ".git" || is_dir(path.join(bare, ".git"))) {
-    return true;
-  }
-  if (inside_repo(bare)) {
-    return false;
-  }
-  let level = [bare];
-  for (let depth = 1; depth <= REPO_DEPTH && level.length > 0 && Date.now() <= until; depth++) {
-    level = level.flatMap((d) => {
-      try {
-        return Date.now() > until ? [] : fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith(".")).map((e) => path.join(d, e.name));
-      } catch {
-        return [];
-      }
-    });
-    if (level.some((d) => Date.now() <= until && is_dir(path.join(d, ".git")))) {
-      return true;
-    }
-  }
-  return false;
 }
 
 // a SKILL.md's YAML frontmatter, from its first 64 KB; a regular file only,

@@ -1,15 +1,15 @@
-// "[Tag name] body" from a job, timer, subagent, approval or script, "[name]" from
+// "[Tag name] body" from a job, timer, subagent or script, "[name]" from
 // another agent: the sender is read back from the text, so a message stored
 // before reads the same
 
 // one to deliver: its id makes it taken once; agent: whose chat it goes to
 export type Wake = { id: string; agent: string; text: string };
 
-type Tagged = "job" | "timer" | "subagent" | "approval" | "script";
+type Tagged = "job" | "timer" | "subagent" | "script";
 
 type Kind = Tagged | "agent";
 
-const TAGS: Record<Tagged, string> = { job: "Job", timer: "Timer", subagent: "Subagent", approval: "Approval", script: "Script" };
+const TAGS: Record<Tagged, string> = { job: "Job", timer: "Timer", subagent: "Subagent", script: "Script" };
 
 const READ = /^\[([^\]\n]+)\]\s*([\s\S]*?)\s*$/;
 

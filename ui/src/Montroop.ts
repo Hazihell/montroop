@@ -1,6 +1,5 @@
 import { create } from "zustand";
-import type { Asked } from "../../Gate.ts";
-import { get, parse as parsed, text_of } from "../../Json.ts";
+import { get, parse as parsed } from "../../Json.ts";
 import type { Timer } from "../../Timer.ts";
 import * as View from "../../View.ts";
 import type { Mood } from "./Avatar.tsx";
@@ -21,7 +20,6 @@ type Montroop = {
   tail      : View.Row[];
   stoppable : boolean;
   mood      : Mood;
-  asks      : Asked[];
   timers    : Timer[];
   jobs      : View.BgJob[];
   talk      : View.Talk | null;
@@ -61,7 +59,7 @@ const v = View.view_new(AGENT.exec(location.pathname)?.[1] ?? localStorage.getIt
 // the chat on screen, counted read by the server while the window has focus
 const SEEN = { agent: null as string | null, at: 0, on: false, ws: null as WebSocket | null };
 
-export const useMontroop = create<Montroop>(() => ({ signed: null, agent: v.agent, loaded: false, greeted: false, offline: false, team: [], rows: [], tail: [], stoppable: false, mood: "idle", asks: [], timers: [], jobs: [], talk: null, knobs: [], plugs: [], hearing: false, importing: null, note: "", stale: false, intro: localStorage.getItem(INTRO) === null && !new URLSearchParams(location.search).has("skip"), welcome: false }));
+export const useMontroop = create<Montroop>(() => ({ signed: null, agent: v.agent, loaded: false, greeted: false, offline: false, team: [], rows: [], tail: [], stoppable: false, mood: "idle", timers: [], jobs: [], talk: null, knobs: [], plugs: [], hearing: false, importing: null, note: "", stale: false, intro: localStorage.getItem(INTRO) === null && !new URLSearchParams(location.search).has("skip"), welcome: false }));
 
 let due = false;
 // a piece of a reply streaming in changes only the tail: the chat's rows
@@ -72,9 +70,6 @@ let rows_due = true;
 function mood(): Mood {
   if (View.view_offline(v) || v.limit !== null) {
     return "sleeping";
-  }
-  if (v.asks.length > 0) {
-    return "asking";
   }
   const last = v.live.at(-1);
   if (last === undefined) {
@@ -89,16 +84,14 @@ export function mood_of(m: View.Mate, s: { agent: string; loaded: boolean; mood:
   if (m.id === s.agent && s.loaded) {
     return s.mood === "idle" && m.unread > 0 ? "done" : s.mood;
   }
-  return (m.asks ?? 0) > 0 ? "asking" : m.busy ? "working" : m.unread > 0 ? "done" : "idle";
+  return m.busy ? "working" : m.unread > 0 ? "done" : "idle";
 }
 
-// a subagent's mood: at work, asleep till a usage
-// limit's reset, waiting on the owner, or ended and not yet seen by the
-// owner; null once it ended and was seen
+// a subagent's mood: at work, asleep till a usage limit's reset, or
+// ended and not yet seen by the owner; null once it ended and was seen
 export function work_mood(w: View.SessionRow): Mood | null {
   return w.waits === "limit" ? "sleeping"
     : w.status === "running" ? "working"
-    : w.status === "waiting" ? "asking"
     : !w.unseen ? null
     : w.status === "done" ? "done"
     : w.status === "failed" ? "error"
@@ -109,8 +102,6 @@ export function work_mood(w: View.SessionRow): Mood | null {
 // on each thing
 const WORK_SAID: Record<View.SessionRow["status"] | NonNullable<View.Waits>, [string, string]> = {
   running  : ["working", "working"],
-  waiting  : ["waits", "wait"],
-  approval : ["needs you", "need you"],
   limit    : ["waits on a usage limit", "wait on a usage limit"],
   done     : ["done", "done"],
   failed   : ["failed", "failed"],
@@ -160,7 +151,6 @@ function draw(rows = true): void {
       tail      : View.view_tail(v),
       stoppable : View.view_stoppable(v),
       mood      : mood(),
-      asks      : v.asks,
       timers    : v.timers,
       jobs      : v.bg,
       talk      : v.talk,
@@ -539,14 +529,6 @@ export function signed_out(): void {
 
 export function note(text: string): void {
   useMontroop.setState({ note: text });
-}
-
-export async function answer(id: string, ok: boolean, note: string): Promise<boolean> {
-  const out = await View.post("/api/approve", { id, ok, note });
-  if (out.ok !== true) {
-    useMontroop.setState({ note: text_of(out.error, "Could not send the answer.") });
-  }
-  return out.ok === true;
 }
 
 export function noted(): void {

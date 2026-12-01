@@ -25,11 +25,6 @@ function woke(fx: Effect[]): string[] {
   return fx.flatMap((f) => (f.do === "wake" ? [f.wake.text] : []));
 }
 
-// a call parked, its id Claude Code's tool use id, unique to it
-function push(id = crypto.randomUUID()): Ev {
-  return { k: "ask", id, tool: "shell", input: { command: "git push --force origin main" }, what: "Force push to a main branch" };
-}
-
 test("a run that ends badly fails, saying why", () => {
   const s = session("broke");
   expect(woke(told(s, 1, { k: "end", ok: false, text: "Claude Code process terminated by signal SIGKILL" }))).toEqual([wake_text("subagent", "broke", "failed: Claude Code process terminated by signal SIGKILL")]);
@@ -43,11 +38,11 @@ test("a run that ends well is done, its last reply its result, and wakes its age
   expect(Session.run(s.id)).toMatchObject({ status: "done", report: "Found 3 files." });
 });
 
-test("a run at work is tried again on a new holder, its attempts counted, unless it waits on someone", () => {
+test("a run at work is tried again on a new holder, its attempts counted; one over is not", () => {
   const s = session("again");
   expect(Session.retry(s.id)).toMatchObject({ n: 1, status: "running", attempts: 2 });
   expect(Session.get(s.id)?.status).toBe("running");
-  told(s, 1, push());
+  told(s, 1, { k: "end", ok: true, text: "ok" });
   expect(Session.retry(s.id)).toBeNull();
   expect(Session.run(s.id)?.attempts).toBe(2);
 });
@@ -57,42 +52,14 @@ test("an event told again, or one older than the last taken, changes nothing", (
   told(s, 1, { k: "text", text: "first" });
   told(s, 2, { k: "end", ok: true, text: "ok" });
   expect(told(s, 2, { k: "end", ok: true, text: "ok" })).toEqual([]);
-  expect(told(s, 1, push())).toEqual([]);
+  expect(told(s, 1, { k: "text", text: "late" })).toEqual([]);
   expect(Session.get(s.id)).toMatchObject({ status: "done", last: "first", ack: 2 });
 });
 
-test("a call parked makes the session wait, shows its card and wakes its agent", () => {
-  const s = session("gate");
-  const fx = told(s, 1, push());
-  expect(fx.filter((f) => f.do === "card")).toHaveLength(1);
-  expect(woke(fx)).toEqual([wake_text("subagent", "gate", "waiting: the user's approval in the app, for: force push to a main branch (shell)")]);
-  expect(Session.get(s.id)?.status).toBe("waiting");
-});
-
-test("a second call parked while one waits shows its card but wakes no one again", () => {
-  const s = session();
-  told(s, 1, push());
-  const fx = told(s, 2, push());
-  expect(fx.map((f) => f.do)).toEqual(["card"]);
-});
-
-test("the session is at work again once every call parked is answered", () => {
-  const s = session();
-  const [a, b] = [crypto.randomUUID(), crypto.randomUUID()];
-  told(s, 1, push(a));
-  told(s, 2, push(b));
-  told(s, 3, { k: "answered", id: a, ok: true });
-  expect(Session.get(s.id)?.status).toBe("waiting");
-  told(s, 4, { k: "dropped", id: b });
-  expect(Session.get(s.id)?.status).toBe("running");
-  expect(Session.parked(s.id)).toEqual([]);
-});
-
-test("one that reports to no one never wakes its agent: not as it ends, waits on the owner or a usage limit, or is stopped", () => {
+test("one that reports to no one never wakes its agent: not as it ends, waits on a usage limit, or is stopped", () => {
   const s = session("quiet", "none");
-  expect(told(s, 1, push()).map((f) => f.do)).toEqual(["card"]);
-  expect(woke(told(s, 2, { k: "limit", until: Date.now() + 3600e3 }))).toEqual([]);
-  expect(woke(told(s, 3, { k: "end", ok: true, text: "Done." }))).toEqual([]);
+  expect(woke(told(s, 1, { k: "limit", until: Date.now() + 3600e3 }))).toEqual([]);
+  expect(woke(told(s, 2, { k: "end", ok: true, text: "Done." }))).toEqual([]);
   expect(Session.run(s.id)).toMatchObject({ status: "done", report: "Done." });
   const stopped = session("hushed", "none");
   expect(woke(Session.move(stopped.id, "stop", "", { about: "stop 1.1", text: "by the user." }) ?? [])).toEqual([]);
@@ -140,14 +107,6 @@ test("a session at work can't start another run; a done one runs again as its ne
   expect(Session.again(s.id, null)).toMatchObject({ n: 2, attempts: 2, why: "", status: "running" });
 });
 
-test("a new holder's welcome drops the calls it no longer holds", () => {
-  const s = session();
-  const call = crypto.randomUUID();
-  told(s, 1, push(call));
-  expect(Session.welcome(s.id, [])).toEqual([{ do: "uncard", ask: call }]);
-  expect([Session.parked(s.id), Session.get(s.id)?.status]).toEqual([[], "running"]);
-});
-
 test("an event and the wake it makes are taken together, or neither is", () => {
   const s = session("brink");
   const db = Owner.open();
@@ -176,21 +135,24 @@ test("a record from an earlier version's tables opens with today's columns, its 
   expect(got.calls).toEqual([]);
 });
 
-test("a record with the questions of a version before opens without them, its approvals kept", () => {
+test("a record of a version before opens without its questions and approvals, a session and run that waited on one at work again", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "old-"));
   const file = path.join(dir, "montroop.db");
   const old = new Database(file);
-  old.run("create table work_asks (id text primary key, session text not null, tool text not null, input text not null, what text not null, ok integer, note text not null default '', answers text not null default '', at integer not null)");
+  old.run("create table work_sessions (id text primary key, name text not null, agent text not null, repo text not null, base text not null, branch text not null, worktree text not null, account text not null, model text not null, dir text not null, status text not null, made integer not null, at integer not null)");
+  old.run("create table work_runs (session text not null, n integer not null, prompt text not null, status text not null, attempts integer not null default 1, why text not null default '', started integer not null, ended integer, primary key (session, n))");
+  old.run("create table work_asks (id text primary key, session text not null, tool text not null, input text not null, what text not null, ok integer, note text not null default '', at integer not null)");
   old.run("create table work_questions (id text primary key, session text not null, questions text not null, at integer not null)");
-  old.run("insert into work_asks values ('k1', 'a1d5e551', 'Bash', '{}', 'Run it', 1, 'fine', '', 1)");
+  old.run("insert into work_sessions values ('a1d5e551', 'old', 'agent1', '', '', '', '/old', '', '', '/old', 'waiting', 1, 1)");
+  old.run("insert into work_runs values ('a1d5e551', 1, 'the old prompt', 'waiting', 1, '', 1, null)");
+  old.run("insert into work_asks values ('k1', 'a1d5e551', 'Bash', '{}', 'Run it', null, '', 1)");
   old.run("insert into work_questions values ('q1', 'a1d5e551', '[]', 1)");
   old.close();
-  const out = Bun.spawnSync(["bun", "-e", "import { Session } from './Session.ts'; Session.get('a1d5e551')"], { cwd: path.resolve(import.meta.dir, "../.."), env: { ...process.env, TROOP_DIR: dir } });
-  expect(out.exitCode).toBe(0);
+  const read = "import { Session } from './Session.ts'; console.log(JSON.stringify([Session.get('a1d5e551')?.status, Session.run('a1d5e551')?.status]))";
+  const out = Bun.spawnSync(["bun", "-e", read], { cwd: path.resolve(import.meta.dir, "../.."), env: { ...process.env, TROOP_DIR: dir } });
+  expect(JSON.parse(out.stdout.toString())).toEqual(["running", "running"]);
 
   const db = new Database(file);
-  expect(db.query("select name from sqlite_master where name = 'work_questions'").all()).toEqual([]);
-  expect((db.query("select name from pragma_table_info('work_asks')").all() as { name: string }[]).map((c) => c.name)).toEqual(["id", "session", "tool", "input", "what", "ok", "note", "at"]);
-  expect(db.query("select id, ok, note from work_asks").all()).toEqual([{ id: "k1", ok: 1, note: "fine" }]);
+  expect(db.query("select name from sqlite_master where name in ('work_asks', 'work_questions')").all()).toEqual([]);
   db.close();
 });

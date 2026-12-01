@@ -14,10 +14,9 @@ import * as path from "node:path";
 import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
 import { Hold, START, type Begin, type Start } from "./Hold.ts";
-import { get, list, rec, str } from "./Json.ts";
-import type { Rule } from "./Rules.ts";
+import { rec } from "./Json.ts";
 import { active, command, halt, transient } from "./Service.ts";
-import { VERSION, Wire, type Ev, type FromHold, type Scratch, type Told, type ToHold } from "./Wire.ts";
+import { VERSION, Wire, type Ev, type FromHold, type Told, type ToHold } from "./Wire.ts";
 
 // a holder as its owner keeps it: the id it goes by, its folder (with its
 // log), and the unit and socket of its latest launch ("": none yet)
@@ -26,23 +25,18 @@ export type Holder = { id: string; dir: string; unit: string; sock: string };
 // held: the holder of id while it's to be linked to (its run live), with
 // the last of its events taken in; null: none. told: an event, taken in
 // once, returning what's left to do once it's acked. welcome: a link's
-// first message, with the ids of the calls the holder has parked. gone: the holder ended, its log taken in. call:
-// one of Montroop's tools to run for it; took: it has the result of a call.
-// scratch: the devices' scratch folders, which its rules read; rules: the
-// ask rules that park its calls (Gate.rules); repos: which of the folders
-// on a device are, or hold, a repository (Tools.repos). mine: the holders this owner
-// has, by id; acks: it acks what it took in itself (ack), else each event
-// is acked once told; live: a main turn's text as it comes
+// first message. gone: the holder ended, its log taken in. call: one of
+// Montroop's tools to run for it; took: it has the result of a call. mine:
+// the holders this owner has, by id; acks: it acks what it took in itself
+// (ack), else each event is acked once told; live: a main turn's text as
+// it comes
 type On = {
   held    : (id: string) => { holder: Holder; ack: number } | null;
   told    : (id: string, t: Told) => () => void;
-  welcome : (id: string, asks: string[]) => void;
+  welcome : (id: string) => void;
   gone    : (id: string, holder: Holder) => void;
   call    : (id: string, call: string, tool: string, input: Record<string, unknown>) => void;
   took    : (id: string, call: string) => void;
-  scratch : () => Scratch;
-  rules   : (id: string) => Rule[];
-  repos   : (device: string, paths: string[]) => Promise<string[]>;
   mine    : (id: string) => boolean;
   acks?   : boolean;
   live?   : (id: string, ev: Extract<FromHold, { $: "live" }>["ev"]) => void;
@@ -63,31 +57,18 @@ const LINKS = new Map<string, Link>();
 const OWNERS: On[] = [];
 
 // what owns a holder no owner has
-const NONE: On = { held: () => null, told: () => () => {}, welcome: () => {}, gone: () => {}, call: () => {}, took: () => {}, scratch: () => ({}), rules: () => config.ASK, repos: () => Promise.resolve([]), mine: () => true };
+const NONE: On = { held: () => null, told: () => () => {}, welcome: () => {}, gone: () => {}, call: () => {}, took: () => {}, mine: () => true };
 
 export namespace Holders {
 
   // an owner of holders, at the server's start, before any of its holders
   // is adopted or launched
   export function boot(on: On): void {
-    if (OWNERS.length === 0) {
-      config.RELOADED.add(rules);
-    }
     OWNERS.push(on);
   }
 
   function owner(id: string): On {
     return OWNERS.find((o) => o.mine(id)) ?? NONE;
-  }
-
-  function scratch(): Scratch {
-    return (OWNERS[0] ?? NONE).scratch();
-  }
-
-  // the ask rules and scratch folders as they are now, to every holder linked
-  export function rules(): void {
-    const now = scratch();
-    LINKS.forEach((l, id) => Wire.send(l.sock, { $: "rules", rules: owner(id).rules(id), scratch: now }));
   }
 
   // what a holder told is taken in as far as seq, by an owner that acks
@@ -174,7 +155,7 @@ export namespace Holders {
     sock.setEncoding("utf8");
     sock.on("connect", () => {
       l.tries = 0;
-      Wire.send(sock, { $: "hello", v: VERSION, ack: owner(id).held(id)?.ack ?? 0, rules: owner(id).rules(id), scratch: scratch() });
+      Wire.send(sock, { $: "hello", v: VERSION, ack: owner(id).held(id)?.ack ?? 0 });
     });
     sock.on("data", Wire.lines((msg) => {
       try {
@@ -237,8 +218,7 @@ export namespace Holders {
   function got(id: string, sock: net.Socket, msg: Record<string, unknown>): void {
     const on = owner(id);
     if (msg.$ === "welcome") {
-      const ids = (x: unknown) => (Array.isArray(x) ? x : []).map((a) => str(get(a, "id")) ?? "");
-      on.welcome(id, ids(msg.asks));
+      on.welcome(id);
     } else if (msg.$ === "ev" && typeof msg.seq === "number" && rec(msg.ev)) {
       const then = on.told(id, { seq: msg.seq, at: Number(msg.at) || Date.now(), ev: msg.ev as Ev });
       if (on.acks !== true) {
@@ -247,9 +227,6 @@ export namespace Holders {
       then();
     } else if (msg.$ === "call" && typeof msg.id === "string" && typeof msg.tool === "string") {
       on.call(id, msg.id, msg.tool, rec(msg.input) ? msg.input : {});
-    } else if (msg.$ === "repos" && typeof msg.id === "string" && typeof msg.device === "string") {
-      const ask = msg.id;
-      void on.repos(msg.device, list(msg.paths).filter((p) => typeof p === "string")).then((found) => Wire.send(sock, { $: "repos", id: ask, found }));
     } else if (msg.$ === "took" && typeof msg.id === "string") {
       on.took(id, msg.id);
     } else if (msg.$ === "live" && rec(msg.ev)) {

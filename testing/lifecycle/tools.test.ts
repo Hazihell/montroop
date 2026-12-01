@@ -13,12 +13,12 @@ function results(log: Log, text: string): Log {
 }
 
 for (const via of VIAS) {
-  test.concurrent(via + ": Montroop's shell runs on a device, in its agent's scratch folder there, a delete inside it asking no one", async () => {
+  test.concurrent(via + ": Montroop's shell runs on a device, in its agent's scratch folder there", async () => {
     const k = await Troop.on(via);
     const t = tag();
     const box = await k.device("box");
     const mine = path.join(box.scratch, k.agent);
-    await fake.next(t + ": work", { what: "tool", calls: [["shell", { device: "box", command: "touch gone-" + t + " && rm -f " + mine + "/gone-" + t + " && pwd && echo " + t + "-ran" }]] });
+    await fake.next(t + ": work", { what: "tool", calls: [["shell", { device: "box", command: "pwd && echo " + t + "-ran" }]] });
     await fake.next(t + "-ran", { what: "reply", text: t + " done" });
     const s = await k.work(via, "sh", t + ": work", repo());
 
@@ -26,8 +26,6 @@ for (const via of VIAS) {
     const ran = results(done.log, t + "-ran");
     expect(ran).toHaveLength(1);
     expect(ran[0].ev.text).toStartWith(mine + "\n" + t + "-ran\n(exit 0 in ");
-    expect(fs.existsSync(path.join(mine, "gone-" + t))).toBe(false);
-    expect(k.cards()).toEqual([]);
   });
 
   test.concurrent(via + ": Montroop's search finds its agent's chat", async () => {
@@ -42,7 +40,6 @@ for (const via of VIAS) {
 
     const done = await s.status("done");
     expect(results(done.log, "remember the heron-" + t)).toHaveLength(1);
-    expect(k.cards()).toEqual([]);
   });
 
   test.concurrent(via + ": a server killed in the middle of its shell call on a device gives it the result once it's back, the command run once", async () => {
@@ -68,27 +65,6 @@ for (const via of VIAS) {
     expect(fs.readFileSync(count, "utf8")).toBe("once\n");
   });
 
-  test.concurrent(via + ": its shell call on a device that an ask rule names waits in its holder across a server restart, and runs once approved", async () => {
-    const k = await Troop.on(via, { ask: [{ what: "Count something", tools: "shell", args: "count-" }] });
-    const t = tag();
-    const box = await k.device("box");
-    const count = path.join(box.home, "count-" + t);
-    await fake.next(t + ": work", { what: "tool", calls: [["shell", { device: "box", command: "echo once >> " + count + " && echo " + t + "-ran" }]] });
-    await fake.next(t + "-ran", { what: "reply", text: t + " done" });
-    const s = await k.work(via, "gk", t + ": work", repo());
-    expect((await s.status("waiting")).waits).toBe("approval");
-    await k.kill();
-    await k.start();
-
-    const back = await s.page();
-    expect([back.status, back.waits, back.parked.map((p) => p.tool)]).toEqual(["waiting", "approval", ["shell"]]);
-    expect(fs.existsSync(count)).toBe(false);
-    const card = await until("its card", () => k.cards().find((c) => c.input.includes(count)));
-    expect((await k.api("POST", "/api/approve", { id: card.id, ok: true, note: "" })).status).toBe(200);
-    const done = await s.status("done");
-    expect(results(done.log, t + "-ran")).toHaveLength(1);
-    expect(fs.readFileSync(count, "utf8")).toBe("once\n");
-  });
 }
 
 test.concurrent("a chain of messages between two mons goes on as long as they send them", async () => {

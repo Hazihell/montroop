@@ -5,7 +5,6 @@ import { LABELS, type Fall, type Move, Pick } from "./Pick.ts";
 import { GLYPH, WHO } from "./Theme.ts";
 import type { Timer } from "./Timer.ts";
 import type { Bg, Job } from "./Machine.ts";
-import type { Asked } from "./Gate.ts";
 import type { Mode, Status } from "./Session.ts";
 import type { Told } from "./Wire.ts";
 import { rec } from "./Json.ts";
@@ -30,54 +29,41 @@ type Node = { text: string; to: string };
 // of: a tool call's id, while it waits for its result
 export type Live = { kind: Kind; text: string; of?: string };
 
-// an agent as the chat list shows it: last, its last message's gist; asks,
-// how many of its calls wait for the owner's yes; works, its subagents
-// edited: when its settings last changed while this server runs, so a
-// settings page open on it reads them again
-export type Mate = { id: string; name: string; about: string; picture: string; unread: number; last: string; busy: boolean; asks?: number; archived: number; works?: SessionRow[]; edited?: number };
+// an agent as the chat list shows it: last, its last message's gist;
+// works, its subagents; edited: when its settings last changed while this
+// server runs, so a settings page open on it reads them again
+export type Mate = { id: string; name: string; about: string; picture: string; unread: number; last: string; busy: boolean; archived: number; works?: SessionRow[]; edited?: number };
 
-// what a subagent waits on: the owner's approval of a call it parked, or
-// a usage limit's reset
-export type Waits = "approval" | "limit" | null;
+// what a subagent waits on: a usage limit's reset
+export type Waits = "limit" | null;
 
-// a subagent as the app lists it: who, the name its cards
-// are asked by; task, its first run's message; model ("": its account's
-// default) and effort ("": the model's), as names a person reads; until,
-// the reset of the usage limit it waits on; meter, how full its context
-// was at its latest request (null: none yet); last, its latest line;
-// started and ended, its latest run's; at, when its record last changed;
-// unseen, its run ended since the owner last looked
+// a subagent as the app lists it: task, its first run's message; model
+// ("": its account's default) and effort ("": the model's), as names a
+// person reads; until, the reset of the usage limit it waits on; meter,
+// how full its context was at its latest request (null: none yet); last,
+// its latest line; started and ended, its latest run's; at, when its
+// record last changed; unseen, its run ended since the owner last looked
 // script: the token's name of the script that started it ("": its agent)
 export type SessionRow = {
-  id: string; name: string; who: string; agent: string; branch: string; task: string; model: string; effort: string; script: string;
+  id: string; name: string; agent: string; branch: string; task: string; model: string; effort: string; script: string;
   status: Status; waits: Waits; until: number | null; meter: Meter | null; last: string; started: number; ended: number | null; at: number; unseen: boolean;
 };
 
 export type Meter = { tokens: number; window: number };
 
-// a subagent's page: its runs, the calls it waits on,
-// the messages sent to it (heard: 1 taken in, 0 not yet, -1 dropped as it
-// was stopped), its media files and a page of its log
+// a subagent's page: its runs, the messages sent to it (heard: 1 taken
+// in, 0 not yet, -1 dropped as it was stopped), its media files and a page
+// of its log
 export type SessionPage = SessionRow & {
   base: string; worktree: string; archived: boolean;
   runs: Array<{ n: number; prompt: string; status: Status; attempts: number; why: string; report: string; started: number; ended: number | null }>;
-  parked: Array<{ id: string; tool: string; what: string; input: string }>;
   says: Array<{ id: string; text: string; mode: Mode; heard: number; at: number }>;
   media: string[];
   log: Told[];
 };
 
-// who a subagent's calls are asked by, on the owner's cards
+// who a subagent is in its agent's chat
 export const SUBAGENT = "Subagent ";
-
-// who a script's calls as its token's agent are asked by
-export const SCRIPT = "Script ";
-
-// who asked, as the owner reads it: a subagent is a submon, a script
-// itself, the agent ""
-export function asker(who: string): string {
-  return who.startsWith(SUBAGENT) ? "Submon " + who.slice(SUBAGENT.length) : who;
-}
 
 // a subagent's media files the app shows inline, by name
 export const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
@@ -124,7 +110,6 @@ type ChatSet = {
   mcp       : Plug[];
   talk      : Talk | null;
   bg        : BgJob[];
-  asks      : Asked[];
 };
 
 type ServerSays = {
@@ -250,7 +235,6 @@ export type Row =
   | { $: "Msg"; id: number | null; kind: Kind; who: string; text: string; body: Md.Block[]; call: Call.Call | null; images: string[]; queued?: boolean; from?: string; of?: string; writing?: true }
   | { $: "Line"; id: number | null; call: Call.Call; echo: string | null; rows: Row[]; phase?: Phase }
   | { $: "Cap"; text: string; think?: true; wait?: true }
-  | { $: "Ask"; ask: Asked; call: Call.Call }
 
 // a tool call while it's written, then while it runs
 type Phase = "typing" | "running";
@@ -276,8 +260,6 @@ export const USE_PING = 20000;
 export const FRAME = 2 ** 22;
 
 export const HINT = "Message Montroop";
-
-export const ASKS = "Asks first";
 
 // a browser's sign-in, on the app's page and the server's own
 export const SIGN_IN = "This Montroop server is private. On the computer it runs on, run <code>troop serve login</code> and type the code it prints here.";
@@ -379,7 +361,6 @@ export function view_new(agent: string): View {
     timers    : [],
     mcp       : [],
     talk      : null,
-    asks      : [],
     bg        : [],
     held      : "",
     kept      : null,
@@ -554,8 +535,8 @@ export function view_copy(v: View, from: number): Server[] {
       nodes[id + "+" + n] = node;
     }
   }
-  const { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, talk, bg, asks, thinking } = v;
-  const state = { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, talk, bg, asks, thinking };
+  const { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, talk, bg, thinking } = v;
+  const state = { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, talk, bg, thinking };
   return [{ $: "state", agent: v.agent, ...state }, { $: "know", nodes, whole }, { $: "view", parts, turn: v.turn }, { $: "live", live: v.live }];
 }
 
@@ -742,7 +723,7 @@ export function view_tail(v: View): Row[] {
   const said = !v.up ? v.out.flatMap((p) => waits("user", p.said, false)) : [];
   const kept = said.length > 0 ? [...said, Cap(UNSENT)] : [];
   const queued = v.queue.flatMap((q) => waits(q.kind, q.text, true));
-  const after = [...v.asks.map(ask_row), ...queued, ...kept, ...load];
+  const after = [...queued, ...kept, ...load];
   if (v.limit !== null) {
     return [...rows, Cap(limit_show(v.limit)), ...after];
   }
@@ -750,10 +731,6 @@ export function view_tail(v: View): Row[] {
     return [...rows, ...(rows.length > 0 ? [] : [Cap(sums_show(v.sums, v.again))]), ...after];
   }
   return [...rows, ...(v.busy && v.wait !== "" ? [WAITING] : []), ...after];
-}
-
-export function ask_row(ask: Asked): Extract<Row, { $: "Ask" }> {
-  return { $: "Ask", ask, call: Call.call_parse(ask.tool + " " + ask.input) };
 }
 
 function sums_show(sums: Sums | null, again: Again | null, now = Date.now()): string {

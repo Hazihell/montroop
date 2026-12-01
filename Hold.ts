@@ -5,28 +5,26 @@
 // (Driver) does the run, until it has nothing left to do, or (a main
 // agent's turn, Held) the server's own call does it (AskAI.ask), its
 // Montroop tools on an MCP endpoint of the holder's own; the holder tells
-// the server everything it does (Wire), parks each call a rule names
-// until the server sends the owner's answer, has the server run
-// Montroop's tools, and passes on the messages sent to the run. A new
-// worktree is set up first (Setup). What it tells is also kept in its log, which the server
-// reads what it missed from once the holder is gone.
+// the server everything it does (Wire), has the server run Montroop's
+// tools, and passes on the messages sent to the run. A new worktree is
+// set up first (Setup). What it tells is also kept in its log, which the
+// server reads what it missed from once the holder is gone.
 
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import type { Out } from "./Agent.ts";
 import { AskAI, type Ask as Given, type End as Ended, type Img, type Said, type Shared, type Steer } from "./AskAI.ts";
-import type { Call, End, Gated, Inbox, Io, Job } from "./Driver.ts";
+import type { End, Inbox, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
-import { get, list, rec, str } from "./Json.ts";
-import { Machine, SCRATCH } from "./Machine.ts";
+import { get, rec, str } from "./Json.ts";
+import type { Spec } from "./Machine.ts";
 import { Limit, type Limits } from "./Limit.ts";
 import { MCP_VERSION, NAME_MOST } from "./Mcp.ts";
 import { Providers } from "./Providers.ts";
-import { Rules, type Rule } from "./Rules.ts";
 import { reap } from "./Service.ts";
 import { Setup } from "./Setup.ts";
-import { VERSION, Wire, type Ask, type Calling, type Ev, type Kit, type Outbox, type Scratch, type Told } from "./Wire.ts";
+import { VERSION, Wire, type Calling, type Ev, type Outbox, type Told } from "./Wire.ts";
 
 // a main agent's turn (Held): the call as the server would make it (but
 // its closures and its tools' endpoint), the tools' notes for its first
@@ -35,13 +33,10 @@ import { VERSION, Wire, type Ask, type Calling, type Ev, type Kit, type Outbox, 
 type Turn = { ask: Omit<Given, "server" | "steer" | "used" | "repick" | "cached">; notes: Record<string, string[]>; shared: { ai: Shared; limits: Limits } };
 
 // what one holder starts with: the job its provider's driver runs and its
-// first message, or a main turn; the rules that ask the owner first and
-// the devices' scratch folders they read, the kit of Montroop's tools it's
-// offered, the socket it listens on
-export type Begin = { rules: Rule[]; scratch: Scratch; tools: Kit[] } & ({ job: Omit<Job, "dir">; prompt: string } | { turn: Turn });
+// first message, or a main turn; Montroop's tools it's offered, the socket
+// it listens on
+export type Begin = { tools: Spec[] } & ({ job: Omit<Job, "dir">; prompt: string } | { turn: Turn });
 export type Start = Begin & { sock: string };
-
-type Parked = { ask: Ask; done: (g: Gated) => void };
 
 type Sent = { calling: Calling; done: (out: Out) => void };
 
@@ -53,34 +48,19 @@ type Item = { id: string; text: string; from: string; imgs: Img[] };
 type Box = { queue: Item[]; wake: () => void; shut: boolean };
 
 // a holder's state: what it told and the server hasn't acked, the calls
-// parked, the calls the server runs till their results come, the
-// messages the server sent (by id),
-// the driver's inbox, the rules that park a call and the devices' scratch
-// folders they read, the connection that owns it now, how it tells an
-// event; turn: it runs a main turn, which the server may stop or
-// wake; repos: the server's answers awaited to which folders on a device
-// hold a repository
+// the server runs till their results come, the messages the server sent
+// (by id), the driver's inbox, the connection that owns it now, how it
+// tells an event; turn: it runs a main turn, which the server may stop or
+// wake
 type Held = {
   out     : Outbox;
-  asks    : Map<string, Parked>;
   calls   : Map<string, Sent>;
   says    : Set<string>;
   box     : Box;
-  rules   : Rule[];
-  scratch : Scratch;
   conn    : net.Socket | null;
   emit    : Io["emit"];
   turn    : { stop: () => void; wake: () => void } | null;
-  repos   : Map<string, (found: string[]) => void>;
 };
-
-// a gate's wait no one ends: a call of Montroop's waits for its answer
-// while the run does
-const NEVER = new AbortController().signal;
-
-// how long the server is given to tell which folders on a device hold a
-// repository: longer than it gives the device
-const REPOS = 8000;
 
 // what a run tells once its first message is the provider's: a new
 // session began, or the model answered
@@ -150,17 +130,14 @@ export namespace Hold {
         h.conn.destroy();
       }
       h.conn = s;
-      ruled(h, msg);
       Wire.ack(h.out, Number(msg.ack) || 0);
-      Wire.send(s, { $: "welcome", v: VERSION, seq: h.out.seq, asks: [...h.asks.values()].map((a) => a.ask) });
+      Wire.send(s, { $: "welcome", v: VERSION, seq: h.out.seq });
       h.out.kept.forEach((t) => Wire.send(s, { $: "ev", ...t }));
       h.calls.forEach((c) => Wire.send(s, { $: "call", ...c.calling }));
     } else if (s !== h.conn) {
       return;
     } else if (msg.$ === "ack") {
       Wire.ack(h.out, Number(msg.seq) || 0);
-    } else if (msg.$ === "rules") {
-      ruled(h, msg);
     } else if (msg.$ === "poke") {
       Limit.resume();
     } else if (msg.$ === "result" && typeof msg.id === "string") {
@@ -168,10 +145,6 @@ export namespace Hold {
       h.calls.delete(msg.id);
       Wire.send(s, { $: "took", id: msg.id });
       sent?.done(Wire.out(msg.out));
-    } else if (msg.$ === "repos" && typeof msg.id === "string") {
-      h.repos.get(msg.id)?.(list(msg.found).filter((p) => typeof p === "string"));
-    } else if (msg.$ === "answer") {
-      answer(h, String(msg.id), msg.ok === true, str(msg.note) ?? "");
     } else if (msg.$ === "say" && typeof msg.id === "string" && typeof msg.text === "string" && !h.says.has(msg.id) && !h.box.shut) {
       h.says.add(msg.id);
       if (h.turn !== null) {
@@ -186,13 +159,6 @@ export namespace Hold {
     } else if (msg.$ === "wake") {
       h.turn?.wake();
     }
-  }
-
-  // the rules and scratch folders a hello or a change gives, each kept as
-  // it was if not given
-  function ruled(h: Held, msg: Record<string, unknown>): void {
-    h.rules = Array.isArray(msg.rules) ? (msg.rules as Rule[]) : h.rules;
-    h.scratch = rec(msg.scratch) ? Object.fromEntries(Object.entries(msg.scratch).filter((e): e is [string, string] => typeof e[1] === "string")) : h.scratch;
   }
 
   function put(box: Box, item: Item): void {
@@ -216,88 +182,16 @@ export namespace Hold {
     };
   }
 
-  // of the folders a call deletes whole, those that are, or hold, a
-  // repository: here, or on the device named, as the server has it find
-  // them; none when it can't tell in time, or no server is linked to ask
-  function find(h: Held, device: string | null, felled: string[]): string[] | Promise<string[]> {
-    if (device === null) {
-      return Machine.repos(felled);
+  // one of Montroop's tools, sent to the server, and again after each
+  // hello till its result comes
+  function call(h: Held, kit: Spec[], calling: Calling): Promise<Out> {
+    if (!kit.some((t) => t.name === calling.tool)) {
+      return Promise.resolve({ text: "No tool " + calling.tool + ".", fail: true });
     }
-    if (h.conn === null || h.conn.destroyed) {
-      return [];
-    }
-    const id = crypto.randomUUID();
-    return new Promise((ok) => {
-      const done = (found: string[]) => {
-        clearTimeout(timer);
-        h.repos.delete(id);
-        ok(found);
-      };
-      const timer = setTimeout(() => done([]), REPOS);
-      h.repos.set(id, done);
-      Wire.send(h.conn, { $: "repos", id, device, paths: felled });
-    });
-  }
-
-  // a call parked under the rule it matched (null: none, it runs) till
-  // the owner answers it, or the driver drops it; the card shows the tool
-  // as shown
-  function gate(h: Held, rule: Rule | null, call: Call, stop: AbortSignal, shown = call.native): Promise<Gated> {
-    if (rule === null) {
-      return Promise.resolve({ ok: true, note: "" });
-    }
-    return new Promise((ok) => {
-      const ask: Ask = { id: call.id, tool: shown, input: call.input, what: rule.what };
-      const off = () => {
-        if (h.asks.delete(call.id)) {
-          h.emit({ k: "dropped", id: call.id });
-          ok({ ok: false, note: "Stopped." });
-        }
-      };
-      h.asks.set(call.id, { ask, done: (g) => (stop.removeEventListener("abort", off), ok(g)) });
-      stop.addEventListener("abort", off, { once: true });
-      h.emit({ k: "ask", ...ask });
-    });
-  }
-
-  // the owner's answer to a parked call; one it already had, or for a call
-  // no longer parked, does nothing
-  function answer(h: Held, id: string, ok: boolean, note: string): void {
-    const parked = h.asks.get(id);
-    if (parked === undefined) {
-      return;
-    }
-    h.asks.delete(id);
-    h.emit({ k: "answered", id, ok });
-    if (h.turn !== null) {
-      // a main turn's words, as the server's own gate says them (Tools.gated)
-      parked.done(ok ? { ok, note: note === "" ? "" : "The user approved this with a note: “" + note + "”" } : { ok, note: "The user denied this (" + parked.ask.what.toLowerCase() + ")" + (note === "" ? "." : ": “" + note + "”") + " Don't do it another way; if it's still needed, ask them." });
-      return;
-    }
-    const said = note === "" ? "." : ": “" + note + "”.";
-    parked.done(ok ? { ok, note: note === "" ? "" : "The user approved this with a note: “" + note + "”" } : { ok, note: "The user denied this (" + parked.ask.what.toLowerCase() + ")" + said + " Don't do it another way; if it's still needed, say so when you finish." });
-  }
-
-  // one of Montroop's tools, gated as the in-server endpoint gates them
-  // (by Montroop's name, reading the scratch folder of the device it runs
-  // on), then sent to the server, and again after each hello till its
-  // result comes; stop: a main turn's call no longer waited for drops its
-  // card
-  async function call(h: Held, kit: Kit[], c: Call, stop = NEVER): Promise<Out> {
-    const tool = kit.find((t) => t.name === c.tool);
-    if (tool === undefined) {
-      return { text: "No tool " + c.tool + ".", fail: true };
-    }
-    const said = await gate(h, await Rules.montroop(h.rules, c.tool, c.args, tool.device, h.scratch, (on, felled) => find(h, on, felled)), c, stop, c.tool);
-    if (!said.ok) {
-      return { text: said.note, fail: true };
-    }
-    const out = await new Promise<Out>((done) => {
-      const calling: Calling = { id: c.id, tool: c.tool, input: c.args };
-      h.calls.set(c.id, { calling, done });
+    return new Promise<Out>((done) => {
+      h.calls.set(calling.id, { calling, done });
       Wire.send(h.conn, { $: "call", ...calling });
     });
-    return said.note === "" ? out : { ...out, text: out.text + "\n\n(" + said.note + ")" };
   }
 
   // a main turn (Held): the server's own call, run here on what the
@@ -305,7 +199,7 @@ export namespace Hold {
   // come in steer it, each heard as it takes them; its events go to the
   // server whole, its text as it comes outside the outbox; what it changed
   // of the per-process state goes back on a fallback and at its end
-  async function turn(h: Held, t: Turn, kit: Kit[]): Promise<Ended> {
+  async function turn(h: Held, t: Turn, kit: Spec[]): Promise<Ended> {
     AskAI.share(t.shared.ai, true);
     Limit.share(t.shared.limits, true);
     const mcp = endpoint(h, kit, t.notes);
@@ -341,10 +235,9 @@ export namespace Hold {
 
   // Montroop's tools for a main turn's call, as the server's endpoint
   // answers them (Tools.answer) but with each call run through the holder
-  // (call), and a call of Claude Code's own asked about at the holder's
-  // gate (gate); notes: the first listing that asks for notes gets them,
-  // and the server counts them told
-  function endpoint(h: Held, kit: Kit[], notes: Record<string, string[]>): { url: string; stop: () => void } {
+  // (call); notes: the first listing that asks for notes gets them, and
+  // the server counts them told
+  function endpoint(h: Held, kit: Spec[], notes: Record<string, string[]>): { url: string; stop: () => void } {
     const key = crypto.randomUUID();
     let told = false;
     const said = (prefix: string): string[] => {
@@ -369,7 +262,7 @@ export namespace Hold {
         return new Response(null, { status: 202 });
       }
       const no = { error: { code: -32601, message: "no method " + String(method) } };
-      const out = await answered(h, kit, crypto.randomUUID(), String(method), rec(params) ? params : {}, url.searchParams.get("prefix") ?? "", req.signal, said).then(
+      const out = await answered(h, kit, crypto.randomUUID(), String(method), rec(params) ? params : {}, url.searchParams.get("prefix") ?? "", said).then(
         (result) => (result === null ? no : { result }),
         (err: unknown) => ({ error: { code: -32603, message: err_why(err) } }),
       );
@@ -378,7 +271,7 @@ export namespace Hold {
     return { url: "http://127.0.0.1:" + String(server.port) + "/" + key + "/", stop: () => void server.stop(true) };
   }
 
-  async function answered(h: Held, kit: Kit[], id: string, method: string, params: Record<string, unknown>, prefix: string, signal: AbortSignal, notes: (prefix: string) => string[]): Promise<object | null> {
+  async function answered(h: Held, kit: Spec[], id: string, method: string, params: Record<string, unknown>, prefix: string, notes: (prefix: string) => string[]): Promise<object | null> {
     switch (method) {
       case "initialize": {
         return { protocolVersion: params.protocolVersion ?? MCP_VERSION, capabilities: { tools: {} }, serverInfo: { name: "montroop", version: "1" } };
@@ -390,13 +283,7 @@ export namespace Hold {
       case "tools/call": {
         const name = String(params.name);
         const args = rec(params.arguments) ? params.arguments : {};
-        return Wire.content(await call(h, kit, { id, tool: name, args, native: name, input: args }, signal));
-      }
-      case "gate": {
-        const name = String(params.name);
-        const args = rec(params.arguments) ? params.arguments : {};
-        const said = await gate(h, await Rules.montroop(h.rules, name, args, null, h.scratch, (on, felled) => find(h, on, felled)), { id, tool: name, args, native: name, input: args }, signal, name);
-        return { ok: said.ok, text: said.ok && said.note !== "" ? "(" + said.note + ")" : said.note };
+        return Wire.content(await call(h, kit, { id, tool: name, input: args }));
       }
       case "ping": {
         return {};
@@ -415,7 +302,7 @@ export namespace Hold {
       fs.writeSync(log, "\n");
     }
     const first: Item[] = "job" in start ? [{ id: "", text: start.prompt, from: "", imgs: [] }] : [];
-    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), asks: new Map(), calls: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, rules: start.rules, scratch: start.scratch, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null, repos: new Map() };
+    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), calls: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null };
     h.emit = (ev) => {
       if (TAKEN.has(ev.k)) {
         Setup.taken(dir);
@@ -452,12 +339,7 @@ export namespace Hold {
       }
       const job: Job = { ...start.job, dir, tools: start.tools };
       const driver = Providers.driver(job);
-      // the provider's own tools work on this computer: its scratch folder
-      // is the one the rules read their arguments with
-      const scratch = Machine.home(SCRATCH);
-      const own = (call: Call) => Rules.checked(h.rules, call.tool, call.args, scratch, Machine.repos);
-      const parks = (call: Call) => Rules.match(h.rules, call.tool, call.args, scratch) !== null || Rules.felled(call.tool, call.args, scratch).length > 0;
-      const io: Io = { emit: h.emit, inbox: inbox(h.box), parks, gate: async (call, stop) => gate(h, await own(call), call, stop), call: (c) => call(h, start.tools, c) };
+      const io: Io = { emit: h.emit, inbox: inbox(h.box), call: (c) => call(h, start.tools, c) };
       try {
         end = typeof driver === "string" ? { ok: false, text: driver } : await driver(job, io);
       } catch (err) {

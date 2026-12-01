@@ -89,7 +89,7 @@ const LEGACY: Record<string, string[]> = {
     "Chat.last", "Chat.real", "Chat.gist", "Chat.join", "Chat.greet", "Chat.opening", "Chat.answer",
     "Chat.fail", "Chat.ask", "Chat.apply", "Chat.act", "Chat.stop_recorded", "Chat.set_state", "Chat.pick_to",
     "Chat.no_plug", "Chat.plug", "Chat.post", "Chat.mark", "Chat.eye", "Chat.import_cover", "Chat.show",
-    "Chat.blocks", "Chat.teach", "Chat.know", "Main", "Main.asked", "Main.approve", "Main.pin_sweep",
+    "Chat.blocks", "Chat.teach", "Chat.know", "Main", "Main.pin_sweep",
     "Main.pins", "Main.first", "Main.stored", "Main.own_picture", "Main.chat_of",
     "Main.keep_picks", "Main.offer", "Main.mates", "Main.team_soon", "Main.attach", "Main.leave",
     "Main.heard", "Main.made", "Main.knobs", "Main.lead_set", "Main.team", "Main.agent", "Main.manages",
@@ -100,7 +100,7 @@ const LEGACY: Record<string, string[]> = {
     "Main.socks", "Main.tools", "Main.server",
   ],
   "Tools.ts": [
-    "Tools.base", "Tools.fetch", "Tools.answer", "Tools.gated",
+    "Tools.base", "Tools.fetch", "Tools.answer",
     "Tools.listed", "Tools.call", "Tools.schedule", "Tools.device_name", "Tools.sync",
     "Tools.jobs_gone", "Tools.detach_unless_back", "Tools.forget", "Tools.same_prefix_note", "Tools.plug",
     "Tools.held", "Tools.track", "Tools.report",

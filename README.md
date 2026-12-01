@@ -51,7 +51,7 @@ Use
 - **Web UI:** open the server's address. Install it as an app from your browser to get notifications when Montroop replies.
 - **Mons:** **+** in the chat list makes another mon, with its own chat, memory and editable system prompt; its settings keep the prompt's earlier versions, to revert to.
 - **Leader:** If you want a mon that automatically knows where the other mons are at, go to the mon's settings and enable Leader Mode. A leader will see the most recent memory of each mon.
-- **Submons:** a mon's submons run on their own through restarts and updates, each in a folder of its own or a worktree of a repo, on any model you offer (a ChatGPT plan's runs on Codex, which needs `codex` on the server's PATH outside a checkout); their pages show what they do and let you approve their risky calls; they ask no one, and say in their result what they couldn't settle. The mon decides how many to start from the server's free cores and memory and what its running submons use, which it is told, and can have a repo's new worktrees set up first (`.worktreeinclude`'s files copied, then a command such as `bun install`).
+- **Submons:** a mon's submons run on their own through restarts and updates, each in a folder of its own or a worktree of a repo, on any model you offer (a ChatGPT plan's runs on Codex, which needs `codex` on the server's PATH outside a checkout); their pages show what they do; they ask no one, and say in their result what they couldn't settle. The mon decides how many to start from the server's free cores and memory and what its running submons use, which it is told, and can have a repo's new worktrees set up first (`.worktreeinclude`'s files copied, then a command such as `bun install`).
 - **Scripts:** a token made in Settings → Scripts (or with `troop token create --agent <mon>` on the server's computer) lets a script act as that mon: `troop message`, `troop notify` and `troop subagent start --context bare --wait --brief -`, with `TROOP_TOKEN` and `TROOP_URL` set. A mon's run timers (its schedule tool with `action: run`) run a command on a device with such a token of their own, and wake no one unless the script does.
 - **Conversation mode:** the mode menu left of the model picker. From then on, your and the mon's messages stay word for word in its context, for a real back-and-forth. It costs more per turn and turns itself off when the model's context window fills up.
 - `troop help` lists every command.
@@ -76,10 +76,6 @@ Not by itself: ask Montroop to add a computer-use MCP server, such as [cua-drive
 **I don't trust its unlimited tool calling. Can I sandbox Montroop?**
 
 Yes, with [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/). Run `troop device` inside the sandbox and on no other computer, pointed at your server outside it (`http://host.docker.internal:8788` if it runs on the same PC), and let the sandbox reach it: `sbx policy allow network localhost:8788`. That device's MCP servers run in the sandbox too.
-
-**I don't trust its unlimited tool calling. Can I make it ask for permission on tool calls?**
-
-For the risky ones, yes: messages, emails and posts sent as you, payments, deletes outside a project, scratch or the cache, database deletes and force pushes to a main branch wait for your Approve or Deny in the web app, with a phone notification. Settings → Ask first lists the rules; add or remove them there.
 
 **How can I reach Montroop from outside my home network?**
 

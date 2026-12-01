@@ -49,7 +49,6 @@ type Page = {
   status: string; waits: string | null; until: number | null; worktree: string;
   task: string; model: string; effort: string; meter: { tokens: number; window: number } | null;
   runs: Array<{ n: number; status: string; attempts: number; why: string; report: string }>;
-  parked: Array<{ id: string; tool: string; input: string }>;
   says: Array<{ id: string; heard: number }>; log: Told[];
 };
 
@@ -225,15 +224,6 @@ export class Troop {
     const res = await fetch(this.url + "/api/act?$=say&id=" + crypto.randomUUID() + "&sizes=&agent=" + agent, { method: "POST", headers: { cookie: this.cookie }, body: text });
     if (res.status !== 200) {
       throw new Error("tell: " + res.status + " " + await res.text());
-    }
-  }
-
-  // the calls waiting on the owner's approval, and those answered
-  cards(): Array<{ id: string; tool: string; input: string }> {
-    try {
-      return JSON.parse(fs.readFileSync(path.join(this.dir, "asks.json"), "utf8")) as Array<{ id: string; tool: string; input: string }>;
-    } catch {
-      return [];
     }
   }
 
@@ -453,7 +443,7 @@ export function signed(dir: string): string {
 export async function hold(home: string, job: Omit<Job, "dir">, prompt: string, meanwhile = (_dir: string) => Promise.resolve(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "hold-")), env: Record<string, string> = {}, more: object = {}): Promise<ReturnType<typeof Hold.told>> {
   const ends = () => Hold.told(dir).filter((x) => x.ev.k === "end").length;
   const before = ends();
-  fs.writeFileSync(path.join(dir, "start.json"), JSON.stringify({ job, prompt, rules: [], scratch: {}, tools: job.tools.map((t) => ({ device: null, ...t })), sock: path.join(dir, "hold.sock"), ...more }));
+  fs.writeFileSync(path.join(dir, "start.json"), JSON.stringify({ job, prompt, tools: job.tools, sock: path.join(dir, "hold.sock"), ...more }));
   const p = Bun.spawn(["bun", path.join(ROOT, "Cli.ts"), "hold", dir], { env: { ...process.env, TROOP_DIR: home, HOME: home, ...env }, stdio: ["ignore", "ignore", "ignore"] });
   await meanwhile(dir);
   // with no server to take what it told, it would wait a minute to exit

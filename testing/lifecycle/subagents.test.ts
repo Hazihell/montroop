@@ -1,8 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { chat, down, fake, gate, git, model, shell, Troop, repo, ROOT, said, SUB, tag, until, VIAS, waiting, write } from "../rig.ts";
+import { chat, down, fake, gate, git, model, shell, Troop, repo, ROOT, said, SUB, tag, until, waiting, write } from "../rig.ts";
 
 afterAll(down);
 
@@ -256,30 +255,6 @@ test.concurrent("one on an API key runs Montroop's loop, told to read a folder's
   expect(done.meter).toEqual({ tokens: 41500, window: 1e6 });
   expect(JSON.stringify(await fake.body(t + ": work"))).toContain("read its AGENTS.md");
 });
-
-for (const via of VIAS) {
-  test.concurrent(via + ": <scratch> in a rule is the scratch folder of the computer its own tools run on: a delete there (its worktree too) asks no one, one outside it asks", async () => {
-    const k = await Troop.on(via, { ask: [{ what: "Delete outside the scratch folder", tools: "shell", args: String.raw`\brm\b[^\n]*\s(?!<scratch>)/` }] });
-    const t = tag();
-    const elsewhere = path.join(k.dir, "scratch", "elsewhere-" + t);
-    fs.mkdirSync(elsewhere, { recursive: true });
-    fs.writeFileSync(path.join(elsewhere, "f"), "x");
-    const canary = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "outside-")), "canary.txt");
-    fs.writeFileSync(canary, "keep\n");
-    const own = path.join(k.dir, "scratch", k.agent, "sessions", "sc", "README.md");
-    await fake.next(t + ": work", { what: "tool", calls: [shell(via, "rm -f " + path.join(elsewhere, "f") + " " + own + " && echo " + t + "-gone")] });
-    await fake.next(t + "-gone", { what: "tool", calls: [shell(via, "rm -f " + canary)] });
-    const s = await k.work(via, "sc", t + ": work", repo());
-    const card = await until("the canary's card", () => k.cards().find((c) => c.input.includes(canary)));
-    expect((await k.api("POST", "/api/approve", { id: card.id, ok: false, note: "" })).status).toBe(200);
-
-    const done = await s.status("done");
-    expect(fs.existsSync(path.join(elsewhere, "f"))).toBe(false);
-    expect(fs.existsSync(own)).toBe(false);
-    expect(fs.existsSync(canary)).toBe(true);
-    expect(done.log.filter((x) => x.ev.k === "ask").map((x) => (x.ev as { input?: Record<string, unknown> }).input?.command)).toEqual(["rm -f " + canary]);
-  });
-}
 
 // what the computer is told as, with whatever numbers it has now
 const FACTS = /\d+ cores, \d+% busy; memory \d+\.\d GB available of \d+\.\d GB; /;

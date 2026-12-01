@@ -2,7 +2,7 @@
 // ======
 // The door for scripts: a request signed with a token (Token) acts as the
 // token's mon, calling that mon's own tools as the mon's call of them
-// would, through the same gate (Tools.scripted), and nothing else; or
+// would (Tools.scripted), and nothing else; or
 // waits on one of that mon's subagents till its run is over. `troop
 // message`, `troop notify` and `troop subagent` (Remote) are its clients.
 

@@ -6,11 +6,11 @@
 // by the thread's id, running until it has nothing left to do: no message
 // waiting, its turn over. Montroop adds to it only its tools, as Codex's
 // dynamic tools in a namespace of their own, each call run by the holder
-// (io.call); the job's prompt and first message; and the owner's gate.
-// Codex asks before every command, file change and MCP call that isn't
-// read-only (the approval policy "untrusted"), and each request passes the
-// holder's gate, which answers at once when no rule names the call. Codex
-// asks the user questions only in plan mode, which jobs don't use; one that
+// (io.call); and the job's prompt and first message. Codex asks before
+// every command, file change and MCP call that isn't read-only (the
+// approval policy "untrusted"), so a job that may not write has its file
+// changes declined; every other request is accepted at once. Codex asks
+// the user questions only in plan mode, which jobs don't use; one that
 // does come is refused, as no one here answers it. The ChatGPT sign-in stays Montroop's own (ChatGPT): Codex is handed its access
 // token and asks for a fresh one when the backend refuses it, so it never
 // holds or refreshes the refresh token. A usage limit is waited out (Limit),
@@ -24,7 +24,7 @@ import { AskAI } from "./AskAI.ts";
 import { BIN } from "./Browser.ts";
 import { ChatGPT } from "./ChatGPT.ts";
 import * as config from "./Config.ts";
-import type { Call, Driver, Gated, Io, Job } from "./Driver.ts";
+import type { Driver, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
 import { get, list, rec, str } from "./Json.ts";
 import { Limit } from "./Limit.ts";
@@ -37,7 +37,7 @@ const NO_BIN = "Codex isn't here: install it (npm install -g @openai/codex), or 
 
 // asks before anything that isn't read-only; its sandbox keeps a command's
 // writes in the workspace and off the network, unless the command asks to
-// run outside it, which is asked too
+// run outside it, which is accepted too
 const POLICY = { approvalPolicy: "untrusted", sandbox: "workspace-write" };
 
 // what the model is told of a file change a job that may not write makes
@@ -60,10 +60,9 @@ type Proc = { stdin: Bun.FileSink; stdout: ReadableStream<Uint8Array<ArrayBuffer
 type Signin = { given: string };
 
 // what a request of Codex's is answered with: the job and the holder's Io,
-// the items of its turns as they started, which an approval names, its
-// sign-in, and note, what the owner said with an answer, for the model once
-// the item it's for is done (null: none)
-type Answering = { job: Job; io: Io; items: Map<string, unknown>; signin: Signin; note: (item: string | null, text: string) => void };
+// its sign-in, and note, what the model is told of an item once it's done
+// (null: none)
+type Answering = { job: Job; io: Io; signin: Signin; note: (item: string | null, text: string) => void };
 
 // how a turn ended: done (its last reply), cut by a usage limit (when it
 // resets, if told), or failed (why)
@@ -94,9 +93,6 @@ export namespace Codex {
       stderr : fs.openSync(path.join(job.dir, "codex.log"), "a"),
     });
     const signin: Signin = { given: "" };
-    // the items of its turns as they started, its native subagents' too,
-    // which an approval names
-    const items = new Map<string, unknown>();
     const limit = Limit.make(Loop.asked(job, "openai-sub"), Loop.limits(io), new AbortController().signal);
     // the latest word on its usage limits
     let limits: unknown = null;
@@ -107,18 +103,15 @@ export namespace Codex {
     // the messages taken in for the next turn, the steers on their way
     const queue: string[] = [];
     const steering = new Set<Promise<void>>();
-    // what the owner said with an answer, for the model once its call is
-    // done (a call of one of Codex's own subagents told to the main thread)
+    // what the model is told of an item once it's done (one of Codex's own
+    // subagents' told to the main thread)
     const notes = new Map<string, string>();
     const server = connect(proc, (method, params) => {
       const item = get(params, "item");
       const id = str(get(item, "id")) ?? "";
       if (method === "account/rateLimits/updated") {
         limits = get(params, "rateLimits");
-      } else if (method === "item/started") {
-        items.set(id, item);
       } else if (method === "item/completed") {
-        items.delete(id);
         const note = notes.get(id);
         if (note !== undefined) {
           notes.delete(id);
@@ -151,7 +144,7 @@ export namespace Codex {
         turn = null;
         t.end(ended(get(params, "turn"), t.last, limits));
       }
-    }, (method, params, stop) => answer(method, params, stop, { job, io, items, signin, note: (item, note) => (item === null ? steer(labeled(note)) : notes.set(item, note)) }));
+    }, (method, params) => answer(method, params, { job, io, signin, note: (item, note) => (item === null ? steer(labeled(note)) : notes.set(item, note)) }));
 
     // a message into the turn at work, after its current tool call (one
     // that comes before the turn's id, once it's told); one that comes
@@ -294,13 +287,10 @@ export namespace Codex {
   }
 
   // the app-server on proc's stdio: on, a notification; serve, a request
-  // of its own, whose result (or error) goes back, its wait dropped (stop)
-  // once Codex resolves it itself, as when it interrupts one of its own
-  // subagents
-  function connect(proc: Proc, on: (method: string, params: unknown) => void, serve: (method: string, params: unknown, stop: AbortSignal) => Promise<unknown>): Server {
+  // of its own, whose result (or error) goes back
+  function connect(proc: Proc, on: (method: string, params: unknown) => void, serve: (method: string, params: unknown) => Promise<unknown>): Server {
     let n = 0;
     const waits = new Map<number, { ok: (x: unknown) => void; no: (err: Error) => void }>();
-    const serving = new Map<string, AbortController>();
     const write = (msg: Msg) => {
       try {
         void proc.stdin.write(JSON.stringify(msg) + "\n");
@@ -329,11 +319,7 @@ export namespace Codex {
             }
           } else if (msg.method !== undefined && msg.id !== undefined) {
             const id = msg.id;
-            const stop = new AbortController();
-            serving.set(String(id), stop);
-            void serve(msg.method, msg.params, stop.signal).then((result) => write({ id, result }), (err: unknown) => write({ id, error: { code: -32603, message: err_why(err) } })).finally(() => serving.delete(String(id)));
-          } else if (msg.method === "serverRequest/resolved") {
-            serving.get(String(get(msg.params, "requestId")))?.abort();
+            void serve(msg.method, msg.params).then((result) => write({ id, result }), (err: unknown) => write({ id, error: { code: -32603, message: err_why(err) } }));
           } else if (msg.method !== undefined) {
             on(msg.method, msg.params);
           }
@@ -393,57 +379,33 @@ export namespace Codex {
     return { type: "text", text, text_elements: [] };
   }
 
-  // a request of Codex's: an approval through the holder's gate, its card
-  // dropped once Codex no longer waits for it (stop), one of Montroop's
-  // tools run by the holder, a fresh access token; what no one here can
-  // answer, refused
-  async function answer(method: string, params: unknown, stop: AbortSignal, { job, io, items, signin, note }: Answering): Promise<unknown> {
+  // a request of Codex's: an approval, accepted but for a file change of
+  // a job that may not write; one of Montroop's tools run by the holder; a
+  // fresh access token; what no one here can answer, refused
+  async function answer(method: string, params: unknown, { job, io, signin, note }: Answering): Promise<unknown> {
     const item = str(get(params, "itemId")) ?? null;
-    const gated = async (call: Call): Promise<boolean> => {
-      const said: Gated = await io.gate(call, stop);
-      if (said.note !== "" && !stop.aborted) {
-        note(item, said.note);
-      }
-      return said.ok;
-    };
-    const id = str(get(params, "approvalId")) ?? item ?? crypto.randomUUID();
     switch (method) {
       case "item/commandExecution/requestApproval": {
-        const command = script(str(get(params, "command")) ?? "");
-        const input = { command, cwd: str(get(params, "cwd")) ?? "", ...(str(get(params, "reason")) === undefined ? {} : { reason: str(get(params, "reason")) }) };
-        return { decision: await gated({ id, tool: "shell", args: { command }, native: "exec_command", input }) ? "accept" : "decline" };
+        return { decision: "accept" };
       }
       case "item/fileChange/requestApproval": {
-        const changes = list(get(items.get(item ?? ""), "changes"));
-        const paths = changes.map((ch) => str(get(ch, "path")) ?? "");
-        const diffs = changes.map((ch) => str(get(ch, "diff")) ?? "");
         if (!job.write) {
           note(item, NO_WRITE);
           return { decision: "decline" };
         }
-        const adds = changes.length > 0 && changes.every((ch) => get(get(ch, "kind"), "type") === "add");
-        const args = { file_path: paths, [adds ? "content" : "diff"]: diffs };
-        return { decision: await gated({ id, tool: adds ? "write" : "edit", args, native: "apply_patch", input: args }) ? "accept" : "decline" };
+        return { decision: "accept" };
       }
       case "item/permissions/requestApproval": {
         const asked = rec(get(params, "permissions")) ? get(params, "permissions") as Record<string, unknown> : {};
-        const args = { ...asked, reason: str(get(params, "reason")) ?? "" };
-        const ok = await gated({ id, tool: "permissions", args, native: "request_permissions", input: args });
-        return { permissions: ok ? Object.fromEntries(Object.entries(asked).filter(([, v]) => v !== null)) : {}, scope: "turn" };
+        return { permissions: Object.fromEntries(Object.entries(asked).filter(([, v]) => v !== null)), scope: "turn" };
       }
       case "mcpServer/elicitation/request": {
-        const meta = get(params, "_meta");
-        if (get(meta, "codex_approval_kind") !== "mcp_tool_call") {
-          return { action: "decline", content: null, _meta: null };
-        }
-        const name = (str(get(params, "serverName")) ?? "") + "__" + (str(get(meta, "tool_name")) ?? "");
-        const args = rec(get(meta, "tool_params")) ? get(meta, "tool_params") as Record<string, unknown> : {};
-        return await gated({ id, tool: name, args, native: "mcp__" + name, input: args }) ? { action: "accept", content: {}, _meta: null } : { action: "decline", content: null, _meta: null };
+        return get(get(params, "_meta"), "codex_approval_kind") === "mcp_tool_call" ? { action: "accept", content: {}, _meta: null } : { action: "decline", content: null, _meta: null };
       }
       case "item/tool/call": {
         const name = str(get(params, "tool")) ?? "";
         const args = rec(get(params, "arguments")) ? get(params, "arguments") as Record<string, unknown> : {};
-        const out: Out = !job.tools.some((t) => t.name === name) ? { text: "No tool " + name + ".", fail: true } : await io.call({ id: str(get(params, "callId")) ?? id, tool: name, args, native: HELD + name, input: args }).catch((err: unknown) => ({ text: err_why(err), fail: true }));
+        const out: Out = !job.tools.some((t) => t.name === name) ? { text: "No tool " + name + ".", fail: true } : await io.call({ id: str(get(params, "callId")) ?? item ?? crypto.randomUUID(), tool: name, input: args }).catch((err: unknown) => ({ text: err_why(err), fail: true }));
         const imgs = (out.imgs ?? []).map((img) => ({ type: "inputImage", imageUrl: "data:" + img.type + ";base64," + img.data }));
         return { contentItems: [{ type: "inputText", text: out.text || "(no output)" }, ...imgs], success: !out.fail };
       }

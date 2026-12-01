@@ -2,12 +2,10 @@ import * as fs from "node:fs";
 import type { Block } from "./AskAI.ts";
 import type { Out } from "./Agent.ts";
 import * as config from "./Config.ts";
-import { Gate, type Asked } from "./Gate.ts";
 import { Owner } from "./Owner.ts";
 import { Push } from "./Push.ts";
-import { Rules } from "./Rules.ts";
 import { Limit } from "./Limit.ts";
-import { INT, Machine, STR, TOOLS, spec, type Bg, type Job, type Skill, type Spec } from "./Machine.ts";
+import { INT, STR, TOOLS, spec, type Bg, type Job, type Skill, type Spec } from "./Machine.ts";
 import { Mcp, NAME_MOST, type Held, type Servers } from "./Mcp.ts";
 import { Memory } from "./Memory.ts";
 import { Search } from "./Search.ts";
@@ -20,11 +18,11 @@ import { Room } from "./Room.ts";
 import { Team } from "./Team.ts";
 import * as Timer from "./Timer.ts";
 import * as Pins from "./Pins.ts";
-import { PING, SCRIPT, type BgJob } from "./View.ts";
+import { PING, type BgJob } from "./View.ts";
 import { err_why } from "./Err.ts";
 import { get, list as items, rec, text_of } from "./Json.ts";
 import { wake_relayed, wake_text } from "./Wake.ts";
-import { HELD, Wire, type Kit, type Scratch } from "./Wire.ts";
+import { HELD, Wire } from "./Wire.ts";
 
 type Device = {
   who    : string;
@@ -77,7 +75,6 @@ type Hub = {
   note   : (text: string) => void;
   change : () => void;
   off    : () => string[];
-  asked  : (a: Asked) => void;
 };
 
 export type Tools = {
@@ -91,7 +88,6 @@ export type Tools = {
   hub     : Hub;
   // the tools last left out of an agent's list for their names' length
   short   : Map<string, string>;
-  gate    : Gate;
   kept    : Map<string, Kept>;
   // when the server started
   since   : number;
@@ -110,9 +106,6 @@ const SESSION = "mcp-session-id";
 
 
 const LOOK = 3000;
-
-// how long a device is given to tell which folders hold a repository
-const REPOS = 5000;
 
 // the most a notification says
 const NOTIFY = 1000;
@@ -158,7 +151,7 @@ const boss = (): Spec[] => [
   spec("resume", "Wake every call on this server waiting for an AI service's usage limit (other turns, summaries), when the user says a limit was reset early. Each asks again once; one still limited waits again.", {}, []),
 ];
 // the subagent tool
-const SUBAGENT = (): Spec => spec("subagent", "Subagents: workers of your own, each on one task, that run on their own for as long as it takes, through server restarts, each in its own folder on this server's computer (with a repo, its own worktree), with that computer's tools of its provider (files, shell, web) and Montroop's device tools. start: tasks, started at once in one call, their names returned at once; none starts while this computer is nearly out of memory. How many is your judgment: estimate what each needs from the project and the work (builds, installs, browsers and test suites take cores and gigabytes each; reading, searching and reviewing take little), leave room for other agents and the user's own work, mind the usage limits (many at once reach them sooner), and start fewer when unsure: more can start as these finish. Each turn, start and list tell this computer's free cores and memory and what the running ones use; list and read tell what each uses now and the most it used in its run (after a while, and kept once it ends), so you learn what a kind of task costs. It asks no one, and never waits on you while it runs: what it can't settle comes in its result. You get one message \"[Subagent name] done|failed|stopped|waiting: …\" when its run ends (done: with its last reply, its result) or it waits on the user's approval of a call (only the user can give it, in the app) or on a usage limit; that message starts your turn, so don't wait for it, read it to check, or schedule a check. send: a message (text) to it, by name: mode steer (default: into its work now) or queue (for its next run, once this one ends); to one done or stopped it starts a new run where it left off; request: an id of yours for this message, the same on a retry, so it's sent once. read: its state, what it waits on, what it uses, its result and its latest lines; after (a line's number) and n for its log from there. stop: stop it at once (why: for its record; its folder stays). list: your subagents, with what each uses, and this computer's free cores and memory. archive: remove its folder, worktree and branch once its work is merged or not wanted (force: even with commits or changes found nowhere else). " + SETUP, {
+const SUBAGENT = (): Spec => spec("subagent", "Subagents: workers of your own, each on one task, that run on their own for as long as it takes, through server restarts, each in its own folder on this server's computer (with a repo, its own worktree), with that computer's tools of its provider (files, shell, web) and Montroop's device tools. start: tasks, started at once in one call, their names returned at once; none starts while this computer is nearly out of memory. How many is your judgment: estimate what each needs from the project and the work (builds, installs, browsers and test suites take cores and gigabytes each; reading, searching and reviewing take little), leave room for other agents and the user's own work, mind the usage limits (many at once reach them sooner), and start fewer when unsure: more can start as these finish. Each turn, start and list tell this computer's free cores and memory and what the running ones use; list and read tell what each uses now and the most it used in its run (after a while, and kept once it ends), so you learn what a kind of task costs. It asks no one, and never waits on you while it runs: what it can't settle comes in its result. You get one message \"[Subagent name] done|failed|stopped|waiting: …\" when its run ends (done: with its last reply, its result) or it waits on a usage limit; that message starts your turn, so don't wait for it, read it to check, or schedule a check. send: a message (text) to it, by name: mode steer (default: into its work now) or queue (for its next run, once this one ends); to one done or stopped it starts a new run where it left off; request: an id of yours for this message, the same on a retry, so it's sent once. read: its state, what it waits on, what it uses, its result and its latest lines; after (a line's number) and n for its log from there. stop: stop it at once (why: for its record; its folder stays). list: your subagents, with what each uses, and this computer's free cores and memory. archive: remove its folder, worktree and branch once its work is merged or not wanted (force: even with commits or changes found nowhere else). " + SETUP, {
   action  : { type: "string", enum: ["start", "send", "read", "stop", "list", "archive", "setup"] },
   tasks   : { type: "array", items: { type: "object", properties: {
     task   : { type: "string", description: "Its whole brief: it knows only this, what the other options give it, and the pins." },
@@ -241,8 +234,7 @@ export namespace Tools {
     const url = Tools.base() + key + "/";
     const run = (device: string, job: Job, signal: AbortSignal) => Tools.job(tools, device, job, signal, crypto.randomUUID());
     const mcp = Mcp.servers((text) => hub.note(text), run, (device) => live(tools.devices.get(device)), () => hub.off());
-    const gate = Gate.open(config.DIR + "/asks.json", () => hub.change());
-    const tools: Tools = { devices: new Map(), seats: new Map(), mcp, held: new Map(), left: false, key, url, hub, short: new Map(), gate, kept: new Map(), since: Date.now() };
+    const tools: Tools = { devices: new Map(), seats: new Map(), mcp, held: new Map(), left: false, key, url, hub, short: new Map(), kept: new Map(), since: Date.now() };
     CHATS.set(key, tools);
     return tools;
   }
@@ -299,25 +291,6 @@ export namespace Tools {
         }
       }
     }));
-  }
-
-  // of the folders a call deletes whole on a device, those that are, or
-  // hold, a repository, as the device finds them (Machine.repos); none when
-  // it can't tell in time
-  export async function repos(tools: Tools, device: string, felled: string[]): Promise<string[]> {
-    const run = start_job(tools, device, { name: "repos", input: { paths: felled }, cwd: "main" }, crypto.randomUUID());
-    if (typeof run === "string") {
-      return [];
-    }
-    const timer = setTimeout(() => run.end({ text: "Late.", fail: true }), REPOS);
-    const out = await run.out;
-    clearTimeout(timer);
-    try {
-      const found: unknown = out.fail ? [] : JSON.parse(out.text);
-      return items(found).filter((p): p is string => typeof p === "string" && felled.includes(p));
-    } catch {
-      return [];
-    }
   }
 
   export function at_work(tools: Tools, who: string): Block {
@@ -394,58 +367,11 @@ export namespace Tools {
         Mcp.used(tools.mcp);
         const no: Out = { text: "No tool " + name + ".", fail: true };
         const run = () => (has ? Tools.call(tools, who, name, args, signal, id) : mcp !== null ? Mcp.call(tools.mcp, mcp, name, args, signal) : Promise.resolve(no));
-        const out = has || mcp !== null ? await Tools.gated(tools, who, name, args, mcp?.conf.device ?? null, signal, run) : no;
-        return Wire.content(out);
-      }
-      // a call the caller's harness runs itself (ClaudeSub): may it run
-      case "gate": {
-        const name = String(params.name);
-        const out = await Tools.gated(tools, who, name, rec(params.arguments) ? params.arguments : {}, null, signal, () => Promise.resolve({ text: "", fail: false }));
-        return { ok: !out.fail, text: out.text.trim() };
+        return Wire.content(has || mcp !== null ? await run() : no);
       }
       case "ping": {
         return {};
       }
-    }
-    return null;
-  }
-
-  // a call a rule names runs once the owner approves it; by: a script's
-  // call as who's, its card saying so
-  export async function gated(tools: Tools, who: string, name: string, args: Record<string, unknown>, device: string | null, signal: AbortSignal, run: () => Promise<Out>, by: By = ""): Promise<Out> {
-    const rule = await Rules.montroop(Gate.rules({ agent: who, script: by }), name, args, device, Tools.scratch(tools), (on, felled) => (on === null ? Machine.repos(felled) : Tools.repos(tools, on, felled)));
-    if (rule === null) {
-      return await run();
-    }
-    if (!tools.seats.has(who)) {
-      return { text: "No agent " + who + ".", fail: true };
-    }
-    const said = await Gate.wait(tools.gate, who, by === "" ? "" : SCRIPT + by, name, args, rule.what, signal, (a) => tools.hub.asked(a));
-    if (said === null) {
-      return { text: "Stopped.", fail: true };
-    }
-    const note = said.note === "" ? "" : ": “" + said.note + "”";
-    if (!said.ok) {
-      return { text: "The user denied this (" + rule.what.toLowerCase() + ")" + (note || ".") + " Don't do it another way; if it's still needed, ask them.", fail: true };
-    }
-    const ran = await run();
-    return note === "" ? ran : { ...ran, text: ran.text + "\n\n(The user approved this with a note" + note + ")" };
-  }
-
-  // the owner's answer to a call that asked, from a browser: a note in the
-  // asking agent's chat, and, with no call waiting, a message to it (not
-  // for a subagent's call: its holder keeps it)
-  export function decide(tools: Tools, id: string, ok: boolean, note: string): string | null {
-    const said = Gate.decide(tools.gate, id, { ok, note });
-    if (said === null) {
-      return "This was already answered, or its call was stopped.";
-    }
-    const { agent, who, tool, what } = said.held;
-    const text = (ok ? "Approved" : "Denied") + " by the user: " + what.toLowerCase() + " (" + Gate.line(said.held) + ")." + (note === "" ? "" : " Note: “" + note + "”");
-    const seat = tools.seats.get(agent);
-    seat?.note(text);
-    if (!said.waited && who === "") {
-      seat?.report(wake_text("approval", id, text + (ok ? " No call was waiting for it (the server restarted): call " + tool + " again with the same arguments to do it." : " Don't do it another way.")));
     }
     return null;
   }
@@ -512,13 +438,13 @@ export namespace Tools {
   }
 
   // a script's call of one of its agent's tools, as the agent's own call
-  // of it: the same gate, the same tool
+  // of it
   export async function scripted(tools: Tools, who: string, by: string, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<Out> {
     if (!SCRIPTED.includes(name)) {
       return { text: "No tool " + name + " for a script: " + SCRIPTED.join(", ") + ".", fail: true };
     }
     const id = crypto.randomUUID();
-    return await Tools.gated(tools, who, name, args, null, signal, () => Tools.call(tools, who, name, args, signal, id, by), by);
+    return await Tools.call(tools, who, name, args, signal, id, by);
   }
 
   export async function call(tools: Tools, who: string, name: string, args: Record<string, unknown>, signal: AbortSignal, id: string, by: By = ""): Promise<Out> {
@@ -564,9 +490,7 @@ export namespace Tools {
         if (run !== undefined && !tools.devices.has(run.device)) {
           return { text: "No device " + run.device + " is known: one of " + ([...tools.devices.keys()].join(", ") || "none") + ".", fail: true };
         }
-        // a run timer's command waits on the owner now, once, as a shell
-        // call of it on its device would
-        return run === undefined ? Tools.schedule(seat, timer) : await Tools.gated(tools, who, "shell", { device: run.device, command: run.command }, run.device, signal, () => Promise.resolve(Tools.schedule(seat, timer)), by);
+        return Tools.schedule(seat, timer);
       }
       case "pin": {
         return Pins.tool(args, who);
@@ -618,36 +542,27 @@ export namespace Tools {
 
   // Montroop's tools a subagent of who's is offered, as its options say:
   // the memory tools on who's memory, the devices' tools, the skill tool,
-  // and the devices' MCP tools as last listed, each with the device it
-  // runs on (write false: none that edits a file)
-  export function kit(tools: Tools, who: string, as: { memory: boolean; mcp: boolean; write: boolean; devices: boolean; skills: boolean }): Kit[] {
+  // and the devices' MCP tools as last listed (write false: none that
+  // edits a file)
+  export function kit(tools: Tools, who: string, as: { memory: boolean; mcp: boolean; write: boolean; devices: boolean; skills: boolean }): Spec[] {
     const servers = !as.mcp ? [] : [...Tools.held(tools, who).values()].sort((a, b) => Mcp.by_name(a.conf.name, b.conf.name));
-    const mcp = servers.flatMap((s) => (Mcp.kept(s) ?? []).map((t) => ({ ...t, device: s.conf.device })));
+    const mcp = servers.flatMap((s) => Mcp.kept(s) ?? []);
     const own = Tools.list(true).filter((t) => (as.memory || !OWN.includes(t)) && (as.devices || !KIT.includes(t)) && (as.skills || t !== SKILL) && (as.write || !EDITS.includes(t.name)));
-    return [...own.map((t) => ({ ...t, device: null })), ...mcp.filter((t) => t.name.length <= NAME_MOST - HELD.length)];
+    return [...own, ...mcp.filter((t) => t.name.length <= NAME_MOST - HELD.length)];
   }
 
   // Montroop's tools a main turn of who's is offered in a holder (Held),
-  // each with the device it runs on, as the endpoint lists them (answer):
+  // as the endpoint lists them (answer):
   // its own, then the devices' MCP tools (all of them: the holder leaves out
   // those too long for its caller's prefix); for each prefix a caller may
   // put before their names (none, or Claude Code's), the notes its listing
   // gives and what counts those told once the holder gave them
-  export async function turn_kit(tools: Tools, who: string): Promise<{ kit: Kit[]; notes: Record<string, { notes: string[]; count: () => void }> }> {
-    const held = Tools.held(tools, who);
+  export async function turn_kit(tools: Tools, who: string): Promise<{ kit: Spec[]; notes: Record<string, { notes: string[]; count: () => void }> }> {
     const [api, code] = await Promise.all(["", HELD].map((prefix) => listing(tools, who, prefix, true)));
-    return { kit: [...Tools.listed(tools, who).map((t) => ({ ...t, device: null })), ...api.all.map((t) => ({ ...t, device: Mcp.find(held, t.name)?.conf.device ?? null }))], notes: { "": api, [HELD]: code } };
+    return { kit: [...Tools.listed(tools, who), ...api.all], notes: { "": api, [HELD]: code } };
   }
 
-  // each open device's scratch folder
-  export function scratch(tools: Tools): Scratch {
-    return Object.fromEntries(Tools.opened(tools).flatMap(([name, d]) => {
-      const at = [...d.terms.values()][0]?.scratch;
-      return typeof at === "string" ? [[name, at]] : [];
-    }));
-  }
-
-  // a subagent's call (who: its agent), gated in its holder already:
+  // a subagent's call (who: its agent):
   // one of the tools kit offers; main: a main turn's (Held), one of all its
   // agent's tools. again: a server before this one started it: a device's
   // job is found again by its id (id: the call's), the tools that only read

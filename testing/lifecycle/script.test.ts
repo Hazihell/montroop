@@ -282,18 +282,6 @@ test.concurrent("troop token makes a token on the server's computer, shown once,
   expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(401);
 });
 
-test.concurrent("a script's call an ask rule names waits for the owner's approval, its card naming the script, and runs once approved", async () => {
-  const k = await Troop.up({ ask: [{ what: "Notify the user", tools: "notify", args: "" }] });
-  const t = tag();
-  const { secret } = await token(k, "pager");
-  const sent = door(k, secret, "POST", "/api/script/notify", { text: "page-" + t });
-  const card = await until("its card", () => k.cards().find((c) => c.input.includes("page-" + t)) as { id: string; who?: string; tool: string } | undefined);
-  expect([card.tool, card.who]).toEqual(["notify", "Script pager"]);
-
-  expect((await k.api("POST", "/api/approve", { id: card.id, ok: true, note: "" })).status).toBe(200);
-  expect(await sent).toEqual({ status: 200, json: { text: "Sent to the user's notifications." } });
-});
-
 test.concurrent("a run timer's run while its last still runs is skipped", async () => {
   const k = await Troop.up();
   const t = tag();
@@ -328,20 +316,6 @@ test.concurrent("a run's token is revoked once its device, restarted with the se
 
   await until("its token revoked", async () => (await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status === 401, 25000);
   fs.writeFileSync(dir + "/go", "");
-});
-
-test.concurrent("a run timer's command an ask rule names waits for the owner as the mon schedules it, and isn't scheduled when denied", async () => {
-  const k = await Troop.up({ ask: [{ what: "Run a risky command", tools: "shell", args: "risky-" }] });
-  const t = tag();
-  await k.device("box");
-  await fake.next(t + ": schedule", { what: "tool", calls: [["schedule", { action: "run", cron: "* * * * *", zone: "UTC", device: "box", command: "touch risky-" + t }]] });
-  await k.tell(t + ": schedule");
-  const card = await until("its card", () => k.cards().find((c) => c.input.includes("risky-" + t)));
-  expect(card.tool).toBe("shell");
-
-  expect((await k.api("POST", "/api/approve", { id: card.id, ok: false, note: "" })).status).toBe(200);
-  await until("the mon told", async () => (await fake.seen("The user denied this (run a risky command).")).some((x) => x.model !== ""));
-  expect(timers(k)).toEqual([]);
 });
 
 test.concurrent("a once run timer's one run that fails tells its mon at once", async () => {

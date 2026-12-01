@@ -3,19 +3,18 @@
 // The server's side of subagents (Subagents), each a session: each run is
 // a holder's (Holders), running its provider's driver as its job file says,
 // in its worktree or a folder of its own; what it tells goes into the
-// session's record (Session); each call it parks shows as the owner's Ask
-// card (Gate), whose answer goes back to it; each call of Montroop's tools
-// it sends runs here once (Tools), its result kept till the holder took
-// it. On boot the holders still running are adopted, and the sessions
-// whose holder is gone marked as failed, to resume; a holder of one that
-// died is tried again by the server itself, and siblings started together
-// launch once the first has begun to answer. When a run ends, or waits on
-// the owner, the agent gets one message that starts its turn ("[Subagent
-// name] done: …"), kept in the record till it's in the agent's chat, so a
-// restart neither loses nor repeats it (one that reports to no one tells
-// nothing). An ephemeral one is
-// archived once its run is over and its holder gone, its provider's
-// transcript removed with its folder.
+// session's record (Session); each call of Montroop's tools it sends
+// runs here once (Tools), its result kept till the holder took it. On
+// boot the holders still running are adopted, and the sessions whose
+// holder is gone marked as failed, to resume; a holder of one that died
+// is tried again by the server itself, and siblings started together
+// launch once the first has begun to answer. When a run ends, or waits
+// out a usage limit, the agent gets one message that starts its turn
+// ("[Subagent name] done: …"), kept in the record till it's in the
+// agent's chat, so a restart neither loses nor repeats it (one that
+// reports to no one tells nothing). An ephemeral one is archived once
+// its run is over and its holder gone, its provider's transcript removed
+// with its folder.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -24,7 +23,6 @@ import type { Vendor } from "./AskAI.ts";
 import { Browser, MEDIA } from "./Browser.ts";
 import { call_gist, call_parse } from "./Call.ts";
 import * as config from "./Config.ts";
-import { Gate, type Asked, type Runner } from "./Gate.ts";
 import { Hold } from "./Hold.ts";
 import { Holders, type Holder } from "./Holders.ts";
 import { err_why } from "./Err.ts";
@@ -35,11 +33,11 @@ import { Setup } from "./Setup.ts";
 import { LABELS, Pick } from "./Pick.ts";
 import { Providers } from "./Providers.ts";
 import type { Job } from "./Driver.ts";
-import { LIVE, Session, type Effect, type Mode, type Parked, type Run } from "./Session.ts";
+import type { Spec } from "./Machine.ts";
+import { Session, type Effect, type Mode, type Run } from "./Session.ts";
 import type { Wake } from "./Wake.ts";
 import { Team } from "./Team.ts";
 import { Tools } from "./Tools.ts";
-import type { Kit } from "./Wire.ts";
 import { clock, PICTURE, VIDEO, type SessionPage, type SessionRow, type Waits } from "./View.ts";
 import { Wire, type Ev, type Told } from "./Wire.ts";
 import { Worktree } from "./Worktree.ts";
@@ -90,10 +88,10 @@ const RETRIES_IN = 5 * 60e3;
 const LEAD = 60e3;
 
 // what a run tells once its model has begun to answer
-const ANSWERED = new Set<Ev["k"]>(["text", "tool", "turn", "ask", "limit", "end"]);
+const ANSWERED = new Set<Ev["k"]>(["text", "tool", "turn", "limit", "end"]);
 
 // what a run tells once a usage limit's wait is over
-const GOES_ON = new Set<Ev["k"]>(["began", "text", "tool", "result", "ask", "turn", "compacted", "end"]);
+const GOES_ON = new Set<Ev["k"]>(["began", "text", "tool", "result", "turn", "compacted", "end"]);
 
 // a stop doesn't wait for the unit to end, which takes up to its
 // TimeoutStopSec; nothing new starts in the worktree till it has
@@ -111,8 +109,6 @@ const SENT: Record<Sent, string> = {
 // download
 const FILE = /^[\w][\w.-]{0,200}$/;
 
-// each session's cards its holder's parked calls wait on, by call
-const CARDS = new Map<string, Map<string, AbortController>>();
 // what each session's log told lately, once known, as far as seq: its
 // latest line; the reset of the usage limit it waits on (null: none; a
 // new holder waits on none till it says so); the tokens of its latest
@@ -133,10 +129,9 @@ const REAPING = new Set<string>();
 // the siblings started with a subagent, launched once it has begun to
 // answer
 const FOLLOW = new Map<string, string[]>();
-// the server's: its tools, with the owner's cards; wake, a message into an
-// agent's chat once (id: its act), false if it didn't take it; change, a
-// session's row changed
-const HOOKS = { tools: null as Tools | null, asked: (_: Asked) => {}, wake: (_: Wake) => Promise.resolve(false), change: () => {} };
+// the server's: its tools; wake, a message into an agent's chat once (id:
+// its act), false if it didn't take it; change, a session's row changed
+const HOOKS = { tools: null as Tools | null, wake: (_: Wake) => Promise.resolve(false), change: () => {} };
 
 export namespace Sessions {
 
@@ -144,22 +139,13 @@ export namespace Sessions {
     return { id: s.id, dir: s.dir, unit: s.unit, sock: s.sock };
   }
 
-  function cards(id: string): Map<string, AbortController> {
-    const c = CARDS.get(id) ?? new Map<string, AbortController>();
-    CARDS.set(id, c);
-    return c;
-  }
-
   // at the server's start, before it takes requests, once the agents'
   // chats are open: the wake messages not yet in a chat are sent again;
-  // the cards of calls still parked wait again, so an answer given at once
-  // finds them, and those of a holder gone are taken down; the devices'
-  // jobs of calls a server before this one ran are kept for their devices;
-  // a stopped session's holder still running (its server killed midway) is
-  // stopped
-  export function boot(tools: Tools, asked: (a: Asked) => void, wake: (w: Wake) => Promise<boolean>, change: () => void): void {
+  // the devices' jobs of calls a server before this one ran are kept for
+  // their devices; a stopped session's holder still running (its server
+  // killed midway) is stopped
+  export function boot(tools: Tools, wake: (w: Wake) => Promise<boolean>, change: () => void): void {
     HOOKS.tools = tools;
-    HOOKS.asked = asked;
     HOOKS.wake = wake;
     HOOKS.change = change;
     Room.sample();
@@ -171,33 +157,26 @@ export namespace Sessions {
           release(id);
         }
       };
-    }, welcome, gone, call, took: (_, c) => Session.took(c), scratch: () => Tools.scratch(tools), rules: (id) => Gate.rules(runner(Session.get(id))), repos: (device, paths) => Tools.repos(tools, device, paths), mine: (id) => Session.get(id) !== null });
+    }, welcome, gone, call, took: (_, c) => Session.took(c), mine: (id) => Session.get(id) !== null });
     Session.unsent().forEach(deliver);
     for (const s of Session.list(null)) {
-      if (LIVE.includes(s.status)) {
-        Session.parked(s.id).forEach((p) => arm(s, p));
+      if (s.status === "running") {
         Session.calls(s.id).filter((c) => c.out === null).forEach((c) => Tools.adopt(tools, s.agent, c.tool, args_of(c.input), c.id));
         Holders.adopt(s.id);
       } else if (s.status === "stopped" && Holders.alive(holder(s))) {
         Holders.stop(holder(s));
       }
-      if (!LIVE.includes(s.status)) {
+      if (s.status !== "running") {
         tidy(s.id, true);
         reap(s.id);
       }
     }
   }
 
-  // who a subagent's calls run for: its agent, and the script that
-  // started it
-  function runner(s: Session | null): Runner {
-    return { agent: s?.agent ?? "", script: s?.script ?? "" };
-  }
-
   // a live session's holder, to link to
   function held(id: string): { holder: Holder; ack: number } | null {
     const s = Session.get(id);
-    return s === null || !LIVE.includes(s.status) ? null : { holder: holder(s), ack: s.ack };
+    return s === null || s.status !== "running" ? null : { holder: holder(s), ack: s.ack };
   }
 
   // a run's holder started on its first message, resuming the session's
@@ -239,13 +218,12 @@ export namespace Sessions {
       }
       Setup.arm(s.agent, s.repo, s.worktree, s.dir);
     }
-    const t = HOOKS.tools;
     const job = { ...sub.job, context: { ...sub.job.context, resume: s.sdk }, tools: [] };
-    return Holders.launch(h, "Montroop subagent " + s.name, { job, prompt, rules: Gate.rules(runner(s)), scratch: t === null ? {} : Tools.scratch(t), tools: kit_of(s, sub) });
+    return Holders.launch(h, "Montroop subagent " + s.name, { job, prompt, tools: kit_of(s, sub) });
   }
 
   // Montroop's tools a subagent is offered, as its job says
-  function kit_of(s: Session, sub: Sub): Kit[] {
+  function kit_of(s: Session, sub: Sub): Spec[] {
     return HOOKS.tools === null ? [] : Tools.kit(HOOKS.tools, s.agent, { memory: s.memory === 1, mcp: sub.mcp, write: s.write === 1, devices: sub.devices !== false, skills: sub.skills !== false });
   }
 
@@ -298,14 +276,14 @@ export namespace Sessions {
   }
 
   // the holder is gone, its log taken in: a run it left unfinished
-  // failed, to resume, or a subagent's at work (waiting on no one) tried
-  // again; a run the record started whose holder never launched (the
-  // server stopped first) launches
+  // failed, to resume, or a subagent's at work tried again; a run the
+  // record started whose holder never launched (the server stopped first)
+  // launches
   function gone(id: string, was: Holder): void {
     const now = Session.get(id);
     const run = Session.run(id);
-    if (now !== null && run !== null && LIVE.includes(now.status)) {
-      const again = now.unit === was.unit && now.unit !== "" && now.status === "running" && retry(id) ? Session.retry(id) : null;
+    if (now !== null && run !== null && now.status === "running") {
+      const again = now.unit === was.unit && now.unit !== "" && retry(id) ? Session.retry(id) : null;
       const s = again === null ? null : Session.get(id);
       if (now.unit === "") {
         next_run(id);
@@ -321,12 +299,9 @@ export namespace Sessions {
     HOOKS.change();
   }
 
-  // a link's first message: the record catches up with what the holder
-  // still has parked, and the holder with the answers and messages it
+  // a link's first message: the holder catches up with the messages it
   // hasn't taken in
-  function welcome(id: string, asks: string[]): void {
-    after(id, Session.welcome(id, asks));
-    Session.parked(id).filter((p) => p.ok !== null).forEach((p) => Holders.send(id, { $: "answer", id: p.id, ok: p.ok === 1, note: p.note }));
+  function welcome(id: string): void {
     Session.unheard(id).filter((say) => say.mode !== "queue").forEach((say) => Holders.send(id, { $: "say", id: say.id, text: say.text }));
   }
 
@@ -381,18 +356,11 @@ export namespace Sessions {
 
   // what a change to the record leaves to do, done once it's in
   function after(id: string, fx: Effect[]): void {
-    const waits = CARDS.get(id);
     for (const f of fx) {
       if (f.do === "wake") {
         deliver(f.wake);
-      } else if (f.do === "card") {
-        const s = Session.get(id);
-        if (s !== null) {
-          arm(s, f.parked);
-        }
-      } else if (f.do === "uncard") {
-        (f.ask === null ? [...(waits?.values() ?? [])] : [waits?.get(f.ask)]).forEach((w) => w?.abort());
-        (f.ask === null ? [...CALLS.values()].filter((c) => c.session === id) : []).forEach((c) => c.stop.abort());
+      } else if (f.do === "over") {
+        [...CALLS.values()].filter((c) => c.session === id).forEach((c) => c.stop.abort());
       } else {
         next_run(id);
       }
@@ -408,7 +376,7 @@ export namespace Sessions {
   // nowhere else is left as it is
   function reap(id: string): void {
     const s = Session.get(id);
-    if (s === null || s.ephemeral === 0 || s.archived !== 0 || LIVE.includes(s.status) || REAPING.has(id)) {
+    if (s === null || s.ephemeral === 0 || s.archived !== 0 || s.status === "running" || REAPING.has(id)) {
       return;
     }
     if (Holders.alive(holder(s))) {
@@ -433,7 +401,7 @@ export namespace Sessions {
   // looked at again each second till it has
   function tidy(id: string, wait: boolean): void {
     const s = Session.get(id);
-    if (s === null || LIVE.includes(s.status) || place(s) !== "detached" || !fs.existsSync(s.worktree)) {
+    if (s === null || s.status === "running" || place(s) !== "detached" || !fs.existsSync(s.worktree)) {
       return;
     }
     if (!Holders.alive(holder(s))) {
@@ -479,24 +447,6 @@ export namespace Sessions {
     return run.attempts > 1 && s.sdk !== "" ? AGAIN + run.prompt : run.prompt;
   }
 
-  // a parked call shown as the owner's card in its agent's chat, waiting
-  // for an answer, which goes to the holder
-  function arm(s: Session, p: Parked): void {
-    const waits = cards(s.id);
-    if (HOOKS.tools === null || waits.has(p.id) || p.ok !== null) {
-      return;
-    }
-    const stop = new AbortController();
-    waits.set(p.id, stop);
-    void Gate.wait(HOOKS.tools.gate, s.agent, Session.label(s), p.tool, args_of(p.input), p.what, stop.signal, HOOKS.asked).then((said) => {
-      waits.delete(p.id);
-      if (said !== null) {
-        Session.answer(p.id, said.ok, said.note);
-        Holders.send(s.id, { $: "answer", id: p.id, ok: said.ok, note: said.note });
-      }
-    });
-  }
-
   function attempt(run: { n: number; attempts: number }): string {
     return run.n + "." + run.attempts;
   }
@@ -536,7 +486,7 @@ export namespace Sessions {
     if (text.trim() === "") {
       return { why: "Say something." };
     }
-    const live = LIVE.includes(s.status);
+    const live = s.status === "running";
     if (!live && Holders.alive(holder(s))) {
       return { why: STOPPING };
     }
@@ -567,7 +517,7 @@ export namespace Sessions {
     if (s === null || last === null || s.archived !== 0) {
       return "No subagent " + id + ".";
     }
-    if (s.status === "done" || LIVE.includes(s.status)) {
+    if (s.status === "done" || s.status === "running") {
       return Session.label(s) + " is " + s.status + ": nothing to resume.";
     }
     if (Holders.alive(holder(s))) {
@@ -608,7 +558,7 @@ export namespace Sessions {
     if (s === null || s.archived !== 0) {
       return "No subagent " + id + ".";
     }
-    if (LIVE.includes(s.status)) {
+    if (s.status === "running") {
       return Session.label(s) + " is " + s.status + ": stop it first.";
     }
     if (Holders.alive(holder(s))) {
@@ -622,7 +572,6 @@ export namespace Sessions {
     void Browser.forget(s.dir);
     Session.set(id, { archived: 1 });
     Holders.forget(holder(s));
-    CARDS.delete(id);
     LATELY.delete(id);
     TRIED.delete(id);
     HOOKS.change();
@@ -641,15 +590,14 @@ export namespace Sessions {
   export function row(s: Session): SessionRow {
     const told = lately(s);
     const run = Session.run(s.id);
-    const parked = Session.parked(s.id);
-    const waits: Waits = parked.length > 0 ? "approval" : LIVE.includes(s.status) && told.until !== null ? "limit" : null;
+    const waits: Waits = s.status === "running" && told.until !== null ? "limit" : null;
     const ended = run?.ended ?? null;
     const models = Pick.models([vendor(s)], LABELS).map(([, m]) => m);
     const model = models.find((m) => m.id === s.model || m.label === s.model);
     // one Claude Code names on its own (opus, its default): the least window
     const window = told.window ?? model?.window ?? Math.min(...models.map((m) => m.window));
     return {
-      id: s.id, name: s.name, who: Session.label(s), agent: s.agent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort, script: s.script,
+      id: s.id, name: s.name, agent: s.agent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort, script: s.script,
       status: s.status, waits, until: waits === "limit" ? told.until : null, meter: told.used === null ? null : { tokens: told.used, window },
       last: told.last, started: run?.started ?? s.made, ended, at: s.at, unseen: ended !== null && ended > s.seen,
     };
@@ -683,7 +631,6 @@ export namespace Sessions {
       worktree  : s.worktree,
       archived  : s.archived !== 0,
       runs      : Session.runs(s.id).map(({ n: k, prompt, status, attempts, why, report, started, ended }) => ({ n: k, prompt, status, attempts, why, report, started, ended })),
-      parked    : Session.parked(s.id).map(({ id, tool, what, input }) => ({ id, tool, what, input })),
       says      : Session.says(s.id).map(({ id, text, mode, heard, at }) => ({ id, text, mode, heard, at })),
       media     : media(s),
       log       : log(s.id, after, n, before),
@@ -707,7 +654,7 @@ export namespace Sessions {
         return null;
       }
       const run = Session.run(id);
-      if (!LIVE.includes(s.status) || Date.now() >= end || signal.aborted) {
+      if (s.status !== "running" || Date.now() >= end || signal.aborted) {
         return { id, name: s.name, status: s.status, waits: row(s).waits, result: s.status === "done" ? run?.report ?? "" : "", why: run?.why ?? "" };
       }
       await Bun.sleep(200);
@@ -726,7 +673,7 @@ export namespace Sessions {
       return Setup.tool(agent, args);
     }
     if (action === "list") {
-      const rows = mine.length === 0 ? ["You have no subagents."] : mine.map((x) => x.name + ": " + state(x) + (x.branch === "" ? "" : ", branch " + x.branch) + used(x.id, ", ") + (x.last === "" ? "" : ", last: " + line(x.last, 80)));
+      const rows = mine.length === 0 ? ["You have no subagents."] : mine.map((x) => x.name + ": " + x.status + (x.branch === "" ? "" : ", branch " + x.branch) + used(x.id, ", ") + (x.last === "" ? "" : ", last: " + line(x.last, 80)));
       return ok([...rows, ...Setup.listed(agent), "This computer: " + Room.said(Room.now(agent)) + "."].join("\n"));
     }
     const s = mine.find((x) => x.name === arg("name"));
@@ -743,7 +690,7 @@ export namespace Sessions {
           return no("mode is steer or queue.");
         }
         // one done or stopped starts a new run
-        const floor = LIVE.includes(s.status) ? null : Room.refused(Room.now(agent));
+        const floor = s.status === "running" ? null : Room.refused(Room.now(agent));
         if (floor !== null) {
           return no(floor);
         }
@@ -779,11 +726,6 @@ export namespace Sessions {
     return { folder: "Its folder stays", detached: "Its worktree goes with its run (a new run makes it again)", branch: "Its worktree and branch stay" }[place(s)];
   }
 
-  // its status, with what it waits on
-  function state(r: SessionRow): string {
-    return r.status + (r.waits === "approval" ? " on the user's approval" : "");
-  }
-
   function line(text: string, most: number): string {
     const flat = text.replace(/\s+/g, " ").trim();
     return flat.length > most ? flat.slice(0, most) + "…" : flat;
@@ -794,8 +736,6 @@ export namespace Sessions {
     return ev.k === "text" ? ev.text :
       ev.k === "tool" ? ev.name + " " + ev.input :
       ev.k === "result" ? (ev.error ? "error: " : "") + ev.text :
-      ev.k === "ask" ? "asks the user: " + ev.what + " (" + ev.tool + ")" :
-      ev.k === "answered" ? (ev.ok ? "approved" : "denied") :
       ev.k === "turn" || ev.k === "end" ? ev.text :
       ev.k === "limit" ? "waits for a usage limit, till " + clock(ev.until) :
       ev.k === "setup" ? (ev.ok === null ? "sets up its worktree" + (ev.text === "" ? "" : ": " + ev.text) : ev.ok ? "its worktree is set up" : "its worktree's setup failed: " + ev.text) :
@@ -813,20 +753,19 @@ export namespace Sessions {
     return t.seq + " " + t.ev.k + (body === "" ? "" : ": " + line(body, LINE));
   }
 
-  // what a read shows: its state, what waits on someone, its report, and
+  // what a read shows: its state, its report, and
   // the log's latest lines, or n of them after a point
   function read(s: Session, after: number | null, n: number): string {
     const p = page(s, 0, Infinity, null);
     const run = p.runs.at(-1) ?? null;
-    const all = p.log.filter((t) => !["began", "heard", "compacted", "dropped", "used"].includes(t.ev.k));
+    const all = p.log.filter((t) => !["began", "heard", "compacted", "used"].includes(t.ev.k));
     const shown = after === null ? all.slice(-TAIL) : all.filter((t) => t.seq > after).slice(0, Math.min(Math.max(1, n), LINES_MOST));
     const more = after !== null && shown.length > 0 && all.at(-1) !== shown.at(-1);
     const where = { folder: "Folder " + p.worktree, detached: "Worktree " + p.worktree + " at " + p.base + ", on no branch", branch: "Branch " + p.branch + " from " + p.base + ", worktree " + p.worktree }[place(s)];
     const how = " Model " + s.model + (s.effort === "" ? "" : ", effort " + s.effort) + ".";
-    const head = Session.label(s) + ": " + state(p) + (run === null ? "" : ", run " + run.n + (run.attempts > 1 ? " (attempt " + run.attempts + ")" : "")) + used(s.id, ", ") + ". " + where + ", media " + path.join(s.dir, MEDIA) + "." + how;
+    const head = Session.label(s) + ": " + p.status + (run === null ? "" : ", run " + run.n + (run.attempts > 1 ? " (attempt " + run.attempts + ")" : "")) + used(s.id, ", ") + ". " + where + ", media " + path.join(s.dir, MEDIA) + "." + how;
     const lines = [
       head,
-      ...p.parked.map((c) => "Waits on the user's approval, in the app (you can't give it): " + c.what + " (" + c.tool + " " + line(c.input, 200) + ")"),
       ...(run !== null && run.report !== "" ? ["Result: " + run.report] : run !== null && run.why !== "" ? ["Why it " + run.status + ": " + run.why] : []),
       "",
       (after === null ? "Its latest lines" : "Its lines after " + after) + ":",

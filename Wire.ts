@@ -22,7 +22,9 @@
 // holder asks the server which folders on a device hold a repository;
 // 9: a run asks no questions, of its agent or of the owner: no question
 // or replied event, a welcome's questions, a say's answer or an answer's
-// answers).
+// answers; 10: nothing waits on the owner: no ask rules or scratch
+// folders in a hello, no rules or answer message, no ask, answered or
+// dropped event, a welcome's asks, or repos either way).
 
 import type * as net from "node:net";
 import type { Out } from "./Agent.ts";
@@ -30,30 +32,16 @@ import type { End, Event, Img, Shared } from "./AskAI.ts";
 import { get, list, rec, text_of } from "./Json.ts";
 import type { Limits } from "./Limit.ts";
 import type { Spec } from "./Machine.ts";
-import type { Rule } from "./Rules.ts";
-
-// a call a rule named, parked until the owner answers it (id: the
-// provider's tool use id, which the answer names; tool and input: the
-// provider's own)
-export type Ask = { id: string; tool: string; input: Record<string, unknown>; what: string };
 
 // a call of one of Montroop's tools, which the server runs, once however
 // often it's told (id: the provider's tool use id)
 export type Calling = { id: string; tool: string; input: Record<string, unknown> };
-
-// one of Montroop's tools as a run is offered it; device: the device whose
-// scratch folder the rules read its arguments with, null for the one they
-// name, if any
-export type Kit = Spec & { device: string | null };
 
 // Montroop's one MCP server in Claude Code, the server's (ClaudeSub) and a
 // holder's (Code), which names each of its tools for the model
 // mcp__montroop__<name>
 export const MCP = "montroop";
 export const HELD = "mcp__" + MCP + "__";
-
-// each open device's scratch folder, by its name
-export type Scratch = Record<string, string>;
 
 // what a run did. began: the provider's session id, which resumes it;
 // heard: a message the server sent went in; turn: the model finished a turn; limit: a usage limit stopped it,
@@ -67,9 +55,6 @@ export type Ev =
   | { k: "text"; text: string }
   | { k: "tool"; id: string; name: string; input: string }
   | { k: "result"; id: string; text: string; error: boolean }
-  | ({ k: "ask" } & Ask)
-  | { k: "answered"; id: string; ok: boolean }
-  | { k: "dropped"; id: string }
   | { k: "heard"; id: string }
   | { k: "compacted" }
   | { k: "turn"; ok: boolean; text: string }
@@ -83,41 +68,33 @@ export type Ev =
 
 export type Told = { seq: number; at: number; ev: Ev };
 
-export const VERSION = 9;
+export const VERSION = 10;
 
 const CLIP = 2000;
 
-// rules: the ask rules or the scratch folders changed; answer: the
-// owner's to a parked call; say: a message for the run (from and imgs: a
-// main turn's, who sent it and its pictures); result: what a call did, kept by the server till the holder
-// took it; poke: the owner says the usage limits were reset, so a wait for
-// one asks again; stop: a main turn is stopped; wake: a main turn's wait
-// for a busy service asks again now; repos: of the folders a repos asked
-// about, those that are, or hold, a repository
+// say: a message for the run (from and imgs: a main turn's, who sent it
+// and its pictures); result: what a call did, kept by the server till the
+// holder took it; poke: the owner says the usage limits were reset, so a
+// wait for one asks again; stop: a main turn is stopped; wake: a main
+// turn's wait for a busy service asks again now
 export type ToHold =
-  | { $: "hello"; v: number; ack: number; rules: Rule[]; scratch: Scratch }
+  | { $: "hello"; v: number; ack: number }
   | { $: "ack"; seq: number }
-  | { $: "rules"; rules: Rule[]; scratch: Scratch }
-  | { $: "answer"; id: string; ok: boolean; note: string }
   | { $: "say"; id: string; text: string; from?: string; imgs?: Img[] }
   | { $: "result"; id: string; out: Out }
   | { $: "poke" }
   | { $: "stop" }
-  | { $: "wake" }
-  | { $: "repos"; id: string; found: string[] };
+  | { $: "wake" };
 
 // call: told when made and again after each welcome till its result comes;
 // took: a result is in, the server forgets it; live: a main turn's text as
-// it comes, sent only while linked, never kept; repos: which of the folders
-// a call deletes whole on a device are, or hold, a repository, asked
-// only while linked
+// it comes, sent only while linked, never kept
 export type FromHold =
-  | { $: "welcome"; v: number; seq: number; asks: Ask[] }
+  | { $: "welcome"; v: number; seq: number }
   | ({ $: "ev" } & Told)
   | ({ $: "call" } & Calling)
   | { $: "took"; id: string }
-  | { $: "live"; ev: Extract<Event, { $: "Delta" }> }
-  | { $: "repos"; id: string; device: string; paths: string[] };
+  | { $: "live"; ev: Extract<Event, { $: "Delta" }> };
 
 export type Outbox = { seq: number; kept: Told[] };
 

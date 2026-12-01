@@ -17,7 +17,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { readings, spent } from "./Service.ts";
-import { LIVE, Session } from "./Session.ts";
+import { Session } from "./Session.ts";
 
 // a share of the computer: cores busy and memory held, in bytes (null:
 // not measured yet)
@@ -68,7 +68,7 @@ export namespace Room {
   export function now(agent: string): State {
     Room.sample();
     fresh();
-    const live = Session.list(null).filter((s) => LIVE.includes(s.status));
+    const live = Session.list(null).filter((s) => s.status === "running");
     const mine = live.filter((s) => s.agent === agent);
     const cores = os.availableParallelism();
     const busy = Room.busy(TICKS.length > 1 ? TICKS[0].line : null, TICKS.at(-1)?.line ?? null, os.loadavg()[0], cores);
@@ -101,10 +101,10 @@ export namespace Room {
     fresh();
     const u = USED.get(id);
     const s = Session.get(id);
-    if (u === undefined || u.most.memory === null || s === null || (LIVE.includes(s.status) && u.unit !== s.unit)) {
+    if (u === undefined || u.most.memory === null || s === null || (s.status === "running" && u.unit !== s.unit)) {
       return null;
     }
-    if (!LIVE.includes(s.status)) {
+    if (s.status !== "running") {
       return "used at most " + use_said(u.most) + " in its last run";
     }
     return (u.now === null ? "its processes not found now" : "uses now " + use_said(u.now)) + "; at most " + use_said(u.most) + " so far";
@@ -169,7 +169,7 @@ export namespace Room {
     const all = Session.list(null);
     const ids = new Set(all.map((s) => s.id));
     [...USED.keys()].filter((id) => !ids.has(id)).forEach((id) => USED.delete(id));
-    const live = all.filter((s) => LIVE.includes(s.status) && s.unit !== "");
+    const live = all.filter((s) => s.status === "running" && s.unit !== "");
     for (const s of all.filter((x) => !live.includes(x))) {
       const was = USED.get(s.id);
       if (was !== undefined) {

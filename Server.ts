@@ -31,7 +31,6 @@ import * as Service from "./Service.ts";
 import * as Timer from "./Timer.ts";
 import * as Pins from "./Pins.ts";
 import { Brief } from "./Brief.ts";
-import { Gate, type Asked } from "./Gate.ts";
 import { Held, type Port } from "./Held.ts";
 import { Session } from "./Session.ts";
 import { Sessions } from "./Sessions.ts";
@@ -39,14 +38,13 @@ import { Subagents } from "./Subagents.ts";
 import { SEARCHES, Tools, type Ran, type Seat } from "./Tools.ts";
 import { Script } from "./Script.ts";
 import { Token } from "./Token.ts";
-import { ACTIVE, asker, ASKS, FRAME, IDLE, IMAGES, limit_note, LINES, LINES_MOST, live_push, PING, QUIT, SUMMARIES, TICK, TURN, WIRE, type Answer, type Live, type Part, type Pending, type Queued, type Server as Out, type Sums, type Talk as Meter, TOKEN, type Wait, type Mate } from "./View.ts";
+import { ACTIVE, FRAME, IDLE, IMAGES, limit_note, LINES, LINES_MOST, live_push, PING, QUIT, SUMMARIES, TICK, TURN, WIRE, type Answer, type Live, type Part, type Pending, type Queued, type Server as Out, type Sums, type Talk as Meter, TOKEN, type Wait, type Mate } from "./View.ts";
 import * as Web from "./Web.ts";
 import * as config from "./Config.ts";
 import { err_stack, err_why } from "./Err.ts";
 import { get, rec, text_of } from "./Json.ts";
 import { wake_read, wake_relayed, wake_text, type Wake } from "./Wake.ts";
 import { Wire } from "./Wire.ts";
-import { Holders } from "./Holders.ts";
 
 // agent: the chat a browser shows, by its agent's id; joined: when it linked
 type Sock = ServerWebSocket<{ who: string; tab: string; wire: string | null; host: string | null; work: string; scratch: string | null; shell: string | null; device: string | null; seen: Set<string>; active: number; agent: string; joined: number }>;
@@ -112,7 +110,6 @@ const SETTLE     = 200;
 const SEQ        = { n: 0 };
 
 const PIN_SWEEP     = 3600e3;
-const NOTE          = 2000;
 const AGENTS     = config.DIR + "/agents";
 const TALK_FULL  = "Conversation mode switched itself off: it was full.";
 const TALK_SMALL = "Conversation mode switched itself off: too long for {model}.";
@@ -1392,7 +1389,7 @@ export namespace Chat {
     const queue: Queued[] = run.queue.map(({ q }) => ({ kind: q.kind, text: shown(q.text) }));
     const sent = run.sent.flatMap(({ m }) => Array.from({ length: m.end - m.id }, (_, k) => m.id + k));
     const bg = Tools.bg(chat.tools, (agent) => agent === chat.who);
-    return { $: "state", agent: chat.id, busy: run.busy, wait: Chat.waits(chat), pick: chat.pick, ...config.OFFER, importing, limit: run.limit, queue, sent, sums: Chat.sums(chat), again: chat.mem.again, timers, mcp, talk, bg, asks: Gate.shown(chat.tools.gate, chat.id), build: Web.BUILD, thinking: config.THINKING };
+    return { $: "state", agent: chat.id, busy: run.busy, wait: Chat.waits(chat), pick: chat.pick, ...config.OFFER, importing, limit: run.limit, queue, sent, sums: Chat.sums(chat), again: chat.mem.again, timers, mcp, talk, bg, build: Web.BUILD, thinking: config.THINKING };
   }
 
   export function sums(chat: Chat): Sums | null {
@@ -1783,30 +1780,6 @@ export namespace Main {
   export let tools: Tools;
   export let server: Bun.Server<Sock["data"]>;
 
-  // a risky call waiting for the owner's yes, pushed to every browser with
-  // notifications on, its agent's chat in view or not
-  export function asked(a: Asked): void {
-    const agent = Team.get(a.agent);
-    const by = a.who === "" ? agent?.name ?? "" : asker(a.who);
-    Push.notify(Owner.open(), ASKS + ": " + a.what.toLowerCase() + ": " + Gate.line(a), { title: by, url: "/a/" + a.agent, tag: "ask-" + a.id });
-  }
-
-  export async function approve(req: Request): Promise<Response> {
-    if (req.method !== "POST") {
-      return new Response("an answer is a POST", { status: 405 });
-    }
-    if (!Owner.browser(req)) {
-      return Response.json({ error: "Approve or deny in the web app: a device can't." }, { status: 403 });
-    }
-    const body: unknown = await req.json().catch(() => null);
-    const [id, ok, note] = [get(body, "id"), get(body, "ok"), get(body, "note") ?? ""];
-    if (typeof id !== "string" || typeof ok !== "boolean" || typeof note !== "string") {
-      return Response.json({ error: "An answer is { id, ok, note }." }, { status: 400 });
-    }
-    const why = Tools.decide(Main.tools, id, ok, note.trim().slice(0, NOTE));
-    return Response.json(why === null ? {} : { error: why }, { status: why === null ? 200 : 409 });
-  }
-
   // a note in the chats of the agents a pin held for
   function pin_note(pin: Pins.Pin, text: string): void {
     Pins.homes(pin).forEach((id) => {
@@ -1890,7 +1863,7 @@ export namespace Main {
   export function mates(): Mate[] {
     return Team.all().map((a) => {
       const chat = Main.chats.get(a.id);
-      return { id: a.id, name: a.name, about: a.about, picture: a.picture, unread: a.unread, last: chat === undefined ? "" : Chat.last(chat), busy: chat?.main.busy === true, edited: EDITED.get(a.id) ?? 0, asks: chat === undefined ? 0 : Gate.shown(chat.tools.gate, chat.id).length, archived: a.archived, works: Session.list(a.id).map(Sessions.row) };
+      return { id: a.id, name: a.name, about: a.about, picture: a.picture, unread: a.unread, last: chat === undefined ? "" : Chat.last(chat), busy: chat?.main.busy === true, edited: EDITED.get(a.id) ?? 0, archived: a.archived, works: Session.list(a.id).map(Sessions.row) };
     });
   }
 
@@ -1912,7 +1885,6 @@ export namespace Main {
     }
     const link = { send: (msg: object) => Chat.send(sock, msg), live: () => Main.socks.has(sock), work, scratch, shell };
     sock.data.device = Tools.attach(Main.tools, tab, host, sock.data.who, link, Owner.kept());
-    Holders.rules();
     if (sock.data.device !== host) {
       Chat.send(sock, { $: "note", text: host + " was taken: the server calls this computer " + sock.data.device + "." });
     }
@@ -2255,9 +2227,6 @@ export namespace Main {
       case "/api/pins": {
         return await Main.pins(req);
       }
-      case "/api/approve": {
-        return await Main.approve(req);
-      }
       case "/api/media": {
         if (req.method !== "POST" || req.body === null) {
           return new Response("a file is posted", { status: 405 });
@@ -2348,11 +2317,10 @@ export namespace Main {
         Main.team_soon();
       },
       off    : () => config.MCP_OFF,
-      asked  : (a) => Main.asked(a),
     });
-    Held.boot(Main.tools, (a) => Main.asked(a));
+    Held.boot(Main.tools);
     Team.all().forEach((agent) => Chat.open(agent.id, Main.tools, agent.id === hello));
-    Sessions.boot(Main.tools, (a) => Main.asked(a), async (w) => {
+    Sessions.boot(Main.tools, async (w) => {
       const chat = Main.chats.get(w.agent);
       return chat !== undefined && (await Chat.wake(chat, w)).error === undefined;
     }, () => Main.team_soon());

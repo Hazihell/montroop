@@ -1,7 +1,7 @@
 import * as child from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { HookInput, Options, Query, SDKMessage, SDKRateLimitInfo, SDKUserMessage, SpawnOptions, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, Query, SDKMessage, SDKRateLimitInfo, SDKUserMessage, SpawnOptions, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import * as Prompts from "./Prompts.ts";
 import { AskAI, type Ask, type End, type Event, type Img, type Try } from "./AskAI.ts";
 import { Agent, BUSY, TOO_LONG, type Emit } from "./Agent.ts";
@@ -10,8 +10,7 @@ import { LIMIT, Limit, type Off } from "./Limit.ts";
 import { live_push, type Live } from "./View.ts";
 import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
-import { Rules } from "./Rules.ts";
-import { get, rec, text_of } from "./Json.ts";
+import { get, text_of } from "./Json.ts";
 import { HELD, MCP } from "./Wire.ts";
 
 export const SUMS = 4;
@@ -54,9 +53,6 @@ const HOUR = { type: "ephemeral", ttl: "1h" };
 
 const OUTLASTS_CLAUDE_CODES_MCP_TIMEOUT = 1e8;
 
-// seconds a call Claude Code runs itself may wait for the owner's answer
-const OWNER_ANSWERS = 7 * 24 * 3600;
-
 const OFF = ["server_error", "overloaded", "billing_error", "account_on_hold", "oauth_org_not_allowed", "verification_required", "model_not_found"];
 
 const BUSY_ERRORS = ["server_error", "overloaded"];
@@ -72,12 +68,6 @@ const DIED = "Claude Code ended early";
 const OVERAGE = "usage limit: extra usage";
 
 const STEERING = "new messages came in; they follow, each saying who sent it";
-
-const NO_OWNER = "This call needs the user's approval, and no one can give it here. Don't do it another way.";
-
-const UNCHECKED = "This call needs the user's approval, and it couldn't be asked for. Don't do it another way. Why: ";
-
-
 
 type Sdk = typeof import("@anthropic-ai/claude-agent-sdk");
 
@@ -314,7 +304,6 @@ export namespace ClaudeSub {
       return proc;
     };
     const hooks = {
-      PreToolUse    : [{ hooks: [(input: HookInput, _: unknown, { signal }: { signal: AbortSignal }) => gate(ask, input, signal)], timeout: OWNER_ANSWERS, onFailure: "block" as const }],
       PostToolBatch : [{ hooks: [() => Promise.resolve(ClaudeSub.after_tools(code, ask))] }],
     };
     const all = { ...options(ask, sdk.BUILTIN_TOOL_NAMES, sdk.SYSTEM_PROMPT_DYNAMIC_BOUNDARY), pathToClaudeCodeExecutable: bin, spawnClaudeCodeProcess: spawn, hooks };
@@ -490,36 +479,6 @@ export namespace ClaudeSub {
   export function after_tools(code: Code, ask: Ask): SyncHookJSONOutput {
     code.cut = code.over ? "over" : ask.steer?.pending() === true ? "steer" : null;
     return code.cut === null ? {} : { continue: false, stopReason: code.cut === "over" ? OVERAGE : STEERING };
-  }
-
-  // a call Claude Code runs itself (a claude.ai connector's, a web search)
-  // asks Montroop's endpoint, which gates it by the rules it gates its own
-  // tools by (Tools.gated, a held turn's holder); with no endpoint (a
-  // compaction), a call the rules name is refused. Montroop's own are
-  // gated there
-  async function gate(ask: Ask, input: HookInput, signal: AbortSignal): Promise<SyncHookJSONOutput> {
-    const deny = (why: string): SyncHookJSONOutput => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } });
-    if (input.hook_event_name !== "PreToolUse") {
-      return {};
-    }
-    const name = input.tool_name;
-    const args = rec(input.tool_input) ? input.tool_input : {};
-    if (name.startsWith("mcp__" + MCP + "__")) {
-      return {};
-    }
-    if (ask.server === "") {
-      return Rules.match(config.ASK, name, args, null) === null ? {} : deny(NO_OWNER);
-    }
-    let said: { ok: boolean; text: string };
-    try {
-      said = await Agent.rpc(ask.server, signal, "gate", { name, arguments: args });
-    } catch (err) {
-      return deny(UNCHECKED + err_why(err));
-    }
-    if (!said.ok) {
-      return deny(said.text);
-    }
-    return said.text === "" ? {} : { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: said.text } };
   }
 
   export function limit_ended(whole: boolean, hit: boolean, over: boolean, info: SDKRateLimitInfo | null): boolean {

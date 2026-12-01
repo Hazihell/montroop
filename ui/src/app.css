@@ -45,7 +45,6 @@
   --ok: light-dark(#12754a, #4cc38a);
   --bad: light-dark(#bf3328, #f0766a);
   --act-ink: light-dark(color-mix(in oklab, var(--act) 70%, #000), color-mix(in oklab, var(--act) 45%, #fff));
-  --act-wash: light-dark(color-mix(in oklab, var(--act) 12%, #f4f3ef), color-mix(in oklab, var(--act) 20%, #0c0c0e));
   --lamp: light-dark(color-mix(in oklab, var(--act) 38%, transparent), color-mix(in oklab, var(--act) 78%, transparent));
   /* where every page's top controls start: a little below the top, or below a status bar drawn
      over the page in an installed app */
@@ -623,10 +622,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .ag .hand {
-    flex: none;
-    color: var(--act-ink);
-  }
   .item {
     display: flex;
     align-items: flex-start;
@@ -1034,17 +1029,6 @@
   }
   .wait i:nth-child(3) {
     animation-delay: 0.3s;
-  }
-  .ask {
-    border: 1px solid color-mix(in oklab, var(--act) 55%, transparent);
-    background: var(--act-wash);
-    box-shadow: 0 10px 40px color-mix(in oklab, var(--act) 22%, transparent);
-  }
-  .ask h3 {
-    font-size: 1.3125rem;
-    font-weight: 700;
-    line-height: 1.2;
-    letter-spacing: -0.015em;
   }
 
   /* the message box floats over the ground: closed, one row to start typing in; open, the text

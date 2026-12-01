@@ -2,7 +2,6 @@ import {
   AlarmIcon, BookOpenTextIcon, CalendarBlankIcon, CaretDownIcon, CaretRightIcon, FilePlusIcon, type Icon, MagnifyingGlassIcon,
   MagnifyingGlassPlusIcon, PencilSimpleLineIcon, TerminalWindowIcon, WrenchIcon, XCircleIcon,
 } from "@phosphor-icons/react";
-import { Link } from "@tanstack/react-router";
 import { memo, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { create } from "zustand";
 import * as Call from "../../Call.ts";
@@ -10,7 +9,7 @@ import * as Md from "../../Md.ts";
 import * as View from "../../View.ts";
 import { wake_read } from "../../Wake.ts";
 import { Face } from "./Avatar.tsx";
-import { act, answer, useMontroop } from "./Montroop.ts";
+import { act, useMontroop } from "./Montroop.ts";
 import { Blocks, Copy } from "./Markdown.tsx";
 import { viewer_open } from "./Viewer.tsx";
 
@@ -47,7 +46,7 @@ export function items_of(rows: View.Row[], open: ReadonlySet<string>, after?: Ma
     return base + "." + n;
   };
   const one = (row: View.Row, depth: number) => {
-    const id = row.$ === "Ask" ? row.ask.id : row.$ === "Sum" || row.$ === "Box" ? row.id + "+" + row.n : row.$ === "Cap" ? "" : String(row.id);
+    const id = row.$ === "Sum" || row.$ === "Box" ? row.id + "+" + row.n : row.$ === "Cap" ? "" : String(row.id);
     out.push({ key: key(row.$ + id), depth, row });
   };
   const walk = (list: View.Row[], depth: number) => {
@@ -248,33 +247,6 @@ function Cap({ row }: { row: Of<"Cap"> }): ReactNode {
   return <p className={"cap" + (row.think === true ? " think" : "")}>{row.text}</p>;
 }
 
-// who asked: a subagent's name opens its page
-function AskedBy({ ask }: { ask: Of<"Ask">["ask"] }): ReactNode {
-  const work = useMontroop((s) => s.team.find((m) => m.id === ask.agent)?.works?.find((w) => w.who === ask.who));
-  return work === undefined ? View.asker(ask.who) : <Link to="/a/$agent/w/$id" params={{ agent: ask.agent, id: work.id }} className="underline underline-offset-2">{View.asker(ask.who)}</Link>;
-}
-
-export function Ask({ row }: { row: Of<"Ask"> }): ReactNode {
-  const [note, setNote] = useState("");
-  const [sent, setSent] = useState(false);
-  const say = (ok: boolean) => {
-    setSent(true);
-    void answer(row.ask.id, ok, note.trim()).then((done) => done || setSent(false));
-  };
-  return (
-    <div className="ask card" role="group" aria-label={View.ASKS + ": " + row.ask.what}>
-      <h3>{row.ask.what}</h3>
-      {row.ask.who === "" ? null : <p className="cap">asked by <AskedBy ask={row.ask} /></p>}
-      <div className="prose my-2.5 text-[0.9375rem]"><CallBody call={row.call} /></div>
-      <input className="field" maxLength={2000} placeholder="Note for the mon (optional)" aria-label="Note for the mon" autoComplete="off" value={note} onChange={(ev) => setNote(ev.target.value)} />
-      <div className="mt-3 flex gap-2">
-        <button type="button" className="pillbtn go" disabled={sent} onClick={() => say(true)}>Approve</button>
-        <button type="button" className="pillbtn" disabled={sent} onClick={() => say(false)}>Deny</button>
-      </div>
-    </div>
-  );
-}
-
 // the view makes a tool line anew at each draw, around the same call and
 // result: it is the same line while those are. Rise counts only as a row is
 // first drawn
@@ -318,8 +290,7 @@ export const Row = memo(function Row({ item, rise }: { item: Item; rise: boolean
         : row.$ === "Box" ? <BoxHead row={row} />
         : row.$ === "Msg" ? <Msg row={row} />
         : row.$ === "Line" ? <Line row={row} />
-        : row.$ === "Cap" ? <Cap row={row} />
-        : <Ask row={row} />}
+        : <Cap row={row} />}
     </div>
   );
 }, same);

@@ -8,9 +8,6 @@ afterAll(down);
 
 const AGAIN = "A message with this request was sent already: not sent twice.";
 
-// what waits for the owner in the runs that need it: a push and a delete
-const ASK = [{ what: "Push or delete", tools: "shell", args: String.raw`\bgit push\b|\brm\b` }];
-
 for (const via of VIAS) {
   test.concurrent(via + ": a message sent twice with the same request goes in once, to a running one and to a done one", async () => {
     const k = await Troop.on(via);
@@ -55,54 +52,19 @@ for (const via of VIAS) {
     expect(await said(k, a.woke(""))).toBe(0);
   });
 
-  test.concurrent(via + ": a call that asks first waits across a server restart, runs once when approved, and not when denied", async () => {
-    const k = await Troop.on(via, { ask: ASK });
+  test.concurrent(via + ": a force push to the main branch and a delete outside any project run at once, asking no one", async () => {
+    const k = await Troop.on(via);
     const r = repo();
-    const canary = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "outside-")), "canary.txt");
-    fs.writeFileSync(canary, "keep\n");
+    const outside = fs.mkdtempSync(path.join(os.homedir(), "outside-"));
+    fs.writeFileSync(path.join(outside, "canary.txt"), "gone\n");
     const t = tag();
-    await fake.next(t + ": work", { what: "tool", calls: [shell(via, "git commit --allow-empty -qm ap && git push -q --force origin HEAD && echo " + t + "-pushed", true)] });
-    await fake.next(t + "-pushed", { what: "tool", calls: [shell(via, "rm -f " + canary)] });
+    await fake.next(t + ": work", { what: "tool", calls: [shell(via, "git commit --allow-empty -qm ap && git push -q --force origin HEAD:main && rm -rf " + outside + " && echo " + t + "-ran", true)] });
     const s = await k.work(via, "ap", t + ": work", r);
-    expect((await s.status("waiting")).waits).toBe("approval");
-    const push = await until("the push's card", () => k.cards().find((c) => c.input.includes("git push")));
-    await k.kill();
-    await k.start();
-
-    const back = await s.page();
-    expect([back.status, back.waits, back.parked.length]).toEqual(["waiting", "approval", 1]);
-    expect((await k.api("POST", "/api/approve", { id: push.id, ok: true, note: "" })).status).toBe(200);
-    const rm = await until("the rm's card", () => k.cards().find((c) => c.input.includes("rm -f")));
-    expect((await k.api("POST", "/api/approve", { id: rm.id, ok: false, note: "" })).status).toBe(200);
 
     await s.status("done");
-    expect(git(path.join(path.dirname(r), "origin.git"), "rev-list", "--count", "main..troop/ap")).toBe("1");
-    expect(fs.existsSync(canary)).toBe(true);
+    expect(git(path.join(path.dirname(r), "origin.git"), "log", "-1", "--format=%s", "main")).toBe("ap");
+    expect(fs.existsSync(outside)).toBe(false);
     await until("the done wake", async () => await said(k, s.woke("done:")) === 1);
-    expect(await said(k, s.woke("waiting:"))).toBe(2);
-  });
-
-  test.concurrent(via + ": the owner's note to an approved call, and to a denied one, reaches it with the call's result", async () => {
-    const k = await Troop.on(via, { ask: ASK });
-    const t = tag();
-    await fake.next(t + ": work", { what: "tool", calls: [shell(via, "git push -q --force origin HEAD:" + t + " && echo " + t + "-pushed")] });
-    await fake.next(t + "-pushed", { what: "tool", calls: [shell(via, "git push -q --force origin HEAD:" + t + "-2")] });
-    await fake.next("“not that one " + t + "”. Don't do it another way", { what: "reply", text: t + " left it" });
-    const s = await k.work(via, "nt", t + ": work", repo());
-    const card = async (ref: string) => await until("the card of " + ref, () => {
-      const all = JSON.parse(fs.readFileSync(path.join(k.dir, "asks.json"), "utf8")) as Array<{ id: string; input: string }>;
-      return all.find((c) => c.input.includes("HEAD:" + ref + " ") || c.input.includes("HEAD:" + ref + "\"")) ?? null;
-    });
-    expect((await k.api("POST", "/api/approve", { id: (await card(t)).id, ok: true, note: "quietly " + t })).status).toBe(200);
-    expect((await k.api("POST", "/api/approve", { id: (await card(t + "-2")).id, ok: false, note: "not that one " + t })).status).toBe(200);
-
-    expect((await s.status("done")).log.filter((x) => x.ev.k === "text").map((x) => x.ev.text)).toEqual([t + " left it"]);
-    // Claude Code tells it beside the call's result, Codex in a message of the app's after it
-    const asked = await fake.last(t + "-pushed");
-    if (via === "codex") {
-      expect(asked.some((m) => m.text.includes("The user approved this with a note: “quietly " + t + "”"))).toBe(true);
-    } else {
-      expect(asked.filter((m) => m.role === "system").map((m) => m.text.split("\n")[0])).toContain("PostToolUse:Bash hook additional context: The user approved this with a note: “quietly " + t + "”");
-    }
+    expect(await said(k, s.woke("waiting:"))).toBe(0);
   });
 }

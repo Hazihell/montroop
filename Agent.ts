@@ -65,7 +65,7 @@ type Listed = { tools: { name: string; description: string; inputSchema: object 
 
 type Called = { content: Part[]; isError?: boolean };
 
-type Rpc = { "tools/list": Listed; "tools/call": Called; gate: { ok: boolean; text: string } };
+type Rpc = { "tools/list": Listed; "tools/call": Called };
 
 export type Wire<S, E> = {
   key     : string;
@@ -528,14 +528,14 @@ export namespace Agent {
     if (!run.ask.server) {
       return { tools: [], notes: [] };
     }
-    const list = await Agent.rpc(run.ask.server, run.abort.signal, "tools/list", { notes: true });
+    const list = await rpc(run.ask.server, run.abort.signal, "tools/list", { notes: true });
     const tools = list.tools.map((t) => ({ name: t.name, info: t.description, schema: t.inputSchema }));
     return { tools, notes: Agent.notes_of(list) };
   }
 
   // the notes alone, for a caller that lists the tools itself (ClaudeSub)
   export async function notes(server: string, signal: AbortSignal): Promise<string[]> {
-    return Agent.notes_of(await Agent.rpc(server, signal, "tools/list", { notes: true }));
+    return Agent.notes_of(await rpc(server, signal, "tools/list", { notes: true }));
   }
 
   export function notes_of(list: Listed): string[] {
@@ -549,12 +549,12 @@ export namespace Agent {
   }
 
   export async function call(run: Doing, name: string, input: unknown): Promise<Out> {
-    const res = await Agent.rpc(run.ask.server, run.abort.signal, "tools/call", { name, arguments: input });
+    const res = await rpc(run.ask.server, run.abort.signal, "tools/call", { name, arguments: input });
     const imgs = res.content.flatMap((part) => (part.type === "image" ? [{ type: part.mimeType ?? "", data: part.data ?? "" }] : []));
     return { text: AskAI.show(res.content), fail: res.isError === true, imgs };
   }
 
-  export async function rpc<M extends keyof Rpc>(server: string, signal: AbortSignal, method: M, params: unknown): Promise<Rpc[M]> {
+  async function rpc<M extends keyof Rpc>(server: string, signal: AbortSignal, method: M, params: unknown): Promise<Rpc[M]> {
     const res = await fetch(server, {
       method  : "POST",
       headers : { "content-type": "application/json" },

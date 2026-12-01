@@ -6,9 +6,8 @@ import * as path from "node:path";
 import * as config from "../../Config.ts";
 import type { Job } from "../../Driver.ts";
 import type { Spec } from "../../Machine.ts";
-import { Rules, type Rule } from "../../Rules.ts";
 import { Setup } from "../../Setup.ts";
-import type { Ev, Told } from "../../Wire.ts";
+import { VERSION, type Ev, type Told } from "../../Wire.ts";
 import { account_signed, connect, fake, hold, repo, signed, tag, tell } from "../rig.ts";
 
 signed(DIR);
@@ -38,7 +37,7 @@ for (const [name, of] of Object.entries(DRIVERS)) {
     const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
     await fake.next(t + ": work", { what: "tool", calls: [["echo", { text: t + " this one" }]] });
 
-    const told = evs(await hold(home, { ...of(home), tools: [ECHO] }, t + ": work", (dir) => serve(dir, [], {}, (input) => String(input.text))));
+    const told = evs(await hold(home, { ...of(home), tools: [ECHO] }, t + ": work", (dir) => serve(dir, (input) => String(input.text))));
     expect(told.some((e) => e.k === "tool" && e.name.endsWith("echo"))).toBe(true);
     expect(told as unknown[]).toContainEqual(expect.objectContaining({ k: "result", text: t + " this one", error: false }));
     expect(told.filter((e) => e.k === "turn")).toEqual([{ k: "turn", ok: true, text: "ok" }]);
@@ -72,7 +71,7 @@ for (const [name, of] of Object.entries(DRIVERS)) {
     const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
     await fake.next(t + ": work", { what: "tool", calls: [["echo", { text: t + " the first" }]] });
 
-    const told = evs(await hold(home, { ...of(home), tools: [ECHO] }, t + ": work", (dir) => serve(dir, [], {}, (input) => String(input.text), [{ $: "say", id: t + "-1", text: t + " also this" }])));
+    const told = evs(await hold(home, { ...of(home), tools: [ECHO] }, t + ": work", (dir) => serve(dir, (input) => String(input.text), [{ $: "say", id: t + "-1", text: t + " also this" }])));
     expect(told as unknown[]).toContainEqual(expect.objectContaining({ k: "result", text: t + " the first" }));
     expect(told.at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
     // (Claude Code tells a message that came in mid-turn beside the next
@@ -125,7 +124,7 @@ for (const id of ["personal", "work"]) {
     const account = id === "personal" ? job.account : { provider: "claude", id, kind: "plan" as const, dir: account_signed(path.join(home, "claude-" + id)) };
     await fake.next(t + ": work", { what: "tool", calls: [["echo", { text: t + " this one" }]] });
 
-    const told = evs(await hold(home, { ...job, account, tools: [ECHO] }, t + ": work", (dir) => serve(dir, [], {}, (input) => String(input.text))));
+    const told = evs(await hold(home, { ...job, account, tools: [ECHO] }, t + ": work", (dir) => serve(dir, (input) => String(input.text))));
     expect(told.filter((e) => e.k === "used").at(-1)).toMatchObject({ window: 350000 });
   });
 }
@@ -145,40 +144,24 @@ test.concurrent("claude-code, native: a brief is told again after a compaction",
 
 // a server of the test's own for a holder: each call of Montroop's tools
 // answered with what out makes of its input, says sent to the run just
-// before the first result, each call parked denied
-async function serve(dir: string, rules: Rule[], scratch: Record<string, string>, out: (input: Record<string, unknown>) => string, says: object[] = []): Promise<void> {
+// before the first result
+async function serve(dir: string, out: (input: Record<string, unknown>) => string, says: object[] = []): Promise<void> {
   const send = (c: { write: (s: string) => unknown }, msg: object) => c.write(JSON.stringify(msg) + "\n");
   let rest = "";
   await connect(dir, {
-    open: (c) => void send(c, { $: "hello", v: 4, ack: 0, rules, scratch }),
+    open: (c) => void send(c, { $: "hello", v: VERSION, ack: 0 }),
     data: (c, d) => {
       const lines = (rest + d.toString()).split("\n");
       rest = lines.pop() ?? "";
-      for (const msg of lines.map((l) => JSON.parse(l) as { $: string; id: string; input: Record<string, unknown>; ev?: { k: string; id: string } })) {
+      for (const msg of lines.map((l) => JSON.parse(l) as { $: string; id: string; input: Record<string, unknown> })) {
         if (msg.$ === "call") {
           says.splice(0).forEach((say) => send(c, say));
           send(c, { $: "result", id: msg.id, out: { text: out(msg.input), fail: false } });
-        } else if (msg.$ === "ev" && msg.ev?.k === "ask") {
-          send(c, { $: "answer", id: msg.ev.id, ok: false, note: "" });
         }
       }
     },
   });
 }
-
-test.concurrent("anthropic api: a device's tool a start offers keeps its device, whose scratch folder the rules read, and each call is answered by the server", async () => {
-  const t = tag();
-  const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
-  const tools = [{ name: "box_files__delete_file", info: "Delete a file.", schema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] }, device: "box" }];
-  await fake.next(t + ": work", { what: "tool", calls: [["box_files__delete_file", { path: "/box/scratch/a-" + t }]] });
-  await fake.next("deleted /box/scratch/a-" + t, { what: "tool", calls: [["box_files__delete_file", { path: "/elsewhere/b-" + t }]] });
-  const [rules, scratch] = [Rules.read(undefined) as Rule[], { box: "/box/scratch" }];
-
-  const told = evs(await hold(home, DRIVERS["anthropic api"](home), t + ": work", (dir) => serve(dir, rules, scratch, (input) => "deleted " + String(input.path)), undefined, {}, { tools, rules, scratch }));
-  expect(told.filter((e) => e.k === "result").map((e) => e.k === "result" && [e.text.split("\n")[0], e.error])).toEqual([["deleted /box/scratch/a-" + t, false], [expect.stringContaining("The user denied this"), true]]);
-  expect(told.filter((e) => e.k === "ask").map((e) => e.k === "ask" && e.input.path)).toEqual(["/elsewhere/b-" + t]);
-  expect(told.at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
-});
 
 test.concurrent("anthropic api: a later holder resumes the conversation from its transcript", async () => {
   const t = tag();

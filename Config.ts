@@ -6,7 +6,6 @@ import type { Vendor } from "./AskAI.ts";
 import { err_code, err_why } from "./Err.ts";
 import { get, list as items, rec, text_of } from "./Json.ts";
 import { LABELS, VENDORS, Pick, type Fall, type Offer } from "./Pick.ts";
-import { Rules, type Rule } from "./Rules.ts";
 import { install_cmd } from "./Update.ts";
 import { write_whole } from "./Write.ts";
 
@@ -24,7 +23,6 @@ type Made = {
   after     : string;
   thinking  : boolean;
   off       : string[];
-  ask       : Rule[];
   held      : string[] | "*";
 };
 
@@ -138,7 +136,6 @@ export let   COMPACTOR  = MADE.compactor;
 export let   COMPACTOR_CONTEXT = MADE.context;
 // the MCP servers switched off in Settings, for every agent (config.json's mcp_off)
 export let   MCP_OFF    = MADE.off;
-export let   ASK        = MADE.ask;
 // temporary, while main turns move into holders one mon at a time: the
 // mons whose turns run held (Held), config.json's held, a list of mon ids
 // or "*" for all; read as each call starts, so taking a mon off rolls it
@@ -381,7 +378,6 @@ export function config_make(file: Record<string, unknown>): Made {
     after     : config_value(file, "after"),
     thinking  : config_value(file, "thinking") === "on",
     off       : items(file.mcp_off).filter((name): name is string => typeof name === "string"),
-    ask       : config_ask(file.ask),
     held      : config_held_of(file.held),
   };
 }
@@ -399,14 +395,6 @@ function config_held_of(x: unknown): string[] | "*" {
 // whether a mon's turns run held (HELD)
 export function config_held(id: string): boolean {
   return HELD === "*" || HELD.includes(id);
-}
-
-function config_ask(x: unknown): Rule[] {
-  const rules = Rules.read(x);
-  if (typeof rules === "string") {
-    throw new Error("config: ask: " + rules);
-  }
-  return rules;
 }
 
 export function config_mcp_off(off: string[]): void {
@@ -581,7 +569,6 @@ export function config_reload(): void {
   AFTER = made.after;
   THINKING = made.thinking;
   MCP_OFF = made.off;
-  ASK = made.ask;
   HELD = made.held;
   Object.assign(KEYS, keys);
   RELOADED.forEach((f) => f());

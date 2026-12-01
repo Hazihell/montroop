@@ -58,7 +58,7 @@
 @keyframes av-scan{0%,100%{transform:translate(-2.6px,1.8px)}80%{transform:translate(2.6px,1.8px)}}
 @keyframes av-dot{0%,60%,100%{transform:translateY(0);opacity:.5}30%{transform:translateY(-3px);opacity:1}}
 
-/* Asking (waits on the owner): hops, eyes wide and on you, rings going out in the accent. */
+/* Asking (the sign-in screen's): hops, eyes wide and on you, rings going out in the accent. */
 .s-asking .av-all{animation:av-hop 1.7s cubic-bezier(.3,0,.3,1) infinite}
 .s-asking .av-eyes{transform:scale(1.12)}
 .s-asking .av-p{animation:none}

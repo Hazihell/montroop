@@ -1,4 +1,4 @@
-import { GearSixIcon, HandPalmIcon, PlusIcon, PushPinIcon } from "@phosphor-icons/react";
+import { GearSixIcon, PlusIcon, PushPinIcon } from "@phosphor-icons/react";
 import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Pin } from "../../Pins.ts";
@@ -55,15 +55,13 @@ function Mate({ m, size }: { m: View.Mate; size: number }): ReactNode {
         <p className="named"><b>{m.name}</b><Minis items={minis_of(works)} label={works_said(works)} /></p>
         <small>{MOODS[mood] === "" ? null : <span className="sr-only">{MOODS[mood] + ". "}</span>}{said}</small>
       </div>
-      {mood === "asking"
-        ? <HandPalmIcon size={24} weight="fill" className="hand" aria-label="Waits for your answer" />
-        : m.unread > 0 ? <span key={m.unread} className={"badge" + pop} aria-label={m.unread + " unread"}>{m.unread}</span> : null}
+      {m.unread > 0 ? <span key={m.unread} className={"badge" + pop} aria-label={m.unread + " unread"}>{m.unread}</span> : null}
     </Link>
   );
 }
 
-// the home screen: every agent with what it does now, its last words and
-// what waits for the owner; on a wide screen, the list beside the open chat
+// the home screen: every agent with what it does now and its last words;
+// on a wide screen, the list beside the open chat
 export function Agents({ side = false }: { side?: boolean }): ReactNode {
   const team = useMontroop((s) => s.team).filter((m) => m.archived === 0);
   return (

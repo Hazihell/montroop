@@ -18,13 +18,12 @@ import * as path from "node:path";
 import type { Out } from "./Agent.ts";
 import { AskAI, type Ask, type Call, type End, type Event, type Said } from "./AskAI.ts";
 import { err_why } from "./Err.ts";
-import { Gate, type Asked } from "./Gate.ts";
-import { Hold, START } from "./Hold.ts";
+import { START } from "./Hold.ts";
 import { Holders, type Holder } from "./Holders.ts";
 import { parse, rec } from "./Json.ts";
 import { Limit } from "./Limit.ts";
 import { Tools } from "./Tools.ts";
-import { Wire, type Ask as Parked, type Told, type ToHold } from "./Wire.ts";
+import { Wire, type Told, type ToHold } from "./Wire.ts";
 
 // what a chat lends its held calls: its id, name and memory folder, its
 // tools; count, its memory's messages now; begin: a call's memory messages
@@ -54,8 +53,7 @@ type Kept = { holder: Holder; ack: number; from: number; model: string; stopped:
 
 // a held call in this server: its chat, record and events' sink; done
 // once ended; the last event taken in; the messages sent it and not yet
-// heard, by act; the owner's answers it hasn't taken, by parked call; the
-// cards of its parked calls; the calls of Montroop's tools it sent, with
+// heard, by act; the calls of Montroop's tools it sent, with
 // their results once in (null: running here; kept from a server before:
 // started there, no result); the chain its events are taken in on; the
 // timer that halts it once stopped; when held.json was last written; what
@@ -69,8 +67,6 @@ type Doing = {
   ended   : boolean;
   last    : number;
   says    : Map<string, ToHold>;
-  answers : Map<string, ToHold>;
-  cards   : Map<string, AbortController>;
   calls   : Map<string, { out: Out | null; stop: AbortController | null }>;
   chain   : Promise<void>;
   halt    : Timer | null;
@@ -91,9 +87,6 @@ const STOPPING = 10e3;
 // from an older ack logs nothing twice)
 const SAVE = 1000;
 
-// the cards' asker (the owner told of a new card)
-const HOOKS = { asked: (_: Asked) => {} };
-
 const DOING = new Map<string, Doing>();
 
 // the calls made held, so the server's exit leaves them to their holders
@@ -102,8 +95,7 @@ const MADE = new WeakSet<Call>();
 export namespace Held {
 
   // at the server's start, before any chat opens
-  export function boot(tools: Tools, asked: (a: Asked) => void): void {
-    HOOKS.asked = asked;
+  export function boot(tools: Tools): void {
     Holders.boot({
       mine    : (id) => id.startsWith(ID),
       acks    : true,
@@ -121,7 +113,7 @@ export namespace Held {
       welcome : (id) => {
         const t = DOING.get(id);
         const stop: ToHold[] = t?.rec.stopped === true ? [{ $: "stop" }] : [];
-        [...stop, ...(t?.says.values() ?? []), ...(t?.answers.values() ?? [])].forEach((msg) => Holders.send(id, msg));
+        [...stop, ...(t?.says.values() ?? [])].forEach((msg) => Holders.send(id, msg));
       },
       gone    : (id) => {
         const t = DOING.get(id);
@@ -147,9 +139,6 @@ export namespace Held {
           t.on(ev);
         }
       },
-      scratch : () => Tools.scratch(tools),
-      rules   : (id) => Gate.rules({ agent: DOING.get(id)?.port.id ?? "", script: "" }),
-      repos   : (device, paths) => Tools.repos(tools, device, paths),
     });
   }
 
@@ -186,7 +175,6 @@ export namespace Held {
       const { t, call } = doing(port, kept, on, calls_of(kept.holder.dir));
       DOING.set(kept.holder.id, t);
       port.begin(kept.from);
-      arm_parked(t);
       for (const [id, c] of t.calls) {
         if (c.out === null) {
           const input = calls_input(kept.holder.dir, id);
@@ -203,7 +191,7 @@ export namespace Held {
 
   function doing(port: Port, rec: Kept, on: (ev: Event) => void, calls: Doing["calls"]): { t: Doing; call: Call } {
     const { promise, resolve } = Promise.withResolvers<End>();
-    const t: Doing = { port, rec, on, done: resolve, ended: false, last: 0, says: new Map(), answers: new Map(), cards: new Map(), calls, chain: Promise.resolve(), halt: null, saved: 0, count: () => {} };
+    const t: Doing = { port, rec, on, done: resolve, ended: false, last: 0, says: new Map(), calls, chain: Promise.resolve(), halt: null, saved: 0, count: () => {} };
     const call: Call = { wake: () => wake(t), stop: () => stop(t), done: promise };
     MADE.add(call);
     return { t, call };
@@ -223,7 +211,7 @@ export namespace Held {
     save(t);
     port.begin(t.rec.from);
     const { steer: _steer, used: _used, repick: _repick, server: _server, cached: _cached, ...plain } = ask;
-    const why = Holders.launch(holder, "Montroop turn of " + port.name, { rules: Gate.rules({ agent: port.id, script: "" }), scratch: Tools.scratch(port.tools), tools: kit, turn: { ask: plain, notes: Object.fromEntries(Object.entries(notes).map(([prefix, n]) => [prefix, n.notes])), shared: { ai: AskAI.shared(), limits: Limit.shared() } } });
+    const why = Holders.launch(holder, "Montroop turn of " + port.name, { tools: kit, turn: { ask: plain, notes: Object.fromEntries(Object.entries(notes).map(([prefix, n]) => [prefix, n.notes])), shared: { ai: AskAI.shared(), limits: Limit.shared() } } });
     if (why !== null) {
       finish(t, { ok: false, text: "its holder didn't start: " + why });
       drop(t);
@@ -256,11 +244,6 @@ export namespace Held {
     } else if (ev.k === "listed") {
       t.count(ev.prefix);
       t.count = () => {};
-    } else if (ev.k === "ask") {
-      arm(t, ev);
-    } else if (ev.k === "answered" || ev.k === "dropped") {
-      t.answers.delete(ev.id);
-      t.cards.get(ev.id)?.abort();
     } else if (ev.k === "end") {
       const { k: _k, ...end } = ev;
       finish(t, end);
@@ -290,15 +273,14 @@ export namespace Held {
     fs.rmSync(holder.dir, { recursive: true, force: true });
   }
 
-  // the call's end: its cards taken down, its calls here stopped, all it
-  // told acked, its record dropped
+  // the call's end: its calls here stopped, all it told acked, its record
+  // dropped
   function finish(t: Doing, end: End): void {
     if (t.ended) {
       return;
     }
     t.ended = true;
     clearTimeout(t.halt ?? undefined);
-    t.cards.forEach((c) => c.abort());
     t.calls.forEach((c) => c.stop?.abort());
     Holders.ack(t.rec.holder.id, t.last);
     fs.rmSync(path.join(t.port.dir, FILE), { force: true });
@@ -347,38 +329,6 @@ export namespace Held {
     if (!Holders.alive(t.rec.holder)) {
       t.chain = t.chain.then(halted);
     }
-  }
-
-  // a parked call shown as the owner's card in the chat; the answer goes
-  // to the holder, and again after each link till it took it
-  function arm(t: Doing, ask: Parked): void {
-    if (t.cards.has(ask.id) || t.ended) {
-      return;
-    }
-    const stop = new AbortController();
-    t.cards.set(ask.id, stop);
-    void Gate.wait(t.port.tools.gate, t.port.id, "", ask.tool, ask.input, ask.what, stop.signal, HOOKS.asked).then((said) => {
-      t.cards.delete(ask.id);
-      if (said !== null) {
-        const msg: ToHold = { $: "answer", id: ask.id, ok: said.ok, note: said.note };
-        t.answers.set(ask.id, msg);
-        Holders.send(t.rec.holder.id, msg);
-      }
-    });
-  }
-
-  // the cards of the calls the holder's log has parked and not answered,
-  // waiting again, so an answer given at once finds them
-  function arm_parked(t: Doing): void {
-    const open = new Map<string, Parked>();
-    for (const { ev } of Hold.told(t.rec.holder.dir)) {
-      if (ev.k === "ask") {
-        open.set(ev.id, ev);
-      } else if (ev.k === "answered" || ev.k === "dropped") {
-        open.delete(ev.id);
-      }
-    }
-    open.forEach((ask) => arm(t, ask));
   }
 
   // a call of Montroop's tools the holder sent, run once: its result sent

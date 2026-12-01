@@ -2,10 +2,9 @@
 // =======
 // A subagent's record in montroop.db, kept across server restarts. A
 // session has runs (a message it works on until it's done with it), each
-// tried again (an attempt) when its holder died; the calls it has parked
-// for the owner's answer; the calls of Montroop's tools its holder had the
-// server run; the messages sent to it not yet taken in; the messages that
-// wake its agent.
+// tried again (an attempt) when its holder died; the calls of Montroop's
+// tools its holder had the server run; the messages sent to it not yet
+// taken in; the messages that wake its agent.
 
 import type { Database } from "bun:sqlite";
 import type { Out } from "./Agent.ts";
@@ -14,10 +13,10 @@ import { clock, SUBAGENT } from "./View.ts";
 import { Wire, type Told } from "./Wire.ts";
 import { wake_text, type Wake } from "./Wake.ts";
 
-export type Status = "running" | "waiting" | "done" | "failed" | "stopped";
+export type Status = "running" | "done" | "failed" | "stopped";
 
-// answered: the last call parked answered; run: a new run or attempt
-type Step = "ask" | "answered" | "ended" | "failed" | "stop" | "run";
+// run: a new run or attempt
+type Step = "ended" | "failed" | "stop" | "run";
 
 // A subagent (one its agent started with the subagent tool) is a session:
 // it runs on its provider's driver, as its job file says (Sessions). repo:
@@ -47,10 +46,6 @@ export type Report = "agent" | "none";
 // report: what the session gave as the run's result
 export type Run = { session: string; n: number; prompt: string; status: Status; attempts: number; why: string; report: string; started: number; ended: number | null };
 
-// ok: the owner's answer, null till then; it stays till the holder says
-// it took it
-export type Parked = { id: string; session: string; tool: string; input: string; what: string; ok: number | null; note: string; at: number };
-
 // input: its arguments as JSON; out: what it did as JSON, null while it
 // runs; kept till its holder took the result, or the session's work ended
 type Called = { id: string; session: string; tool: string; input: string; out: string | null; at: number };
@@ -61,12 +56,11 @@ export type Mode = "queue" | "steer";
 type Say = { id: string; session: string; text: string; mode: Mode; at: number };
 
 // what the server does once a change to the record is in: deliver a wake;
-// show a parked call's card; take a card down (null: every one of the
-// session's); launch the run started on the messages not taken in
+// stop the calls of Montroop's tools the session still runs, its work
+// over; launch the run started on the messages not taken in
 export type Effect =
   | { do: "wake"; wake: Wake }
-  | { do: "card"; parked: Parked }
-  | { do: "uncard"; ask: string | null }
+  | { do: "over" }
   | { do: "next" };
 
 // a wake about a step (about: what makes its id, the same each time the
@@ -74,8 +68,7 @@ export type Effect =
 type Note = { about: string; text: string };
 
 const NEXT: Record<Status, Partial<Record<Step, Status>>> = {
-  running : { ask: "waiting", ended: "done", failed: "failed", stop: "stopped" },
-  waiting : { ask: "waiting", answered: "running", ended: "done", failed: "failed", stop: "stopped" },
+  running : { ended: "done", failed: "failed", stop: "stopped" },
   done    : { run: "running" },
   failed  : { run: "running", stop: "stopped" },
   stopped : { run: "running" },
@@ -88,27 +81,26 @@ const NEXT: Record<Status, Partial<Record<Step, Status>>> = {
 const TABLES: Record<string, string[]> = {
   work_sessions   : ["id text primary key", "name text not null", "agent text not null", "repo text not null", "base text not null", "branch text not null", "worktree text not null", "account text not null", "model text not null", "provider text not null default ''", "effort text not null default ''", "memory integer not null default 0", "write integer not null default 1", "dir text not null", "status text not null", "sdk text not null default ''", "ack integer not null default 0", "launches integer not null default 0", "unit text not null default ''", "sock text not null default ''", "last text not null default ''", "made integer not null", "at integer not null", "archived integer not null default 0", "seen integer not null default 0", "script text not null default ''", "report text not null default 'agent'", "ephemeral integer not null default 0"],
   work_runs       : ["session text not null", "n integer not null", "prompt text not null", "status text not null", "attempts integer not null default 1", "why text not null default ''", "report text not null default ''", "started integer not null", "ended integer", "primary key (session, n)"],
-  work_asks       : ["id text primary key", "session text not null", "tool text not null", "input text not null", "what text not null", "ok integer", "note text not null default ''", "at integer not null"],
   work_says       : ["id text primary key", "session text not null", "text text not null", "mode text not null default 'steer'", "heard integer not null default 0", "at integer not null"],
   work_calls      : ["id text primary key", "session text not null", "tool text not null", "input text not null", "out text", "at integer not null"],
   work_wakes      : ["id text primary key", "agent text not null", "text text not null", "sent integer not null default 0", "at integer not null"],
 };
 
 // what an earlier version made and none reads now: a subagent's
-// questions, and the owner's answers to them
-const GONE = { tables: ["work_questions"], columns: [["work_asks", "answers"]] };
+// questions, and the calls it parked for the owner's approval
+const GONE = ["work_questions", "work_asks"];
 
 let MADE = false;
 
 const LAST = 300;
 
-export const LIVE: Status[] = ["running", "waiting"];
-
+// what an earlier version left: its tables none reads now, and a session
+// it had waiting on the owner's approval, at work again
 function gone(db: Database): void {
-  GONE.tables.forEach((name) => db.run("drop table if exists " + name));
-  for (const [name, column] of GONE.columns) {
-    if ((db.query("select 1 from pragma_table_info(?) where name = ?").all(name, column)).length > 0) {
-      db.run("alter table " + name + " drop column " + column);
+  GONE.forEach((name) => db.run("drop table if exists " + name));
+  for (const name of ["work_sessions", "work_runs"]) {
+    if (db.query("select 1 from sqlite_master where type = 'table' and name = ?").get(name) !== null) {
+      db.run("update " + name + " set status = 'running' where status = 'waiting'");
     }
   }
 }
@@ -153,7 +145,7 @@ export namespace Session {
     return NEXT[status][step] ?? null;
   }
 
-  // who it is on the owner's cards and in its agent's wakes
+  // who it is in its agent's wakes
   export function label(s: Pick<Session, "name">): string {
     return SUBAGENT + s.name;
   }
@@ -214,48 +206,37 @@ export namespace Session {
     })();
   }
 
-  function taken(db: Database, s: Session, { seq, at, ev }: Told): Effect[] {
-    const live = LIVE.includes(s.status);
+  function taken(db: Database, s: Session, { seq, ev }: Told): Effect[] {
+    const live = s.status === "running";
     if (ev.k === "began") {
       db.query("update work_sessions set sdk = ? where id = ?").run(ev.sdk, s.id);
     } else if (ev.k === "text") {
       db.query("update work_sessions set last = ? where id = ?").run(ev.text.trim().slice(-LAST), s.id);
-    } else if (ev.k === "ask" && live) {
-      const parked: Parked = { id: ev.id, session: s.id, tool: ev.tool, input: JSON.stringify(ev.input), what: ev.what, ok: null, note: "", at };
-      db.query("insert or ignore into work_asks (id, session, tool, input, what, at) values (?, ?, ?, ?, ?, ?)").run(parked.id, s.id, parked.tool, parked.input, parked.what, at);
-      step(db, s.id, "ask");
-      const on = "the user's approval in the app, for: " + ev.what.toLowerCase() + " (" + ev.tool + ")";
-      const woke = s.status === "running" ? noted(db, s, String(seq), "waiting", on) : [];
-      return [{ do: "card", parked }, ...woke];
-    } else if (ev.k === "answered" || ev.k === "dropped") {
-      db.query("delete from work_asks where id = ?").run(ev.id);
-      settle(db, s.id);
-      return [{ do: "uncard", ask: ev.id }];
     } else if (ev.k === "limit" && live) {
       return noted(db, s, String(seq), "waiting", "a usage limit, till " + clock(ev.until) + ". It goes on by itself then: nothing to do.");
     } else if (ev.k === "heard") {
       db.query("update work_says set heard = 1 where id = ?").run(ev.id);
     } else if (ev.k === "end") {
       // a subagent's result is its last reply
-      if (ev.ok && LIVE.includes(s.status)) {
+      if (ev.ok && live) {
         db.query("update work_runs set report = ? where session = ? and n = (select max(n) from work_runs where session = ?)").run(ev.text, s.id, s.id);
       }
       const to = step(db, s.id, ev.ok ? "ended" : "failed", ev.ok ? "" : ev.text);
       if (to === null) {
-        return [{ do: "uncard", ask: null }];
+        return [{ do: "over" }];
       }
       const unheard = Session.unheard(s.id);
       const said = (to === "done" ? Session.run(s.id)?.report || ev.text : ev.text) || "(it said nothing)";
       const woke = noted(db, s, String(seq), to, said + (unheard.length > 0 ? "\n\nIt runs again now, on the messages sent to it it hadn't taken in." : ""));
       const next = unheard.length > 0 && rerun(db, s.id, unheard.map((say) => say.text).join("\n\n"), unheard.map((say) => say.id)) !== null;
-      return [{ do: "uncard", ask: null }, ...woke, ...(next ? [{ do: "next" as const }] : [])];
+      return [{ do: "over" }, ...woke, ...(next ? [{ do: "next" as const }] : [])];
     }
     return [];
   }
 
   // a step taken by the session and its latest run; the status it's in
   // now, or null if the step can't happen in the one it was in. Out of
-  // work, nothing it asked waits any longer; stopped, the messages it
+  // work, the calls it sent are forgotten; stopped, the messages it
   // hadn't taken in are dropped
   function step(db: Database, id: string, by: Step, why = ""): Status | null {
     const s = Session.get(id);
@@ -264,25 +245,16 @@ export namespace Session {
       return null;
     }
     const now = Date.now();
-    const end = LIVE.includes(to) ? null : now;
+    const end = to === "running" ? null : now;
     db.query("update work_sessions set status = ?, at = max(at + 1, ?) where id = ?").run(to, now, id);
     db.query("update work_runs set status = ?, why = case when ? = '' then why else ? end, ended = ? where session = ? and n = (select max(n) from work_runs where session = ?)").run(to, why, why, end, id, id);
-    if (!LIVE.includes(to)) {
-      db.query("delete from work_asks where session = ?").run(id);
+    if (to !== "running") {
       db.query("delete from work_calls where session = ?").run(id);
     }
     if (to === "stopped") {
       db.query("update work_says set heard = -1 where session = ? and heard = 0").run(id);
     }
     return to;
-  }
-
-  // at work again once nothing it asked waits
-  function settle(db: Database, id: string): void {
-    const asked = db.query("select count(*) n from work_asks where session = ?").get(id) as { n: number };
-    if (asked.n === 0) {
-      step(db, id, "answered");
-    }
   }
 
   // a wake message kept to send, in the transaction of the step it tells;
@@ -307,7 +279,7 @@ export namespace Session {
       if (s === null || to === null) {
         return null;
       }
-      return [{ do: "uncard" as const, ask: null }, ...(note === null ? [] : noted(db, s, note.about, to, note.text))];
+      return [{ do: "over" as const }, ...(note === null ? [] : noted(db, s, note.about, to, note.text))];
     })();
   }
 
@@ -320,7 +292,7 @@ export namespace Session {
   }
 
   // its latest run tried again on a new holder while it's at work (its
-  // holder gone), unless it waits on someone; null: it can't be now
+  // holder gone); null: it can't be now
   export function retry(id: string): Run | null {
     const db = opened();
     return db.transaction(() => {
@@ -354,28 +326,6 @@ export namespace Session {
     return Session.run(id);
   }
 
-  // what a new holder's welcome says it holds: the calls parked that it no
-  // longer does are dropped
-  export function welcome(id: string, asks: string[]): Effect[] {
-    const db = opened();
-    return db.transaction(() => {
-      const gone = Session.parked(id).filter((p) => !asks.includes(p.id)).map((p) => p.id);
-      gone.forEach((ask) => db.query("delete from work_asks where id = ?").run(ask));
-      if (gone.length > 0) {
-        settle(db, id);
-      }
-      return gone.map((ask) => ({ do: "uncard" as const, ask }));
-    })();
-  }
-
-  export function parked(session: string): Parked[] {
-    return opened().query("select * from work_asks where session = ? order by at").all(session) as Parked[];
-  }
-
-  export function answer(id: string, ok: boolean, note: string): void {
-    opened().query("update work_asks set ok = ?, note = ? where id = ? and ok is null").run(ok ? 1 : 0, note, id);
-  }
-
   export function call(id: string): Called | null {
     return (opened().query("select * from work_calls where id = ?").get(id) as Called | null) ?? null;
   }
@@ -388,7 +338,7 @@ export namespace Session {
   // a call its holder sent, once; false: it came already, or the session
   // is out of work
   export function calling(c: Omit<Called, "out">): boolean {
-    return opened().query("insert or ignore into work_calls (id, session, tool, input, at) select ?, ?, ?, ?, ? where exists (select 1 from work_sessions where id = ? and status in ('running', 'waiting'))").run(c.id, c.session, c.tool, c.input, c.at, c.session).changes > 0;
+    return opened().query("insert or ignore into work_calls (id, session, tool, input, at) select ?, ?, ?, ?, ? where exists (select 1 from work_sessions where id = ? and status = 'running')").run(c.id, c.session, c.tool, c.input, c.at, c.session).changes > 0;
   }
 
   export function called(id: string, out: Out): void {

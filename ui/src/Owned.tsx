@@ -1,12 +1,10 @@
 import { ArrowDownIcon, ArrowUpIcon, XIcon } from "@phosphor-icons/react";
 import { Fragment, useEffect, type ReactNode } from "react";
 import { create } from "zustand";
-import { REPO } from "../../Acts.ts";
 import type { Vendor } from "../../AskAI.ts";
 import { err_why } from "../../Err.ts";
 import { text_of } from "../../Json.ts";
 import { LABELS, Pick, VENDORS } from "../../Pick.ts";
-import { Rules, SCRATCH, type Rule } from "../../Rules.ts";
 import type { Key, Page, Row } from "../../Settings.ts";
 import * as View from "../../View.ts";
 import { holds, note } from "./Montroop.ts";
@@ -20,11 +18,10 @@ type Draft = {
   keys  : Record<string, string>;
   unset : string[];
   profs : Array<[string, string[]]> | null;
-  rules : Rule[] | null;
   bad   : Record<string, string>;
 };
 
-const CLEAN = { set: {}, lists: {}, keys: {}, unset: [], profs: null, rules: null, bad: {} };
+const CLEAN = { set: {}, lists: {}, keys: {}, unset: [], profs: null, bad: {} };
 
 const useSet = create<Draft>(() => ({ page: undefined, ...CLEAN }));
 
@@ -73,10 +70,6 @@ function listed(s: Draft, key: string): string[] {
 
 function profs_of(s: Draft): Array<[string, string[]]> {
   return s.profs ?? Object.entries(s.page?.profiles ?? {}).map(([name, models]): [string, string[]] => [name, [...models]]);
-}
-
-function rules_of(s: Draft): Rule[] {
-  return s.rules ?? (s.page?.ask ?? []).map((r) => ({ ...r }));
 }
 
 // a model pick made whole again after one of its parts changed
@@ -152,20 +145,12 @@ async function save(): Promise<void> {
     twice ? (bad.profiles = "Two profiles have the same name.") : delete bad.profiles;
     profiles = making || twice || JSON.stringify(Object.fromEntries(now)) === JSON.stringify(page.profiles) ? undefined : Object.fromEntries(now);
   }
-  // a rule still being made (no name or no tools yet) waits too
-  let ask: Rule[] | null | undefined;
-  if (s.rules !== null) {
-    const drafting = s.rules.some((r) => r.what.trim() === "" || r.tools.trim() === "");
-    const read = drafting ? null : Rules.read(s.rules);
-    typeof read === "string" ? (bad.ask = read + ".") : delete bad.ask;
-    ask = read === null || typeof read === "string" || JSON.stringify(read) === JSON.stringify(page.ask) ? undefined : JSON.stringify(read) === JSON.stringify(page.built) ? null : read;
-  }
   useSet.setState({ bad });
-  const many = Object.keys(set).length + Object.keys(keys).length + (profiles === undefined ? 0 : 1) + (ask === undefined ? 0 : 1);
+  const many = Object.keys(set).length + Object.keys(keys).length + (profiles === undefined ? 0 : 1);
   if (many === 0) {
     return;
   }
-  const out = await View.post("/api/settings", { version: page.version, set, keys, ...(profiles === undefined ? {} : { profiles }), ...(ask === undefined ? {} : { ask }) });
+  const out = await View.post("/api/settings", { version: page.version, set, keys, ...(profiles === undefined ? {} : { profiles }) });
   const t = useSet.getState();
   if (out.ok !== true) {
     const key = out.key === undefined ? null : text_of(out.key, "null");
@@ -189,7 +174,6 @@ async function save(): Promise<void> {
     keys  : Object.fromEntries(Object.entries(t.keys).filter(([k, x]) => x !== s.keys[k])),
     unset : t.unset.filter((k) => !s.unset.includes(k)),
     profs : profiles !== undefined && same(t.profs, s.profs) ? null : t.profs,
-    rules : ask !== undefined && same(t.rules, s.rules) ? null : t.rules,
   });
 }
 
@@ -355,37 +339,6 @@ function Profiles(): ReactNode {
   );
 }
 
-// the calls the agents wait for a yes before
-function Ask(): ReactNode {
-  const s = useSet();
-  const rules = rules_of(s);
-  const put = (next: Rule[], now: boolean) => change({ rules: next }, "ask", now);
-  const field = (i: number, key: "what" | "tools" | "args", label: string, hint: string) => (
-    <input className={"field" + (key === "what" ? "" : " font-mono text-[0.8125rem]")} value={rules[i][key]} aria-label={label} placeholder={hint} maxLength={2000} spellCheck={false} autoCapitalize="off" onChange={(ev) => put(rules.map((r, k) => (k !== i ? r : key === "args" && ev.target.value.trim() === "" ? { what: r.what, tools: r.tools, args: ev.target.value } : { ...r, [key]: ev.target.value })), false)} onBlur={soon} />
-  );
-  return (
-    <div className="set">
-      <span><small>Your mons wait for your yes before a tool call that matches a rule: a card in the chat, and a notification on devices with notifications on. A rule names tools (<code>*</code> for any characters, <code>!</code> to leave one out; device MCP tools are named <code>device_server__tool</code>) and, if any, a regular expression its arguments must match, in which <code>{SCRATCH}</code> is the device's scratch folder, and <code>{REPO}</code> a folder a recursive delete removes that is a git repository or holds one. Only what a call does counts, not what it reads: of a shell command, the commands that can change something, one per line; a browser command among them (agent-browser) also counts as the tool <code>shell__browser_&lt;command&gt;</code>, its target and values as the arguments. A rule that also counts reads matches what only reads too, and all of a call's arguments.</small></span>
-      {rules.map((_, i) => (
-        <div key={i} className="prof">
-          <div className="flex gap-2">
-            {field(i, "what", "What it is", "What it is, as the card says it")}
-            <button type="button" className="pillbtn px-4 text-[0.875rem] text-bad" onClick={() => put(rules.filter((_x, k) => k !== i), true)}>Delete</button>
-          </div>
-          {field(i, "tools", "Tools", "Tools: shell, *__*send*, !*draft*")}
-          {field(i, "args", "Arguments", "Arguments match (empty: any)")}
-          {rules[i].args.trim() === "" ? null : <label className="opt"><input type="checkbox" checked={rules[i].reads === true} onChange={(ev) => put(rules.map((r, k) => (k !== i ? r : ev.target.checked ? { ...r, reads: true as const } : { what: r.what, tools: r.tools, args: r.args })), true)} /> Also when the call only reads</label>}
-        </div>
-      ))}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="pillbtn px-4 text-[0.875rem]" onClick={() => put([...rules, { what: "", tools: "", args: "" }], false)}>Add rule</button>
-        {JSON.stringify(rules) === JSON.stringify(s.page?.built) ? null : <button type="button" className="pillbtn px-4 text-[0.875rem]" onClick={() => put((s.page?.built ?? []).map((r) => ({ ...r })), true)}>Restore the defaults</button>}
-      </div>
-      <Err at="ask" />
-    </div>
-  );
-}
-
 function Secret({ k }: { k: Key }): ReactNode {
   const s = useSet();
   const [name, about] = KEYS[k.name] ?? [k.name, ""];
@@ -423,8 +376,6 @@ export function Owned(): ReactNode {
         </Fragment>
       ) : null))}
       {page.profiles === null ? null : <><h2 className="label">Profiles</h2><Profiles /></>}
-      <h2 className="label">Ask first</h2>
-      <Ask />
       {keys.length === 0 ? null : <><h2 className="label">Keys</h2>{keys.map((k) => <Secret key={k.name} k={k} />)}</>}
       <p className="lede pt-6 text-[0.875rem]">Montroop version {page.release}</p>
     </form>

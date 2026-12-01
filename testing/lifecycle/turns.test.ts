@@ -8,7 +8,7 @@ import * as config from "../../Config.ts";
 import { Hold } from "../../Hold.ts";
 import type { Spec } from "../../Machine.ts";
 import { Tools } from "../../Tools.ts";
-import { HELD } from "../../Wire.ts";
+import { HELD, VERSION } from "../../Wire.ts";
 import { connect, fake, ROOT, signed, tag, until } from "../rig.ts";
 
 signed(DIR);
@@ -49,11 +49,11 @@ function endpoint(tools: Spec[], prefix: string, out: string): string {
 async function held(ask: Ask, tools: Spec[], out: string, meanwhile = (_dir: string) => Promise.resolve(), shared: Shared = { down: [], views: [] }): Promise<ReturnType<typeof Hold.told>> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "turn-"));
   const { server: _server, ...plain } = ask;
-  fs.writeFileSync(path.join(dir, "start.json"), JSON.stringify({ rules: [], scratch: {}, tools: tools.map((t) => ({ ...t, device: null })), sock: path.join(dir, "hold.sock"), turn: { ask: plain, notes: { [ask.vendor === "claude-sub" ? HELD : ""]: [NOTE] }, shared: { ai: shared, limits: [] } } }));
+  fs.writeFileSync(path.join(dir, "start.json"), JSON.stringify({ tools, sock: path.join(dir, "hold.sock"), turn: { ask: plain, notes: { [ask.vendor === "claude-sub" ? HELD : ""]: [NOTE] }, shared: { ai: shared, limits: [] } } }));
   const p = Bun.spawn(["bun", path.join(ROOT, "Cli.ts"), "hold", dir], { env: { ...process.env, TROOP_DIR: DIR }, stdio: ["ignore", "ignore", "ignore"] });
   let rest = "";
   await connect(dir, {
-    open: (c) => void c.write(JSON.stringify({ $: "hello", v: 7, ack: 0, rules: [], scratch: {} }) + "\n"),
+    open: (c) => void c.write(JSON.stringify({ $: "hello", v: VERSION, ack: 0 }) + "\n"),
     data: (c, d) => {
       const lines = (rest + d.toString()).split("\n");
       rest = lines.pop() ?? "";

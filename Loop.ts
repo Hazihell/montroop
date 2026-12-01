@@ -189,7 +189,7 @@ export namespace Loop {
       return { text: "The input is not a JSON object.", fail: true };
     }
     try {
-      const out = await io.call({ id: use.id, tool: use.name, args: use.input, native: use.name, input: use.input });
+      const out = await io.call({ id: use.id, tool: use.name, input: use.input });
       return { ...out, text: out.text || "(no output)" };
     } catch (err) {
       return { text: err_why(err), fail: true };
