@@ -226,7 +226,8 @@ function snapshot(): string {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const skip = (name: string) => /^claude-/.test(name) || name === "lock" || name === "server.pid" || /^montroop\.db/.test(name);
   for (const name of fs.readdirSync(data).filter((n) => !skip(n))) {
-    fs.cpSync(path.join(data, name), path.join(dir, name), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    // a held turn's socket lives only as long as its holder: nothing to restore
+    fs.cpSync(path.join(data, name), path.join(dir, name), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: (from) => !fs.lstatSync(from).isSocket() });
   }
   const db = path.join(data, "montroop.db");
   if (fs.existsSync(db)) {
@@ -452,10 +453,6 @@ async function apply(args: string[]): Promise<number> {
     throw new Stop("no systemd user service runs " + bin + " (troop serve -d, troop device -d), so nothing could be restarted onto the new build: nothing was changed. --bin FILE installs somewhere else.");
   }
 
-  console.log("==> snapshot ~/.montroop (claude-<name>, the other Claude accounts' sign-ins, left out)");
-  const snap = snapshot();
-  console.log("    " + snap);
-
   let note = resumed ? "resumed " + asked.wants.join(" ") + "; " : "";
   if (resumed) {
     if (!fs.existsSync(WORK)) {
@@ -503,6 +500,10 @@ async function apply(args: string[]): Promise<number> {
     return 0;
   }
 
+  // only a deploy can harm the data, so a dry run takes no snapshot
+  console.log("==> snapshot ~/.montroop (claude-<name>, the other Claude accounts' sign-ins, left out)");
+  const snap = snapshot();
+  console.log("    " + snap);
   const was = fs.existsSync(bin);
   keep_previous(bin, snap, commit);
   install(WORK + "/troop", bin);
