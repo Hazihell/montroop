@@ -220,8 +220,8 @@ export namespace Chat {
     return Team.get(chat.id)?.name ?? "";
   }
 
-  // what every agent shares: the fixed base and the team; then its own:
-  // who it is, its prompt
+  // what every agent shares: the fixed base, the team and the owner's
+  // instructions for all mons; then its own: who it is, its prompt
   // the agent's own part: its name, unless its prompt starts with it
   export function you(name: string, prompt: string): string {
     const named = prompt.startsWith("You are " + name + ".") || prompt.startsWith("You are " + name + ",");
@@ -232,11 +232,13 @@ export namespace Chat {
     const agent = Team.get(chat.id);
     const name = agent?.name ?? "";
     const team = Prompts.prompt("team").split("\n").flatMap((line) => (line.includes("{name}") ? Team.active().map((a) => Prompts.fill(line, { name: a.name, about: a.about })) : [line]));
+    const rules = Team.rules();
     const shared = [
       Prompts.prompt("prompt"),
       Prompts.prompt("instructions"),
       Prompts.prompt("view", { whose: "Your", who: "you", its: "your" }),
       team.join("\n"),
+      ...(rules === "" ? [] : [Prompts.prompt("rules", { rules })]),
     ];
     const own = [
       Chat.you(name, agent === null ? "" : Team.prompt(agent)),
@@ -2057,7 +2059,7 @@ export namespace Main {
     }
     if (action === "edit") {
       const sent = Object.fromEntries(["rename", "about", "picture", "prompt", "claude", "model", "effort", "mcp"].filter((k) => args[k] !== undefined).map((k) => [k === "rename" ? "name" : k, args[k]]));
-      return edit_answer(edit_mon(there, sent, chat), false);
+      return edit_answer(edit_mon(there, sent, chat), false, null);
     }
     if (action === "archive") {
       if (them.archived !== 0) {
@@ -2114,7 +2116,8 @@ export namespace Main {
     const lines = Main.settings_of(a, chat).filter(([k]) => !own || !k.startsWith("mcp ")).map(([k, v]) => k + ": " + v + (Object.hasOwn(more, k) ? " (" + more[k] + ")" : ""));
     const plugs = own ? [] : chat.tools.mcp.all.size === 0 ? ["mcp: none set up"] : [];
     const setups = Setup.listed(chat.id);
-    const after = own ? [setups.length === 0 ? "Worktree setups: none." : setups.join("\n")] : ["archived: " + (a.archived === 0 ? "no" : "yes")];
+    const rules = Team.rules();
+    const after = own ? [setups.length === 0 ? "Worktree setups: none." : setups.join("\n"), rules === "" ? "rules: none" : "rules (the instructions for all mons):\n" + rules] : ["archived: " + (a.archived === 0 ? "no" : "yes")];
     return [...lines, ...plugs, ...after, "prompt (" + (a.prompt === null ? "the default" : own ? "your own" : "its own") + "):", Team.prompt(a)].join("\n");
   }
 
@@ -2223,6 +2226,9 @@ export namespace Main {
     switch (p) {
       case "/api/settings": {
         return await Main.settings(req);
+      }
+      case "/api/rules": {
+        return await rules_http(req);
       }
       case "/api/pins": {
         return await Main.pins(req);
@@ -2564,13 +2570,14 @@ function edit_mon(there: Chat, x: unknown, by: Chat | null): Edited | string {
   return { agent: now, changes, prompt: was === prompt ? null : [was, prompt], kept: a.prompt !== now.prompt };
 }
 
-// an edit's answer to the agents tool, or (own) to the settings tool
-function edit_answer(out: Edited | string, own: boolean): Done {
+// an edit's answer to the agents tool, or (own) to the settings tool, with
+// the instructions for all mons before and after, if it changed them
+function edit_answer(out: Edited | string, own: boolean, rules: [string, string] | null): Done {
   if (typeof out === "string") {
     return { text: out, fail: true };
   }
   const name = out.agent.name;
-  const all = [...out.changes, ...(out.prompt === null ? [] : ["prompt:", Diff.unified(out.prompt[0], out.prompt[1], DIFF_LINES)])];
+  const all = [...out.changes, ...(out.prompt === null ? [] : ["prompt:", Diff.unified(out.prompt[0], out.prompt[1], DIFF_LINES)]), ...(rules === null ? [] : ["rules:", Diff.unified(rules[0], rules[1], DIFF_LINES)])];
   if (all.length === 0) {
     return { text: "Nothing changed: " + (own ? "you have" : name + " has") + " these settings already.", fail: false };
   }
@@ -2578,7 +2585,8 @@ function edit_answer(out: Edited | string, own: boolean): Done {
     return { text: "Edited " + name + ":\n" + all.join("\n"), fail: false };
   }
   const kept = !out.kept ? "" : " Your system prompt before is kept in your prompt history: the user can revert to it in your settings in the app, or you can set it back with prompt.";
-  return { text: "Changed your settings:\n" + all.join("\n") + "\nThey apply from your next turn." + kept, fail: false };
+  const ruled = rules === null || rules[0] === "" ? "" : " The instructions for all mons before are kept in their history: the user can revert to them in Settings in the app.";
+  return { text: "Changed your settings:\n" + all.join("\n") + "\nThey apply from your next turn." + kept + ruled, fail: false };
 }
 
 // the settings tool (Tools.ts SETTINGS): an agent's own settings, none
@@ -2596,8 +2604,34 @@ function own_settings(chat: Chat, args: Record<string, unknown>): Done {
     return { text: "action is show or set.", fail: true };
   }
   const change = Object.fromEntries(Object.entries(args).filter(([k, v]) => k !== "action" && v !== null && v !== undefined));
-  const why = Team.mine_refused(change, chat.mem.leader);
-  return why === null ? edit_answer(edit_mon(chat, change, chat), true) : { text: why, fail: true };
+  const { rules, ...rest } = change;
+  const why = Team.mine_refused(change, chat.mem.leader) ?? (rules === undefined ? null : typeof rules !== "string" ? "rules is text." : Team.rules_wrong(rules));
+  if (why !== null) {
+    return { text: why, fail: true };
+  }
+  const out = edit_mon(chat, rest, chat);
+  const was = Team.rules();
+  if (typeof out !== "string" && typeof rules === "string") {
+    Team.rules_set(rules, Chat.name(chat));
+  }
+  const now = Team.rules();
+  return edit_answer(out, true, was === now ? null : [was, now]);
+}
+
+// /api/rules: GET the instructions for all mons and their history; POST
+// { prompt } to set them, or { id } to revert to a version, as the owner
+async function rules_http(req: Request): Promise<Response> {
+  if (req.method === "GET") {
+    return Response.json({ prompt: Team.rules(), versions: Team.rules_versions() });
+  }
+  if (req.method !== "POST") {
+    return new Response("the instructions for all mons are read or set", { status: 405 });
+  }
+  const x: unknown = await req.json().catch(() => null);
+  const id = get(x, "id");
+  const prompt = id === undefined ? get(x, "prompt") : Team.rules_versions().find((v) => v.id === id)?.prompt;
+  const why = typeof prompt === "string" ? Team.rules_set(prompt, null) : id === undefined ? "prompt is text." : "That version is no longer kept.";
+  return Response.json(why === null ? {} : { error: why }, { status: why === null ? 200 : 400 });
 }
 
 // a script's message, by its token's name, as chat's agent's: "[Script

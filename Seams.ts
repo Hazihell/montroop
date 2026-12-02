@@ -71,7 +71,7 @@ const LEGACY: Record<string, string[]> = {
     "Push.point", "Push.encrypt", "Push.ecdh", "Push.vapid", "Push.subject", "Push.send",
   ],
   "Server.ts": [
-    "Msg", "Chat", "Chat.open", "Chat.pick_name", "Chat.name", "Chat.you", "Chat.system", "Chat.share",
+    "Msg", "Chat.open", "Chat.pick_name", "Chat.name", "Chat.you", "Chat.share",
     "Chat.account", "Chat.say", "Chat.read", "Chat.posted", "Chat.queued", "Chat.pictured", "Chat.writing",
     "Chat.hold", "Chat.pieces", "Chat.voice", "Chat.begin", "Chat.leader", "Chat.ending",
     "Chat.finish", "Chat.from", "Chat.call", "Chat.ended", "Chat.check", "Chat.checked", "Chat.said",

@@ -192,12 +192,13 @@ const AGENTS = spec("agents", "Manage the team's agents: list them (archived one
   effort : { type: "string", description: "Edit: how hard its model thinks, one of the levels show lists." },
   mcp    : { type: "object", additionalProperties: { type: "boolean" }, description: "Edit: MCP servers by name, each true (on) or false (off); this switches them for every agent." },
 }, ["action"]);
-const SETTINGS = spec("settings", "Your own settings, the ones the user sees in your settings in the app. show: each of them, your system prompt and your worktree setups. set: only the fields given change, each checked first, and the answer says what changed, before → after; a changed system prompt keeps the old one in your prompt history, for the user to revert to in the app. Changes apply from your next turn. Change a setting only when the user asked for that change, or agreed to what you proposed. Manage mons, your Claude account and the MCP servers are the user's to change, in the app.", {
+const SETTINGS = spec("settings", "Your own settings, the ones the user sees in your settings in the app. show: each of them, your system prompt, your worktree setups and the instructions for all mons. set: only the fields given change, each checked first, and the answer says what changed, before → after; a changed system prompt keeps the old one in your prompt history, for the user to revert to in the app. Changes apply from your next turn. Change a setting only when the user asked for that change, or agreed to what you proposed. Manage mons, your Claude account and the MCP servers are the user's to change, in the app.", {
   action   : { type: "string", enum: ["show", "set"] },
   name     : { type: "string", description: "Set: your new name." },
   about    : { type: "string", description: "Set: your one line for the chat list and the other mons." },
   picture  : { type: "string", description: "Set: a drawn look, av:shape.eyes.glasses.extra.body.detail, of the parts show lists." },
   prompt   : { type: "string", description: "Set: your whole system prompt: lasting rules only, never a one-time step or setup." },
+  rules    : { type: "string", description: "Set: the instructions for all mons, one text every mon's system prompt carries, yours included; \"\" for none. The text before is kept in its history. Change it only when the user asks." },
   model    : { type: "string", description: "Set: the model your chat runs on, one show lists as offered; vendor:model for another vendor's." },
   effort   : { type: "string", description: "Set: how hard your model thinks, one of the levels show lists." },
   leader   : { type: "boolean", description: "Set: Leader mode, the newest lines of every other mon's memory in each turn." },

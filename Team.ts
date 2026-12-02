@@ -10,15 +10,21 @@ export type Agent = { id: string; name: string; about: string; picture: string; 
 
 type Fields = { name: string; about: string; picture: string; prompt: string | null; claude: string };
 
-// a prompt an agent had, kept when it was changed (who: the agent that
-// changed it, by name; null: the owner); a default one reads with its name now
+// a prompt an agent had, or the rules, kept when it was changed (who: the
+// agent that changed it, by name; null: the owner); an agent's default one
+// reads with its name now
 export type Version = { id: number; at: number; who: string | null; prompt: string };
 
 const SCHEMA = "create table if not exists agents (id text primary key, name text not null, about text not null, picture text not null, prompt text, archived integer not null default 0, made integer not null, unread integer not null default 0, claude text not null default '')";
 
 const PROMPTS = "create table if not exists prompts (id integer primary key, agent text not null, at integer not null, who text, prompt text)";
 
+const RULES = "create table if not exists rules (id integer primary key check (id = 1), prompt text not null)";
+
 const KEPT = 50;
+
+// the rules' versions are kept in prompts under this agent, which no agent's id is
+const RULED = "";
 
 const NAME  = 24;
 const ABOUT = 120;
@@ -34,12 +40,23 @@ const TEXTS = ["name", "about", "picture", "prompt", "claude"];
 
 // what an agent sets of its own settings (the settings tool), and what only
 // the owner changes, in the app, with why
-const MINE = ["name", "about", "picture", "prompt", "model", "effort", "leader", "lines"];
+const MINE = ["name", "about", "picture", "prompt", "rules", "model", "effort", "leader", "lines"];
 const OWNERS: Record<string, string> = {
   manage : "Manage mons, which gives power over the other mons, is the user's to turn on or off, in your settings in the app.",
   claude : "Your Claude account is the user's to pick, in your settings in the app.",
   mcp    : "The MCP servers are switched for every mon at once, by the user in the app.",
 };
+
+// a prompt replaced, kept as agent's newest version, the oldest past KEPT dropped
+function keep(agent: string, prompt: string | null, who: Version["who"]): void {
+  const db = Owner.open();
+  db.query("insert into prompts (agent, at, who, prompt) values (?, ?, ?, ?)").run(agent, Date.now(), who, prompt);
+  db.query("delete from prompts where agent = ? and id not in (select id from prompts where agent = ? order by id desc limit ?)").run(agent, agent, KEPT);
+}
+
+function kept(agent: string): Array<Omit<Version, "prompt"> & { prompt: string | null }> {
+  return Owner.open().query("select id, at, who, prompt from prompts where agent = ? order by id desc").all(agent) as Array<Omit<Version, "prompt"> & { prompt: string | null }>;
+}
 
 export namespace Team {
 
@@ -48,6 +65,7 @@ export namespace Team {
     const db = Owner.open();
     db.run(SCHEMA);
     db.run(PROMPTS);
+    db.run(RULES);
     if (db.query("select 1 from agents").get() !== null) {
       return null;
     }
@@ -191,8 +209,7 @@ export namespace Team {
     const was = Team.get(id);
     db.transaction(() => {
       if (was !== null && was.prompt !== f.prompt) {
-        db.query("insert into prompts (agent, at, who, prompt) values (?, ?, ?, ?)").run(id, Date.now(), who, was.prompt);
-        db.query("delete from prompts where agent = ? and id not in (select id from prompts where agent = ? order by id desc limit ?)").run(id, id, KEPT);
+        keep(id, was.prompt, who);
       }
       db.query("update agents set name = ?, about = ?, picture = ?, prompt = ?, claude = ? where id = ?").run(f.name, f.about, f.picture, f.prompt, f.claude, id);
     })();
@@ -200,8 +217,39 @@ export namespace Team {
   }
 
   export function versions(a: Agent): Version[] {
-    const kept = Owner.open().query("select id, at, who, prompt from prompts where agent = ? order by id desc").all(a.id) as Array<Omit<Version, "prompt"> & { prompt: string | null }>;
-    return kept.map((v) => ({ ...v, prompt: v.prompt ?? Team.default_prompt(a.name) }));
+    return kept(a.id).map((v) => ({ ...v, prompt: v.prompt ?? Team.default_prompt(a.name) }));
+  }
+
+  // the instructions for all mons, which every mon's system prompt
+  // carries ("": none)
+  export function rules(): string {
+    return (Owner.open().query("select prompt from rules").get() as { prompt: string } | null)?.prompt ?? "";
+  }
+
+  export function rules_wrong(text: string): string | null {
+    return text.trim().length > OWN ? "The instructions for all mons hold at most " + OWN / 1024 + " KB." : null;
+  }
+
+  // the rules set to text: why not, or null. The ones before go into
+  // their history, unless they were none
+  export function rules_set(text: string, who: Version["who"]): string | null {
+    const wrong = Team.rules_wrong(text);
+    const was = Team.rules();
+    if (wrong !== null || text.trim() === was) {
+      return wrong;
+    }
+    const db = Owner.open();
+    db.transaction(() => {
+      if (was !== "") {
+        keep(RULED, was, who);
+      }
+      db.query("insert into rules (id, prompt) values (1, ?) on conflict (id) do update set prompt = excluded.prompt").run(text.trim());
+    })();
+    return null;
+  }
+
+  export function rules_versions(): Version[] {
+    return kept(RULED) as Version[];
   }
 
   export function archive(id: string, on: boolean): void {
