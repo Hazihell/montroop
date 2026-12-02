@@ -1357,6 +1357,53 @@
     line-height: 1.4;
   }
 
+  /* the skills a / in the box calls, in a sheet as the pill's */
+  .slash {
+    gap: 0;
+    max-height: min(19.5rem, 46dvh);
+    padding: 0.375rem;
+    overscroll-behavior: contain;
+    border-radius: 1.5rem;
+  }
+  .slash button {
+    display: grid;
+    gap: 0.125rem;
+    min-height: 3.25rem;
+    padding: 0.4375rem 0.875rem;
+    border-radius: 1.125rem;
+    text-align: left;
+    scroll-margin: 0.375rem;
+  }
+  .slash button[aria-selected="true"] {
+    background: var(--raise);
+  }
+  .slash span {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .slash b {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .slash i {
+    flex: none;
+    margin-left: auto;
+    color: var(--dim);
+    font-size: 0.75rem;
+    font-style: normal;
+  }
+  .slash small {
+    overflow: hidden;
+    color: var(--mid);
+    font-size: 0.8125rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* a setting: what it is, then its control */
   .set {
     display: grid;

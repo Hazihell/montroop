@@ -18,7 +18,7 @@ import { Room } from "./Room.ts";
 import { Team } from "./Team.ts";
 import * as Timer from "./Timer.ts";
 import * as Pins from "./Pins.ts";
-import { PING, type BgJob } from "./View.ts";
+import { PING, type BgJob, type Slash } from "./View.ts";
 import { err_why } from "./Err.ts";
 import { get, list as items, rec, text_of } from "./Json.ts";
 import { wake_relayed, wake_text } from "./Wake.ts";
@@ -262,12 +262,18 @@ export namespace Tools {
     return { text: Prompts.prompt("devices", { devices: lines.length === 0 ? Prompts.prompt("devices-none") : lines.join("\n"), id, media: dir + "/docs/media/", shared }) + "\n\n", mark: false };
   }
 
-  // the devices' skills, but those in a folder its reader's provider lists
-  // itself (own: their real paths on this computer)
+  // the devices' skills, but those for the user only and those in a folder
+  // its reader's provider lists itself (own: their real paths on this computer)
   export function skills(tools: Tools, own: ReadonlySet<string>): Block {
-    const listed = (s: Skill) => !own.has(real(s.dir));
-    const lines = Tools.opened(tools).flatMap(([name, d]) => d.skills.filter(listed).toSorted((a, b) => Mcp.by_name(a.name, b.name)).map((s) => "- " + name + ": " + s.name + ": " + s.description.replace(/\s+/g, " ")));
+    const listed = (s: Skill) => !s.user && !own.has(real(s.dir));
+    const lines = Tools.opened(tools).flatMap(([name, d]) => d.skills.filter(listed).toSorted((a, b) => Mcp.by_name(a.name, b.name)).map((s) => "- " + name + ": " + s.name + ": " + s.description));
     return { text: lines.length === 0 ? "" : Prompts.prompt("skills") + "\n" + lines.join("\n") + "\n\n", mark: false };
+  }
+
+  // the skills a message calls by /name, the user's own too: by name, then
+  // by device
+  export function slashes(tools: Tools): Slash[] {
+    return Tools.opened(tools).flatMap(([device, d]) => d.skills.map((s) => ({ name: s.name, description: s.description, device }))).toSorted((a, b) => Mcp.by_name(a.name, b.name));
   }
 
   export async function look(tools: Tools, only: string | null = null): Promise<void> {
@@ -285,10 +291,14 @@ export namespace Tools {
       const out = await run.out;
       clearTimeout(timer);
       if (!late) {
+        const was = JSON.stringify(d.skills);
         try {
           d.skills = out.fail ? [] : (JSON.parse(out.text) as Skill[]);
         } catch {
           d.skills = [];
+        }
+        if (JSON.stringify(d.skills) !== was) {
+          tools.hub.change();
         }
       }
     }));

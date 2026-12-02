@@ -1,6 +1,7 @@
 import { AlarmIcon, CaretRightIcon, ClockClockwiseIcon, GearSixIcon, PaintBrushIcon, PlayIcon, TerminalWindowIcon, TreeStructureIcon, BrainIcon } from "@phosphor-icons/react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode } from "react";
+import { useGone } from "./Pages.tsx";
 import type { Timer } from "../../Timer.ts";
 import { timer_when } from "../../Timer.ts";
 import * as View from "../../View.ts";
@@ -137,17 +138,12 @@ export function Menu({ agent, face, close, leaving, gone }: { agent: string; fac
   const going = useGoing(agent);
   const full = useContext(agent);
   const state = useMontroop((s) => (s.offline ? "Offline" : MOODS[mood]));
+  useGone(box, leaving, gone);
   useEffect(() => {
-    if (!leaving) {
-      return undefined;
+    if (leaving) {
+      face?.focus({ preventScroll: true });
     }
-    face?.focus({ preventScroll: true });
-    let on = true;
-    void Promise.allSettled((box.current?.getAnimations() ?? []).map((move) => move.finished)).then(() => on && gone());
-    return () => {
-      on = false;
-    };
-  }, [leaving, gone, face]);
+  }, [leaving, face]);
   useEffect(() => {
     const el = box.current;
     if (el === null || leaving) {

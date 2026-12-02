@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardE
 import * as View from "../../View.ts";
 import { useStep } from "./Back.tsx";
 import { act, holds, note, useMontroop, voice } from "./Montroop.ts";
-import { useLeaving } from "./Pages.tsx";
+import { useGone, useLeaving } from "./Pages.tsx";
 import { viewer_open } from "./Viewer.tsx";
 
 // on a phone Enter is a new line: its keyboard has no Shift+Enter
@@ -142,12 +142,9 @@ function Knobs({ opener, shut, leaving, gone }: { opener: React.RefObject<HTMLBu
     if (sheet.current?.contains(document.activeElement)) {
       opener.current?.focus({ preventScroll: true });
     }
-    let on = true;
-    void Promise.allSettled((sheet.current?.getAnimations() ?? []).map((move) => move.finished)).then(() => on && gone());
-    return () => {
-      on = false;
-    };
-  }, [leaving, gone, shut, opener]);
+    return undefined;
+  }, [leaving, shut, opener]);
+  useGone(sheet, leaving, gone);
   return (
     <div ref={sheet} className={"sheet" + (leaving ? " leaving" : "")} inert={leaving} role="menu" aria-label="Model and memory">
       {knobs.filter((k) => k.choices.length > 1).map((k) => (
@@ -179,10 +176,32 @@ function Knobs({ opener, shut, leaving, gone }: { opener: React.RefObject<HTMLBu
   );
 }
 
+// the skills a / at the start of the text calls, as it is typed: a tap or
+// click picks one, and the keys do in the text (Composer's key); closed, it
+// stays drawn, its last skills in it, until it has faded
+function Slashes({ id, found, on, choose, point, leaving, gone }: { id: string; found: View.Slash[]; on: number; choose: (s: View.Slash) => void; point: (k: number) => void; leaving: boolean; gone: () => void }): ReactNode {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    document.getElementById(id + "-" + on)?.scrollIntoView({ block: "nearest" });
+  }, [id, on]);
+  useGone(list, leaving, gone);
+  return (
+    <div ref={list} id={id + "-skills"} className={"sheet slash" + (leaving ? " leaving" : "")} inert={leaving} role="listbox" aria-label="Skills">
+      {found.map((s, k) => (
+        <button key={s.name} id={id + "-" + k} type="button" role="option" aria-selected={k === on} tabIndex={-1} onClick={() => choose(s)} onPointerMove={(ev) => ev.pointerType === "mouse" && k !== on && point(k)}>
+          <span><b>/{s.name}</b>{s.device === "" ? null : <i>{s.device}</i>}</span>
+          <small>{s.description}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Composer({ agent, name }: { agent: string; name: string }): ReactNode {
   const stoppable = useMontroop((s) => s.stoppable);
   const knobs = useMontroop((s) => s.knobs);
   const hearing = useMontroop((s) => s.hearing);
+  const skills = useMontroop((s) => s.skills);
   const draft = "montroop.draft." + agent;
   const [text, setText] = useState(() => sessionStorage.getItem(draft) ?? "");
   const [items, setItems] = useState<Item[]>([]);
@@ -202,6 +221,19 @@ export function Composer({ agent, name }: { agent: string; name: string }): Reac
   const rec = useRef<MediaRecorder | null>(null);
   const after = useRef(false);
   const id = useId();
+  // the skills the text calls; Escape closes them for the text it was
+  // pressed on; at: the one the arrow keys are on
+  const [esc, setEsc] = useState<string | null>(null);
+  const [at, setAt] = useState(0);
+  const found = View.slash_find(skills, text);
+  const listing = found.length > 0 && esc !== text && stream === null && menu === false;
+  const [slashes, faded] = useLeaving(listing);
+  const [was, setWas] = useState(text);
+  if (listing && was !== text) {
+    setWas(text);
+  }
+  const list = listing ? found : View.slash_find(skills, was);
+  const on = Math.min(at, list.length - 1);
   useLetGo(area);
   const blank = text.trim() === "" && items.length === 0;
   const open = FULL || focused || kept || text !== "" || items.length > 0 || stream !== null || menu === "on";
@@ -215,7 +247,13 @@ export function Composer({ agent, name }: { agent: string; name: string }): Reac
 
   const type = (next: string) => {
     setText(next);
+    setAt(0);
     sessionStorage.setItem(draft, next);
+  };
+
+  const choose = (s: View.Slash) => {
+    type("/" + s.name + " ");
+    area.current?.focus();
   };
 
   const send = (now: Item[] = items) => {
@@ -318,6 +356,21 @@ export function Composer({ agent, name }: { agent: string; name: string }): Reac
   };
 
   const key = (ev: KeyboardEvent) => {
+    if (listing && !ev.nativeEvent.isComposing) {
+      const step = ev.key === "ArrowDown" ? 1 : ev.key === "ArrowUp" ? -1 : 0;
+      const picks = (ev.key === "Enter" && !ev.shiftKey) || (ev.key === "Tab" && !ev.shiftKey);
+      if (step !== 0 || picks || ev.key === "Escape") {
+        ev.preventDefault();
+        if (step !== 0) {
+          setAt((on + step + list.length) % list.length);
+        } else if (picks) {
+          choose(list[on]);
+        } else {
+          setEsc(text);
+        }
+        return;
+      }
+    }
     if (ev.key === "Enter" && !ev.shiftKey && !TOUCH && !ev.nativeEvent.isComposing) {
       ev.preventDefault();
       send();
@@ -394,6 +447,7 @@ export function Composer({ agent, name }: { agent: string; name: string }): Reac
       {menu === "on" ? <button type="button" className="veil" aria-label="Close" onMouseDown={hold} onClick={shut} /> : null}
       <form ref={box} className={"box gl" + (open ? " open" : "") + (menu === false ? "" : " up")} onSubmit={(ev) => { ev.preventDefault(); send(); }} onMouseDown={hold} onFocus={() => { setFocused(true); setKept(false); }} onBlur={(ev) => ev.currentTarget.contains(ev.relatedTarget) || setFocused(false)}>
         {menu === false ? null : <Knobs opener={opener} shut={shut} leaving={menu === "leaving"} gone={gone} />}
+        {slashes === false ? null : <Slashes id={id} found={list} on={on} choose={choose} point={setAt} leaving={slashes === "leaving"} gone={faded} />}
         <div className="words">
           {items.length === 0 ? null : (
             <ul>
@@ -410,7 +464,7 @@ export function Composer({ agent, name }: { agent: string; name: string }): Reac
             </ul>
           )}
           {stream === null
-            ? <textarea ref={area} id={id} rows={1} placeholder={hint} aria-label={hint} enterKeyHint={TOUCH ? "enter" : "send"} value={text} onChange={(ev) => type(ev.target.value)} onKeyDown={key} onPaste={paste} />
+            ? <textarea ref={area} id={id} rows={1} placeholder={hint} aria-label={hint} aria-autocomplete="list" aria-controls={listing ? id + "-skills" : undefined} aria-activedescendant={listing ? id + "-" + on : undefined} enterKeyHint={TOUCH ? "enter" : "send"} value={text} onChange={(ev) => type(ev.target.value)} onKeyDown={key} onPaste={paste} />
             : <Meter stream={stream} />}
         </div>
         <div className="bar">

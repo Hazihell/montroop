@@ -75,6 +75,22 @@ for (const [name, more] of [["api", {}], ["claude code", SUB]] as const) {
     expect(held).toEqual([["user", "T: go"], ["tool", 'date {"id":0}'], ["tool", 'date {"id":1}'], ["user", "T also this"], ["reply", "ok"]]);
   }, 60e3);
 
+  test.concurrent(name + ": a /name that comes in mid-turn steers a held turn with its skill, as the server's own call", async () => {
+    const [held, own] = await both(more, async (k, t) => {
+      await k.device("box", {}, { ["sk-" + t]: "Its skill." });
+      await fake.next(t + ": go", { what: "tool", calls: [["date", { id: 0 }], ["date", { id: 1 }]], pace: 3000 });
+      await k.tell(t + ": go");
+      await until("its first call", async () => (await fake.seen(t + ": go")).length > 0);
+      await k.tell("/sk-" + t + " also this");
+      await replied(k, t);
+      const steered = (await fake.last("/sk-" + t)).map((m) => m.text).find((text) => text.includes("/sk-" + t + " also this")) ?? "";
+      expect(steered).toContain("/sk-" + t + " also this\n\nIts /name called your skill tool for you, as if you had: skill {\"device\":\"box\",\"name\":\"sk-" + t + "\"}, which gave:\n\nSkill sk-" + t + ", in ");
+      expect(steered).toContain("description: Its skill.");
+    });
+    expect(held).toEqual(own);
+    expect(held).toEqual([["user", "T: go"], ["tool", 'date {"id":0}'], ["tool", 'date {"id":1}'], ["user", "/sk-T also this"], ["tool", 'skill {"device":"box","name":"sk-T"}'], ["reply", "ok"]]);
+  }, 60e3);
+
   test.concurrent(name + ": a held turn stopped mid-turn ends as the server's own call does, and the next turn is told", async () => {
     const [held, own] = await both(more, async (k, t) => {
       await fake.next(t + ": go", { what: "tool", calls: [["date", { id: 0 }], ["date", { id: 1 }]], pace: 4000 });

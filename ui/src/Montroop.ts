@@ -25,6 +25,7 @@ type Montroop = {
   talk      : View.Talk | null;
   knobs     : View.Knob[];
   plugs     : View.Plug[];
+  skills    : View.Slash[];
   hearing   : boolean;
   importing : View.Progress | null;
   note      : string;
@@ -59,7 +60,7 @@ const v = View.view_new(AGENT.exec(location.pathname)?.[1] ?? localStorage.getIt
 // the chat on screen, counted read by the server while the window has focus
 const SEEN = { agent: null as string | null, at: 0, on: false, ws: null as WebSocket | null };
 
-export const useMontroop = create<Montroop>(() => ({ signed: null, agent: v.agent, loaded: false, greeted: false, offline: false, team: [], rows: [], tail: [], stoppable: false, mood: "idle", timers: [], jobs: [], talk: null, knobs: [], plugs: [], hearing: false, importing: null, note: "", stale: false, intro: localStorage.getItem(INTRO) === null && !new URLSearchParams(location.search).has("skip"), welcome: false }));
+export const useMontroop = create<Montroop>(() => ({ signed: null, agent: v.agent, loaded: false, greeted: false, offline: false, team: [], rows: [], tail: [], stoppable: false, mood: "idle", timers: [], jobs: [], talk: null, knobs: [], plugs: [], skills: [], hearing: false, importing: null, note: "", stale: false, intro: localStorage.getItem(INTRO) === null && !new URLSearchParams(location.search).has("skip"), welcome: false }));
 
 let due = false;
 // a piece of a reply streaming in changes only the tail: the chat's rows
@@ -156,6 +157,7 @@ function draw(rows = true): void {
       talk      : v.talk,
       knobs     : View.view_pick(v),
       plugs     : v.mcp,
+      skills    : v.skills,
       hearing   : v.out.some((p) => p.msg.$ === "voice"),
       importing : v.importing,
       ...(note === undefined ? {} : { note }),

@@ -152,3 +152,34 @@ test.concurrent("the owner writes the instructions for all mons in Settings, sav
   expect(((await k.api("GET", "/api/rules")).json as { prompt: string }).prompt).toBe("Answer in Portuguese.");
   await k.kill();
 });
+
+test.concurrent("the owner types / and picks one of the devices' skills from the list, by tap or by keys", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await k.device("box", {}, { ["deploy-" + t]: "Check a deploy.", ["release-" + t]: "Draft release notes.", ["review-" + t]: "Review a pull request." });
+  const page = await phone(k, true);
+  await page.goto(k.url + "/a/" + k.agent);
+  const box = page.getByRole("textbox", { name: "Message Montroop" });
+  const skills = page.getByRole("listbox", { name: "Skills" }).getByRole("option");
+
+  await box.fill("/");
+  await until("the skills listed", async () => (await skills.allInnerTexts()).length === 3);
+  expect((await skills.allInnerTexts()).map((s) => s.split("\n")[0])).toEqual(["/deploy-" + t, "/release-" + t, "/review-" + t]);
+  await skills.first().click();
+  expect(await box.inputValue()).toBe("/deploy-" + t + " ");
+  await page.getByRole("listbox", { name: "Skills" }).waitFor({ state: "detached" });
+
+  await box.fill("/re");
+  await until("the list filtered", async () => (await skills.allInnerTexts()).length === 2);
+  await box.press("ArrowDown");
+  expect(await skills.nth(1).getAttribute("aria-selected")).toBe("true");
+  await box.press("Enter");
+  expect(await box.inputValue()).toBe("/review-" + t + " ");
+
+  await box.fill("/");
+  await skills.first().waitFor();
+  await box.press("Escape");
+  await page.getByRole("listbox", { name: "Skills" }).waitFor({ state: "detached" });
+  expect(await box.inputValue()).toBe("/");
+  await k.kill();
+});

@@ -19,8 +19,9 @@ type Entry = { kind: Kind; text: string; echo?: string; date?: string; images?: 
 export type Queued = { kind: Kind; text: string };
 
 // from: another agent's message, whose it is; origin: the chat its chain
-// of messages started in
-export type Pending = Queued & { images: string[]; act?: string; from?: string; origin?: string };
+// of messages started in; call: the user's /name ran its skill, as the agent's
+// skill tool would: that call's message, logged right after it
+export type Pending = Queued & { images: string[]; act?: string; from?: string; origin?: string; call?: { of: string; text: string; result: number } };
 
 type Of = { tool: string; apart: boolean };
 
@@ -108,6 +109,7 @@ type Offered = {
 type ChatSet = {
   timers    : Timer[];
   mcp       : Plug[];
+  skills    : Slash[];
   talk      : Talk | null;
   bg        : BgJob[];
 };
@@ -124,6 +126,13 @@ export type Talk = { from: number; used: number; tokens: number; window: number;
 
 export type Plug = { name: string; on: boolean };
 
+// a skill on an open device, which a message calls by /name; the first
+// device by name runs it when several have one of that name
+export type Slash = { name: string; description: string; device: string };
+
+// a message's /name: its first word, if a skill's name (Machine.skills)
+export const SLASH = /^\/([a-z0-9-]{1,64})(?=\s|$)/;
+
 // a shell call's command that outlasted its call and still runs on its
 // device, as job id
 export type BgJob = { device: string; id: string };
@@ -133,7 +142,7 @@ export const MOVED = "(moved to the background after ";
 const MOVED_AS = new RegExp("\\" + MOVED + "\\d+ s as job (\\w+), pid ", "g");
 
 // what the view holds of one agent's chat
-const CHAT = ["busy", "wait", "importing", "limit", "queue", "sent", "sums", "again", "timers", "talk", "bg", "pick", "mcp", "parts", "turn", "nodes", "whole", "firsts", "open", "live", "minds"] as const;
+const CHAT = ["busy", "wait", "importing", "limit", "queue", "sent", "sums", "again", "timers", "talk", "bg", "pick", "mcp", "skills", "parts", "turn", "nodes", "whole", "firsts", "open", "live", "minds"] as const;
 type Chat = { [K in (typeof CHAT)[number]]: View[K] };
 
 // agent: the agent whose chat is wanted; on: whose chat the server sends
@@ -328,6 +337,19 @@ function Cap(text: string): Row {
 
 export const TOKEN = 3;
 
+// the skills a message box's text, while it is a / and part of a name, may
+// call: each name once, those it starts first, then those it is in;
+// device: given only when another device has a skill of that name
+export function slash_find(all: Slash[], text: string): Slash[] {
+  const typed = /^\/([a-z0-9-]*)$/i.exec(text)?.[1].toLowerCase();
+  if (typed === undefined) {
+    return [];
+  }
+  const firsts = all.filter((s, k) => all.findIndex((x) => x.name === s.name) === k);
+  const found = firsts.filter((s) => s.name.includes(typed)).toSorted((a, b) => Number(!a.name.startsWith(typed)) - Number(!b.name.startsWith(typed)));
+  return found.map((s) => ({ ...s, device: all.some((x) => x.name === s.name && x.device !== s.device) ? s.device : "" }));
+}
+
 export function talk_percent(talk: Talk): number {
   return Math.ceil(talk.used * 100);
 }
@@ -360,6 +382,7 @@ export function view_new(agent: string): View {
     again     : null,
     timers    : [],
     mcp       : [],
+    skills    : [],
     talk      : null,
     bg        : [],
     held      : "",
@@ -535,8 +558,8 @@ export function view_copy(v: View, from: number): Server[] {
       nodes[id + "+" + n] = node;
     }
   }
-  const { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, talk, bg, thinking } = v;
-  const state = { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, talk, bg, thinking };
+  const { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, skills, talk, bg, thinking } = v;
+  const state = { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, skills, talk, bg, thinking };
   return [{ $: "state", agent: v.agent, ...state }, { $: "know", nodes, whole }, { $: "view", parts, turn: v.turn }, { $: "live", live: v.live }];
 }
 
@@ -573,8 +596,8 @@ export function view_act(v: View, act: Act): Client[] {
         v.notes.push("/goal needs one: /goal <message>.");
         return [];
       }
-      if (word !== undefined && goal === null) {
-        v.notes.push(word + " is no command; nothing was sent.");
+      if (word !== undefined && goal === null && !v.skills.some((s) => "/" + s.name === word)) {
+        v.notes.push(word + " is no command or skill; nothing was sent.");
         return [];
       }
       const blob = new Blob([...images, text]);

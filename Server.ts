@@ -38,7 +38,7 @@ import { Subagents } from "./Subagents.ts";
 import { SEARCHES, Tools, type Ran, type Seat } from "./Tools.ts";
 import { Script } from "./Script.ts";
 import { Token } from "./Token.ts";
-import { ACTIVE, FRAME, IDLE, IMAGES, limit_note, LINES, LINES_MOST, live_push, PING, QUIT, SUMMARIES, TICK, TURN, WIRE, type Answer, type Live, type Part, type Pending, type Queued, type Server as Out, type Sums, type Talk as Meter, TOKEN, type Wait, type Mate } from "./View.ts";
+import { ACTIVE, FRAME, IDLE, IMAGES, limit_note, LINES, LINES_MOST, live_push, PING, QUIT, SUMMARIES, TICK, TURN, WIRE, type Answer, type Live, type Part, type Pending, type Queued, type Server as Out, SLASH, type Sums, type Talk as Meter, TOKEN, type Wait, type Mate } from "./View.ts";
 import * as Web from "./Web.ts";
 import * as config from "./Config.ts";
 import { err_stack, err_why } from "./Err.ts";
@@ -141,6 +141,9 @@ const BODIES     = ["say", "import", "voice"];
 const PAIR       = 200;
 
 const PICTURED   = 20;
+
+// the longest a /name's skill takes to load from its device
+const SLASH_WAIT = 10e3;
 
 const READ       = 2 ** 20;
 
@@ -276,8 +279,24 @@ export namespace Chat {
     }
     const text = (await Chat.read(body, at, body.size - at)).toString("utf8");
     const pics = [...images, ...await Chat.pictured(chat, text, images)];
-    const why = await Run.take(chat.main, { kind: "user", text, images: pics, act: id });
+    const why = await Run.take(chat.main, { kind: "user", text, images: pics, act: id, ...await slashed(chat, text) });
     return why === null ? {} : { error: why };
+  }
+
+  // a message's /name, when a skill on an open device has that name: the
+  // skill tool's call for it, run as the agent's own call would be, for the
+  // turn that takes the message (a running one's too) to have it
+  async function slashed(chat: Chat, text: string): Promise<{ call?: Pending["call"] }> {
+    const name = SLASH.exec(text)?.[1];
+    const device = Tools.slashes(chat.tools).find((s) => s.name === name)?.device;
+    if (name === undefined || device === undefined) {
+      return {};
+    }
+    const input = { device, name };
+    const of = "slash-" + crypto.randomUUID();
+    const out = await Tools.call(chat.tools, chat.who, "skill", input, AbortSignal.timeout(SLASH_WAIT), of);
+    const head = "skill " + JSON.stringify(input);
+    return { call: { of, text: head + "\n" + (out.fail ? "error: " : "") + out.text, result: head.length } };
   }
 
   export async function read(body: Body, at: number, n: number): Promise<Buffer<ArrayBuffer>> {
@@ -299,7 +318,8 @@ export namespace Chat {
       chat.mem.origin = origin;
       Memory.save(chat.mem);
     }
-    return Chat.push(chat, post.kind, post.text, post.images, post.act, post.from === undefined ? {} : { from: post.from }, true);
+    const msg = Chat.push(chat, post.kind, post.text, post.images, post.act, post.from === undefined ? {} : { from: post.from }, true);
+    return post.call === undefined ? msg : { id: msg.id, end: Chat.put(chat, { kind: "tool", tool: "skill", ...post.call }, true).end };
   }
 
   export function queued(chat: Chat, run: Run<Pending, Msg>): void {
@@ -421,7 +441,7 @@ export namespace Chat {
   function said_of(chat: Chat, post: Pending): Said {
     const text = post.text.toWellFormed();
     const from = post.kind === "user" ? Prompts.sender("user") : post.kind !== "work" ? Prompts.sender("app") : post.from !== undefined ? Team.get(post.from)?.name ?? Prompts.sender("agent") : wake_sender(text);
-    return { text, imgs: Memory.images_named(chat.mem, post.images), from };
+    return { text: text + (post.call === undefined ? "" : called(Memory.call_of(post.call))), imgs: Memory.images_named(chat.mem, post.images), from };
   }
 
   export function begin(chat: Chat): void {
@@ -606,12 +626,20 @@ export namespace Chat {
   }
 
   // messages a to b, sent by who their kind says: a report or a timer's
-  // message is work, the app's own (a go-on, a restart, the goal) a note
+  // message is work, the app's own (a go-on, a restart, the goal) a note;
+  // the user's with the skill call its /name made, logged after it
   export function said(mem: Memory, a: number, b: number): Said {
     const { kind, text } = Memory.at(mem, a);
     const sender = Memory.at(mem, a).from;
     const from = kind === "user" ? Prompts.sender("user") : kind !== "work" ? Prompts.sender("app") : sender !== undefined ? Team.get(sender)?.name ?? Prompts.sender("agent") : wake_sender(text);
-    return { ...Memory.say(mem, a, b), from };
+    const k = Array.from({ length: b - a }, (_, j) => a + j).find((i) => Memory.at(mem, i).kind === "tool") ?? b;
+    const said = Memory.say(mem, a, k);
+    return { ...said, text: said.text + (k === b ? "" : called(Memory.call_of({ text: Memory.say(mem, k, b).text, result: Memory.at(mem, k).result }))), from };
+  }
+
+  // a /name's skill call, after its message, as the model gets it
+  function called({ text, echo }: { text: string; echo?: string }): string {
+    return "\n\n" + Prompts.prompt("slash", { call: text }) + "\n\n" + (echo ?? "");
   }
 
   function wake_sender(text: string): string {
@@ -1391,7 +1419,7 @@ export namespace Chat {
     const queue: Queued[] = run.queue.map(({ q }) => ({ kind: q.kind, text: shown(q.text) }));
     const sent = run.sent.flatMap(({ m }) => Array.from({ length: m.end - m.id }, (_, k) => m.id + k));
     const bg = Tools.bg(chat.tools, (agent) => agent === chat.who);
-    return { $: "state", agent: chat.id, busy: run.busy, wait: Chat.waits(chat), pick: chat.pick, ...config.OFFER, importing, limit: run.limit, queue, sent, sums: Chat.sums(chat), again: chat.mem.again, timers, mcp, talk, bg, build: Web.BUILD, thinking: config.THINKING };
+    return { $: "state", agent: chat.id, busy: run.busy, wait: Chat.waits(chat), pick: chat.pick, ...config.OFFER, importing, limit: run.limit, queue, sent, sums: Chat.sums(chat), again: chat.mem.again, timers, mcp, skills: Tools.slashes(chat.tools), talk, bg, build: Web.BUILD, thinking: config.THINKING };
   }
 
   export function sums(chat: Chat): Sums | null {

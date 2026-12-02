@@ -101,7 +101,7 @@ const LEGACY: Record<string, string[]> = {
   ],
   "Tools.ts": [
     "Tools.base", "Tools.fetch", "Tools.answer",
-    "Tools.listed", "Tools.call", "Tools.schedule", "Tools.device_name", "Tools.sync",
+    "Tools.listed", "Tools.schedule", "Tools.device_name", "Tools.sync",
     "Tools.jobs_gone", "Tools.detach_unless_back", "Tools.forget", "Tools.same_prefix_note", "Tools.plug",
     "Tools.held", "Tools.track", "Tools.report",
   ],

@@ -19,7 +19,9 @@ type Probe = {
 // defer: Claude Code loads it only once the model finds it by ToolSearch
 export type Spec = { name: string; info: string; schema: object; defer?: boolean };
 
-export type Skill = { name: string; description: string; dir: string };
+// user: for the user to invoke, by /name in a message (its SKILL.md says
+// disable-model-invocation: true), so no prompt lists it
+export type Skill = { name: string; description: string; dir: string; user: boolean };
 
 type Op = { s: " " | "-" | "+"; x: string };
 
@@ -642,7 +644,7 @@ export namespace Machine {
       const [named, description] = [get(head, "name"), get(head, "description")];
       const ok = typeof named === "string" && /^[a-z0-9-]{1,64}$/.test(named) && typeof description === "string" && description.trim() !== "";
       if (ok && !found.has(named)) {
-        found.set(named, { name: named, description: description.trim().slice(0, 1024), dir: path.dirname(file) });
+        found.set(named, { name: named, description: description.trim().replace(/\s+/g, " ").slice(0, 1024), dir: path.dirname(file), user: get(head, "disable-model-invocation") === true });
       }
     }
     return [...found.values()];
