@@ -44,7 +44,7 @@ troop update apply current            the same for the clone's main as it is, no
 troop update apply --resume           go on after you fixed what it stopped on
 troop update rollback                 put the previous binary back and restart
 troop update gate [dir]               the cache test alone, on a checkout (default: this clone)
-Options: --src DIR (the git clone; remembered), --bin FILE (where troop is installed), --base BRANCH (main)`;
+Options: --src DIR (the git clone; remembered), --bin FILE (where troop is installed), --base BRANCH (the default branch of the clone's origin)`;
 
 function sh(cmd: string[], cwd?: string, env: Record<string, string> = {}): Out {
   const p = Bun.spawnSync(cmd, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env }, stdout: "pipe", stderr: "pipe" });
@@ -78,6 +78,15 @@ function source(flag: string | undefined): string {
   fs.mkdirSync(UPDATES, { recursive: true, mode: 0o700 });
   fs.writeFileSync(UPDATES + "/src", top.out + "\n");
   return top.out;
+}
+
+// the branch the clone's origin names as its default, as a local branch
+function trunk(src: string): string {
+  const head = git(src, "symbolic-ref", "--short", "refs/remotes/origin/HEAD");
+  if (!head.ok) {
+    throw new Stop("the clone at " + src + " has no default branch for origin: give it with --base BRANCH, or run git remote set-head origin --auto");
+  }
+  return head.out.replace(/^origin\//, "");
 }
 
 async function fetched(url: string, accept = "*/*"): Promise<Response> {
@@ -205,7 +214,7 @@ async function sdk_lines(src: string, base: string, target: string | undefined, 
 async function check(args: string[]): Promise<number> {
   const { values } = parseArgs({ args, options: { src: { type: "string" }, base: { type: "string" }, sdk: { type: "string" }, all: { type: "boolean" } } });
   const src = source(values.src);
-  const sdk = await sdk_lines(src, values.base ?? "main", values.sdk, values.all === true).catch((err: unknown) => ({ lines: ["  could not check the SDK: " + err_why(err)], available: false, reasons: ["the SDK could not be checked"] }));
+  const sdk = await sdk_lines(src, values.base ?? trunk(src), values.sdk, values.all === true).catch((err: unknown) => ({ lines: ["  could not check the SDK: " + err_why(err)], available: false, reasons: ["the SDK could not be checked"] }));
   const verdict = sdk.reasons.length > 0 ? "NEEDS A LOOK on our side: " + sdk.reasons.join("; ") : sdk.available ? "update available, and nothing in it needs work on our side that these checks can see: `troop update apply --dry-run` tests it, `troop update apply` deploys it" : "up to date";
   console.log("troop update check: " + verdict + "\n\nAgent SDK\n" + sdk.lines.join("\n"));
   return 0;
@@ -421,7 +430,7 @@ function unfinished(): boolean {
 async function apply(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { src: { type: "string" }, bin: { type: "string" }, base: { type: "string" }, "dry-run": { type: "boolean" }, resume: { type: "boolean" }, discard: { type: "boolean" } } });
   const src = source(values.src);
-  const base = values.base ?? "main";
+  const base = values.base ?? trunk(src);
   const bin = bin_path(values.bin);
   const resumed = values.resume === true;
   const asked: { wants: string[] } = resumed && fs.existsSync(PENDING) ? (JSON.parse(fs.readFileSync(PENDING, "utf8")) as { wants: string[] }) : { wants: positionals.length === 0 ? ["sdk"] : positionals };
