@@ -12,7 +12,7 @@ const CELLS = 4e6;
 export namespace Diff {
 
   function lines(a: string, b: string): Line[] {
-    const [x, y] = [a.split("\n"), b.split("\n")];
+    const [x, y] = [a, b].map((text) => (text === "" ? [] : text.split("\n")));
     let head = 0;
     while (head < x.length && head < y.length && x[head] === y[head]) {
       head++;
