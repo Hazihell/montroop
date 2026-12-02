@@ -13,12 +13,12 @@ const FIRST = 3;
 // each kind of line's class and what a screen reader says for its sign
 const OPS: Record<"-" | "+" | " ", [string | undefined, string | undefined]> = { "-": ["del", "taken out"], "+": ["add", "brought back"], " ": [undefined, undefined] };
 
-async function versions_read(agent: string): Promise<Got | null> {
-  const res = await fetch("/api/agents/" + agent + "/prompts").catch(() => null);
+async function versions_read(url: string): Promise<Got | null> {
+  const res = await fetch(url).catch(() => null);
   return res?.ok === true ? ((await res.json().catch(() => null)) as Got | null) : null;
 }
 
-// its first line the prompt now lacks, else its first
+// its first line the text now lacks, else its first
 function preview(v: Version, now: Set<string>): string {
   const lines = v.prompt.split("\n").filter((l) => l.trim() !== "");
   return lines.find((l) => !now.has(l)) ?? lines[0] ?? "";
@@ -28,29 +28,29 @@ function by(v: Version): string {
   return "Replaced by " + (v.who ?? "you") + ", " + View.clock(v.at);
 }
 
-// a version beside the prompt now: what a revert takes out, what it brings back
-function Opened({ agent, v, now, shut, reverted }: { agent: string; v: Version; now: string; shut: () => void; reverted: () => void }): ReactNode {
+// a version beside the text now: what a revert takes out, what it brings back
+function Opened({ url, v, now, shut, reverted }: { url: string; v: Version; now: string; shut: () => void; reverted: () => void }): ReactNode {
   const box = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const hunks = Diff.hunks(now, v.prompt);
   useEffect(() => box.current?.showModal(), []);
   const revert = () => {
     setBusy(true);
-    void View.post("/api/agents/" + agent + "/prompts", { id: v.id }).then((out) => {
+    void View.post(url, { id: v.id }).then((out) => {
       setBusy(false);
       if (out.error !== undefined) {
         return note(text_of(out.error));
       }
-      note("The prompt is back as it was before " + View.clock(v.at) + ".");
+      note("It is back as it was before " + View.clock(v.at) + ".");
       reverted();
       box.current?.close();
     });
   };
   return (
-    <dialog ref={box} className="import gl" aria-label="An earlier system prompt" onClose={shut}>
+    <dialog ref={box} className="import gl" aria-label="An earlier version" onClose={shut}>
       <section>
-        <h2>Earlier prompt</h2>
-        <p className="sub">{by(v)}. {hunks.length === 0 ? "It is the same as the prompt now." : "Reverting takes out the red lines and brings back the green ones."}</p>
+        <h2>Earlier version</h2>
+        <p className="sub">{by(v)}. {hunks.length === 0 ? "It is the same as the text now." : "Reverting takes out the red lines and brings back the green ones."}</p>
         {hunks.length === 0 ? null : (
           <div className="diff">
             {hunks.map((h) => (
@@ -70,26 +70,27 @@ function Opened({ agent, v, now, shut, reverted }: { agent: string; v: Version; 
   );
 }
 
-// the system prompts an agent had, newest first, each kept when it was
-// changed; read again when saved changes, and when one opens
-export function Versions({ agent, saved, reverted }: { agent: string; saved: number; reverted: (prompt: string) => void }): ReactNode {
+// the texts a prompt had, newest first, each kept when it was changed, as
+// url gives them and reverts to one, under title; read again when saved
+// changes, and when one opens
+export function Versions({ url, title, saved, reverted }: { url: string; title: string; saved: number; reverted: (prompt: string) => void }): ReactNode {
   const [got, setGot] = useState<Got | null | undefined>(undefined);
   const [open, setOpen] = useState<Version | null>(null);
   const [all, setAll] = useState(false);
   const [read, setRead] = useState(0);
   useEffect(() => {
-    void versions_read(agent).then(setGot);
-  }, [agent, saved, read]);
+    void versions_read(url).then(setGot);
+  }, [url, saved, read]);
   const shown = got == null ? [] : all ? got.versions : got.versions.slice(0, FIRST);
   const now = new Set(got?.prompt.split("\n"));
   return (
     <>
-      <h2 className="label">Prompt history</h2>
+      <h2 className="label">{title}</h2>
       {got === undefined ? null
         : got === null ? <p className="lede">Could not read it. <button type="button" className="font-semibold text-act-ink underline" onClick={() => setRead(read + 1)}>Try again</button></p>
-        : got.versions.length === 0 ? <p className="lede">No earlier prompts yet. Each change to the system prompt keeps the one before here.</p>
+        : got.versions.length === 0 ? <p className="lede">None yet. Each change keeps the text before here.</p>
         : (
-          <nav className="places versions" aria-label="Earlier system prompts">
+          <nav className="places versions" aria-label={title}>
             {shown.map((v) => (
               <button key={v.id} type="button" className="item go" onClick={() => { setOpen(v); setRead(read + 1); }}>
                 <ClockCounterClockwiseIcon size={20} />
@@ -100,7 +101,7 @@ export function Versions({ agent, saved, reverted }: { agent: string; saved: num
             {got.versions.length > FIRST ? <button type="button" className="more" onClick={() => setAll(!all)}>{all ? "Show fewer" : "Show all " + got.versions.length}</button> : null}
           </nav>
         )}
-      {open === null || got == null ? null : <Opened agent={agent} v={open} now={got.prompt} shut={() => setOpen(null)} reverted={() => { reverted(open.prompt); setRead(read + 1); }} />}
+      {open === null || got == null ? null : <Opened url={url} v={open} now={got.prompt} shut={() => setOpen(null)} reverted={() => { reverted(open.prompt); setRead(read + 1); }} />}
     </>
   );
 }

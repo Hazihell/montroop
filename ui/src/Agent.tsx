@@ -50,7 +50,7 @@ async function picture_up(file: File, agent: string): Promise<string> {
   return out.url;
 }
 
-function Set({ name, about, children }: { name: string; about?: string; children: ReactNode }): ReactNode {
+export function Set({ name, about, children }: { name: string; about?: string; children: ReactNode }): ReactNode {
   return (
     <label className="set">
       <span>{name}{about === undefined ? null : <small>{about}</small>}</span>
@@ -240,7 +240,7 @@ function Fields({ a, all }: { a: Agent | null; all: All }): ReactNode {
             </Set>
           ) : null}
           {a === null ? null : <Plugs agent={a.id} />}
-          {a === null ? null : <Versions agent={a.id} saved={saved} reverted={(prompt) => { kept.current = { ...kept.current, prompt }; setTemplate(prompt === a.template.replaceAll("{Name}", form.name.trim()) ? a.template : null); setForm((f) => ({ ...f, prompt })); }} />}
+          {a === null ? null : <Versions url={"/api/agents/" + a.id + "/prompts"} title="Prompt history" saved={saved} reverted={(prompt) => { kept.current = { ...kept.current, prompt }; setTemplate(prompt === a.template.replaceAll("{Name}", form.name.trim()) ? a.template : null); setForm((f) => ({ ...f, prompt })); }} />}
           {why === "" ? null : <p className="px-5.5 pt-3 text-[0.9375rem] text-bad" role="alert">{why}</p>}
           {a === null ? <div className="px-3.5 pt-5"><button type="submit" className="pillbtn go w-full">Create</button></div> : (
             <>

@@ -1,14 +1,15 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { err_why } from "../../Err.ts";
 import { text_of } from "../../Json.ts";
 import * as View from "../../View.ts";
-import { Archived } from "./Agent.tsx";
+import { Archived, Set } from "./Agent.tsx";
 import { Back } from "./Back.tsx";
-import { note, signed_out } from "./Montroop.ts";
+import { holds, note, signed_out } from "./Montroop.ts";
 import { Owned } from "./Owned.tsx";
 import { Tokens } from "./Tokens.tsx";
 import { ACCENTS, prefs_set, usePrefs, type Theme } from "./Prefs.ts";
 import { push_state, push_sub, push_turn, type Bell, type Notify } from "./Push.ts";
+import { Versions } from "./Versions.tsx";
 
 type Swatch = CSSProperties & { "--s": string };
 
@@ -51,6 +52,48 @@ function Bell(): ReactNode {
   );
 }
 
+// the instructions every mon's system prompt carries, saved when left
+function Rules(): ReactNode {
+  const [text, setText] = useState<string | null | undefined>(undefined);
+  const [why, setWhy] = useState("");
+  const [saved, setSaved] = useState(0);
+  // what the server has, as far as this page knows
+  const kept = useRef("");
+  useEffect(() => {
+    void fetch("/api/rules").then((res) => (res.ok ? res.json() as Promise<{ prompt: string }> : Promise.reject(new Error("HTTP " + res.status)))).then((got) => {
+      kept.current = got.prompt;
+      setText(got.prompt);
+    }, () => setText(null));
+  }, []);
+  const left = () => {
+    if (text == null || text === kept.current) {
+      return;
+    }
+    holds("rules", true);
+    void View.post("/api/rules", { prompt: text }).then((out) => {
+      setWhy(out.error === undefined ? "" : text_of(out.error));
+      if (out.error === undefined) {
+        kept.current = text;
+        setSaved((n) => n + 1);
+      }
+    }).finally(() => holds("rules", false));
+  };
+  return (
+    <>
+      <h2 className="label">Instructions for all mons</h2>
+      {text === undefined ? null : text === null ? <p className="lede">Could not read them. Try again in a moment.</p> : (
+        <>
+          <Set name="Instructions" about="In every mon's system prompt, from its next turn. Submons don't get them.">
+            <textarea className="field" rows={6} value={text} onChange={(ev) => setText(ev.target.value)} onBlur={left} />
+          </Set>
+          {why === "" ? null : <p className="px-5.5 pt-3 text-[0.9375rem] text-bad" role="alert">{why}</p>}
+          <Versions url="/api/rules" title="Earlier instructions" saved={saved} reverted={(prompt) => { kept.current = prompt; setText(prompt); }} />
+        </>
+      )}
+    </>
+  );
+}
+
 export function Settings(): ReactNode {
   const accent = usePrefs((s) => s.accent);
   const theme = usePrefs((s) => s.theme);
@@ -81,6 +124,7 @@ export function Settings(): ReactNode {
           <h2 className="label">This device</h2>
           <Bell />
           <div className="px-3.5 pt-4"><button type="button" className="pillbtn" onClick={() => void out()}>Sign out</button></div>
+          <Rules />
           <Archived />
           <Tokens />
           <Owned />

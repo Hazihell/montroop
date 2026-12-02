@@ -131,3 +131,20 @@ test.concurrent("the owner watches a held turn go on through a server restart, i
   await page.getByText("Used 3 tools").waitFor({ timeout: 20000 });
   await k.kill();
 });
+
+test.concurrent("the owner writes the instructions for all mons in Settings, saved when left, and the ones before show in their history", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const page = await phone(k, true);
+  await page.goto(k.url + "/settings");
+  const box = page.getByRole("textbox", { name: "Instructions" });
+
+  await box.fill("Be brief about " + t + ".");
+  await box.blur();
+  await until("them saved", async () => ((await k.api("GET", "/api/rules")).json as { prompt: string }).prompt === "Be brief about " + t + ".");
+  await box.fill("Answer in Portuguese.");
+  await box.blur();
+  await page.getByRole("navigation", { name: "Earlier instructions" }).getByText("Be brief about " + t + ".").waitFor();
+  expect(((await k.api("GET", "/api/rules")).json as { prompt: string }).prompt).toBe("Answer in Portuguese.");
+  await k.kill();
+});
