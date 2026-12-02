@@ -132,19 +132,23 @@ test.concurrent("the owner watches a held turn go on through a server restart, i
   await k.kill();
 });
 
-test.concurrent("the owner writes the instructions for all mons in Settings, saved when left, and the ones before show in their history", async () => {
+test.concurrent("the owner writes the instructions for all mons in Settings, saved when left, and the ones before show in their history, a long line cut to the phone's width", async () => {
   const k = await Troop.up();
   const t = tag();
   const page = await phone(k, true);
   await page.goto(k.url + "/settings");
   const box = page.getByRole("textbox", { name: "Instructions" });
+  const first = "Be brief about " + t + ", and keep every answer to one short line, whatever the user asks.";
 
-  await box.fill("Be brief about " + t + ".");
+  await box.fill(first);
   await box.blur();
-  await until("them saved", async () => ((await k.api("GET", "/api/rules")).json as { prompt: string }).prompt === "Be brief about " + t + ".");
+  await until("them saved", async () => ((await k.api("GET", "/api/rules")).json as { prompt: string }).prompt === first);
   await box.fill("Answer in Portuguese.");
   await box.blur();
-  await page.getByRole("navigation", { name: "Earlier instructions" }).getByText("Be brief about " + t + ".").waitFor();
+  const row = page.getByRole("navigation", { name: "Earlier instructions" }).getByRole("button", { name: first });
+  await row.waitFor();
+  const edge = await row.evaluate((b) => b.getBoundingClientRect().right);
+  expect(edge).toBeLessThanOrEqual(412);
   expect(((await k.api("GET", "/api/rules")).json as { prompt: string }).prompt).toBe("Answer in Portuguese.");
   await k.kill();
 });
