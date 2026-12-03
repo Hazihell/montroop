@@ -137,31 +137,33 @@ function draw(rows = true): void {
     return;
   }
   due = true;
-  requestAnimationFrame(() => {
-    due = false;
-    const note = v.notes.shift();
-    const body = rows_due ? View.view_body(v) : useMontroop.getState().rows;
-    rows_due = false;
-    useMontroop.setState({
-      agent     : v.agent,
-      loaded    : v.held === v.agent,
-      greeted   : v.held === v.agent && v.on === v.agent && v.greeted,
-      offline   : View.view_offline(v),
-      team      : v.team,
-      rows      : body,
-      tail      : View.view_tail(v),
-      stoppable : View.view_stoppable(v),
-      mood      : mood(),
-      timers    : v.timers,
-      jobs      : v.bg,
-      talk      : v.talk,
-      knobs     : View.view_pick(v),
-      plugs     : v.mcp,
-      skills    : v.skills,
-      hearing   : v.out.some((p) => p.msg.$ === "voice"),
-      importing : v.importing,
-      ...(note === undefined ? {} : { note }),
-    });
+  requestAnimationFrame(paint);
+}
+
+function paint(): void {
+  due = false;
+  const note = v.notes.shift();
+  const body = rows_due ? View.view_body(v) : useMontroop.getState().rows;
+  rows_due = false;
+  useMontroop.setState({
+    agent     : v.agent,
+    loaded    : v.held === v.agent,
+    greeted   : v.held === v.agent && v.on === v.agent && v.greeted,
+    offline   : View.view_offline(v),
+    team      : v.team,
+    rows      : body,
+    tail      : View.view_tail(v),
+    stoppable : View.view_stoppable(v),
+    mood      : mood(),
+    timers    : v.timers,
+    jobs      : v.bg,
+    talk      : v.talk,
+    knobs     : View.view_pick(v),
+    plugs     : v.mcp,
+    skills    : v.skills,
+    hearing   : v.out.some((p) => p.msg.$ === "voice"),
+    importing : v.importing,
+    ...(note === undefined ? {} : { note }),
   });
 }
 
@@ -484,7 +486,10 @@ export function show(agent: string | null, read = true): void {
     copy_take();
   }
   seen();
-  draw();
+  // at once: the chat page would take a store still on the chat before for
+  // the server's pick of another
+  rows_due = true;
+  paint();
 }
 
 // failed: a message the server refused, for the box to take back
