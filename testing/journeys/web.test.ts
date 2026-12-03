@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { chat, fake, tag, Troop, repo, until } from "../rig.ts";
+import { chat, fake, said, tag, Troop, repo, until } from "../rig.ts";
 
 let browser: Browser;
 
@@ -150,6 +150,85 @@ test.concurrent("the owner writes the instructions for all mons in Settings, sav
   const edge = await row.evaluate((b) => b.getBoundingClientRect().right);
   expect(edge).toBeLessThanOrEqual(412);
   expect(((await k.api("GET", "/api/rules")).json as { prompt: string }).prompt).toBe("Answer in Portuguese.");
+  await k.kill();
+});
+
+// at every frame, in each chat page: the drawn rows that say whose chat they
+// are of (`ALPHA 0` or `BETA 0`) not the one the header names, and rows
+// painted over each other
+function watch(whose: Record<string, string>): void {
+  const w = window as unknown as { wrong: string[]; frames: number };
+  [w.wrong, w.frames] = [[], 0];
+  const tick = () => {
+    for (const page of document.querySelectorAll("section.page")) {
+      const name = page.querySelector(".tag b")?.textContent ?? "";
+      const rows = [...page.querySelectorAll(".talk .row")].map((el) => ({ text: el.textContent ?? "", box: el.getBoundingClientRect(), shown: el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) }))
+        .filter((r) => r.shown && r.box.height > 0 && r.box.bottom > 0 && r.box.top < innerHeight);
+      w.frames += rows.length > 0 ? 1 : 0;
+      for (const [k, r] of rows.entries()) {
+        const of = /\b(ALPHA|BETA) \d/.exec(r.text)?.[1];
+        if (of !== undefined && of !== whose[name]) {
+          w.wrong.push(name + "'s chat shows " + r.text.slice(0, 24));
+        }
+        for (const q of rows.slice(k + 1)) {
+          if (Math.min(r.box.bottom, q.box.bottom) - Math.max(r.box.top, q.box.top) > 1) {
+            w.wrong.push(name + "'s chat paints " + q.text.slice(0, 24) + " over " + r.text.slice(0, 24));
+          }
+        }
+      }
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+test.concurrent("the owner switches between two mons, fast and while one replies, and each chat shows only its own rows, none over another", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const other = ((await k.api("POST", "/api/agents", { name: "Other", about: "Another mon.", prompt: "You are Other." })).json as { agent: { id: string } }).agent.id;
+  const long = (who: string, n: number) => Array.from({ length: 4 }, (_, p) => who + " " + n + "." + p + " " + "lorem ipsum dolor sit amet ".repeat(12)).join("\n\n");
+  for (const [agent, who] of [[k.agent, "ALPHA"], [other, "BETA"]]) {
+    for (const n of [0, 1]) {
+      await fake.next(t + ": " + who + " " + n, { what: "reply", text: long(who, n) });
+      await k.tell(t + ": " + who + " " + n, agent);
+      await until(who + " " + n + " answered", async () => await said(k, who + " " + n, agent) > 0);
+    }
+  }
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addCookies([{ name: "montroop", value: k.cookie.slice("montroop=".length), url: k.url }]);
+  await ctx.addInitScript(watch, { Montroop: "ALPHA", Other: "BETA" });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(k.url + "/a/" + k.agent);
+  const side = page.locator("#agents");
+  const mons = { ALPHA: side.getByRole("link", { name: /^Montroop(?!.s settings)/ }), BETA: side.getByRole("link", { name: /^Other/ }) };
+  const open = async (who: "ALPHA" | "BETA", last: string) => {
+    await mons[who].click();
+    await page.locator(".talk").getByText(last).first().waitFor();
+  };
+  await page.locator(".talk").getByText("ALPHA 1.3").first().waitFor();
+
+  await open("BETA", "BETA 1.3");
+  await open("ALPHA", "ALPHA 1.3");
+  for (let i = 0; i < 5; i++) {
+    await mons.BETA.click();
+    await mons.ALPHA.click();
+  }
+  await open("BETA", "BETA 1.3");
+  await fake.next(t + ": BETA 2", { what: "reply", think: "", text: long("BETA", 2) });
+  await k.tell(t + ": BETA 2", other);
+  await page.locator(".talk").getByText("Thinking").first().waitFor();
+  await open("ALPHA", "ALPHA 1.3");
+  await until("BETA 2 answered", async () => await said(k, "BETA 2", other) > 0);
+  await open("BETA", "BETA 2.3");
+  await open("ALPHA", "ALPHA 1.3");
+
+  const seen = await page.evaluate(() => {
+    const w = window as unknown as { wrong: string[]; frames: number };
+    return { wrong: w.wrong, frames: w.frames };
+  });
+  expect(seen.frames).toBeGreaterThan(0);
+  expect([...new Set(seen.wrong)]).toEqual([]);
   await k.kill();
 });
 
