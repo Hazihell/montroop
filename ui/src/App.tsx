@@ -1,6 +1,6 @@
 import { SidebarSimpleIcon, XIcon } from "@phosphor-icons/react";
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent, Outlet, useLocation, useMatches, useNavigate, useRouter } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Avatar, Face, look_of } from "./Avatar.tsx";
 import { Composer } from "./Composer.tsx";
 import { intro_end, MOODS, mood_of, noted, show, useMontroop, welcomed } from "./Montroop.ts";
@@ -318,9 +318,11 @@ function Chat({ agent }: { agent: string }): ReactNode {
           <span ref={setHead} className="top-end" />
           {drawn === false ? null : <Menu agent={agent} face={face} close={closeMenu} leaving={drawn === "leaving"} gone={gone} />}
         </header>
-        {loaded ? <Timeline key={agent} head={head} /> : <Wait />}
+        <Fragment key={agent}>
+          {loaded ? <Timeline head={head} /> : <Wait />}
+          <Composer agent={agent} name={mate?.name ?? ""} />
+        </Fragment>
         {welcome ? <Suspense><Importer agent={agent} shut={welcomed} /></Suspense> : null}
-        <Composer key={agent} agent={agent} name={mate?.name ?? ""} />
       </div>
       {panel ? <Panel agent={agent} /> : null}
     </section>
