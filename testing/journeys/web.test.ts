@@ -232,6 +232,45 @@ test.concurrent("the owner switches between two mons, fast and while one replies
   await k.kill();
 });
 
+// the page's animation frames held till let go, as a phone busy or in the
+// background holds them
+function frames_held(): void {
+  const w = window as unknown as { hold: boolean; held: FrameRequestCallback[]; go: () => void };
+  const raf = window.requestAnimationFrame.bind(window);
+  [w.hold, w.held] = [false, []];
+  window.requestAnimationFrame = (f) => (w.hold ? w.held.push(f) : raf(f));
+  w.go = () => {
+    w.hold = false;
+    w.held.splice(0).forEach((f) => raf(f));
+  };
+}
+
+test.concurrent("the owner opens another mon as a note goes, before the next frame, and its chat stays open", async () => {
+  const k = await Troop.up();
+  const other = ((await k.api("POST", "/api/agents", { name: "Other", about: "Another mon.", prompt: "You are Other." })).json as { agent: { id: string } }).agent.id;
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addCookies([{ name: "montroop", value: k.cookie.slice("montroop=".length), url: k.url }]);
+  await ctx.addInitScript(() => ["montroop.intro", "montroop.welcomed"].forEach((k) => localStorage.setItem(k, "1")));
+  await ctx.addInitScript(frames_held);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(k.url + "/a/" + k.agent);
+  await page.getByRole("textbox", { name: "Message Montroop" }).fill("/nope");
+  await page.getByRole("button", { name: "Send" }).click();
+  const dismiss = page.getByRole("status").getByRole("button", { name: "Dismiss" });
+  await dismiss.waitFor();
+
+  await page.evaluate(() => void ((window as unknown as { hold: boolean }).hold = true));
+  await page.locator("#agents").getByRole("link", { name: /^Other/ }).click();
+  await page.getByRole("textbox", { name: "Message Other" }).waitFor();
+  await dismiss.click();
+  await page.evaluate(() => (window as unknown as { go: () => void }).go());
+
+  await page.locator(".talk").waitFor();
+  expect(new URL(page.url()).pathname).toBe("/a/" + other);
+  await k.kill();
+});
+
 test.concurrent("the owner types / and picks one of the devices' skills from the list, by tap or by keys", async () => {
   const k = await Troop.up();
   const t = tag();
