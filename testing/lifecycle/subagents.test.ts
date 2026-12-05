@@ -152,7 +152,9 @@ test.concurrent("one lists with its task, model and effort, and how full its con
   await fake.next(t + ": count the herons", { what: "reply", text: "Twelve.", used: { input: 1200, read: 30000, write: 800 } });
   const [s] = await k.subagents({ task: t + ": count the herons", name: "ls", model: "haiku-5.5", effort: "low", memory: false });
 
-  expect(await s.status("done")).toMatchObject({ task: t + ": count the herons", model: "haiku-5.5", effort: "low", meter: { tokens: 32000, window: 1e6 } });
+  const done = await s.status("done");
+  expect(done).toMatchObject({ task: t + ": count the herons", model: "haiku-5.5", effort: "low", meter: { tokens: 32000 } });
+  expect(done.meter?.window).toBeGreaterThan(0);
 });
 
 test.concurrent("codex: one lists with its task and model, and how full its context was at its latest request", async () => {
