@@ -65,6 +65,5 @@ for (const via of VIAS) {
     expect(git(path.join(path.dirname(r), "origin.git"), "log", "-1", "--format=%s", "main")).toBe("ap");
     expect(fs.existsSync(outside)).toBe(false);
     await until("the done wake", async () => await said(k, s.woke("done:")) === 1);
-    expect(await said(k, s.woke("waiting:"))).toBe(0);
   });
 }

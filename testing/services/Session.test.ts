@@ -32,6 +32,12 @@ function to(fx: Effect[]): string[] {
   return fx.flatMap((f) => (f.do === "wake" ? [f.wake.session] : []));
 }
 
+// the wakes from s not yet delivered: whom each goes to ("" for the
+// agent's chat) and what it says
+function from(s: Session): Array<{ session: string; text: string }> {
+  return Session.unsent().filter((w) => w.text.startsWith(wake_text("subagent", s.name, ""))).map(({ session, text }) => ({ session, text }));
+}
+
 // a wake schedule as the schedule tool makes one, due at at
 function timer(id: string, at: number, cron: string | null = null): Timer {
   return { id, text: "Check on the workers.", at: new Date(at).toISOString(), cron, zone: "UTC" };
@@ -68,20 +74,20 @@ test("an event told again, or one older than the last taken, changes nothing", (
   expect(Session.get(s.id)).toMatchObject({ status: "done", last: "first", ack: 2 });
 });
 
-test("one that reports to no one never wakes its agent: not as it ends, waits on a usage limit, or is stopped", () => {
+test("one that reports to no one never wakes its agent: not as it ends, or is stopped", () => {
   const s = session("quiet", "none");
-  expect(woke(told(s, 1, { k: "limit", until: Date.now() + 3600e3 }))).toEqual([]);
-  expect(woke(told(s, 2, { k: "end", ok: true, text: "Done." }))).toEqual([]);
+  expect(woke(told(s, 1, { k: "end", ok: true, text: "Done." }))).toEqual([]);
   expect(Session.run(s.id)).toMatchObject({ status: "done", report: "Done." });
   const stopped = session("hushed", "none");
   expect(woke(Session.move(stopped.id, "stop", "", { about: "stop 1.1", text: "by the user." }) ?? [])).toEqual([]);
 });
 
-test("a run stopped by a usage limit wakes its agent, saying it goes on by itself, and stays at work", () => {
+test("a usage limit wakes no one, for an agent's subagent or a lead's worker, and it stays at work", () => {
   const s = session("spent");
-  const [wake] = woke(told(s, 1, { k: "limit", until: Date.now() + 2 * 3600e3 }));
-  expect(wake).toMatch(/^\[Subagent spent\] waiting: a usage limit, till .*\d\d:\d\d\. It goes on by itself then: nothing to do\.$/);
-  expect(Session.get(s.id)?.status).toBe("running");
+  const w = session("spent-worker", "agent", session("spent-lead").id);
+  expect([...woke(told(s, 1, { k: "limit", until: Date.now() + 2 * 3600e3 })), ...woke(told(w, 1, { k: "limit", until: Date.now() + 2 * 3600e3 }))]).toEqual([]);
+  expect([...from(s), ...from(w)]).toEqual([]);
+  expect([Session.get(s.id)?.status, Session.get(w.id)?.status]).toEqual(["running", "running"]);
 });
 
 test("the messages a run didn't take in start the next run on them when it ends", () => {
@@ -169,11 +175,10 @@ test("a record of a version before opens without its questions and approvals, a 
   db.close();
 });
 
-test("a lead's worker reports to the lead, not to their agent, as it ends, waits on a usage limit, or is stopped", () => {
+test("a lead's worker reports to the lead, not to their agent, as it ends or is stopped", () => {
   const lead = session("lead");
   const w = session("worker", "agent", lead.id);
-  expect(to(told(w, 1, { k: "limit", until: Date.now() + 3600e3 }))).toEqual([lead.id]);
-  const fx = told(w, 2, { k: "end", ok: true, text: "Merged." });
+  const fx = told(w, 1, { k: "end", ok: true, text: "Merged." });
   expect([woke(fx), to(fx)]).toEqual([[wake_text("subagent", "worker", "done: Merged.")], [lead.id]]);
   expect(Session.again(w.id, "Once more.")).not.toBeNull();
   expect(to(Session.move(w.id, "stop", "", { about: "stop 2.1", text: "by the user." }) ?? [])).toEqual([lead.id]);

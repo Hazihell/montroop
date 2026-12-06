@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite";
 import type { Out } from "./Agent.ts";
 import { Owner } from "./Owner.ts";
 import { timer_fired, timer_say, type Timer } from "./Timer.ts";
-import { clock, SUBAGENT } from "./View.ts";
+import { SUBAGENT } from "./View.ts";
 import { Wire, type Told } from "./Wire.ts";
 import { wake_text, type Wake } from "./Wake.ts";
 
@@ -33,7 +33,7 @@ type Step = "ended" | "failed" | "stop" | "run";
 // named at its launch; last: its latest words; seen: when the owner last
 // looked at it; script: the name of the token whose script started it
 // ("": its agent); parent: the id of the subagent that started it ("": its
-// agent); report: "agent" if its end and waits wake whoever started it,
+// agent); report: "agent" if its end wakes whoever started it,
 // "none" if nothing does; ephemeral: 1 if it's archived once its run is
 // over
 export type Session = {
@@ -220,8 +220,6 @@ export namespace Session {
       db.query("update work_sessions set sdk = ? where id = ?").run(ev.sdk, s.id);
     } else if (ev.k === "text") {
       db.query("update work_sessions set last = ? where id = ?").run(ev.text.trim().slice(-LAST), s.id);
-    } else if (ev.k === "limit" && live) {
-      return noted(db, s, String(seq), "waiting", "a usage limit, till " + clock(ev.until) + ". It goes on by itself then: nothing to do.");
     } else if (ev.k === "heard") {
       db.query("update work_says set heard = 1 where id = ?").run(ev.id);
     } else if (ev.k === "end") {

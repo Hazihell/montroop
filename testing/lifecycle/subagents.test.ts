@@ -205,20 +205,19 @@ for (const via of ["subagent", "codex"] as const) {
     expect(await said(k, s.woke("failed:"))).toBe(0);
   });
 
-  test.concurrent(via + ": a long usage limit wakes its agent once, and the user's word that it was reset early (resume) has it ask again", async () => {
+  test.concurrent(via + ": a long usage limit shows on its row, and the user's word that it was reset early (resume) has it ask again", async () => {
     const k = await Troop.on(via);
     const t = tag();
     const reset = Date.now() + 3600e3;
     await fake.next(t + ": work", { what: "error", kind: "usage-limit", reset });
     const [s] = await k.subagents({ task: t + ": work", name: "lr", memory: false, ...model(via) });
-    await until("the limit's wake", async () => await said(k, s.woke("waiting: a usage limit, till ")) === 1);
+    await until("its row waiting on the limit", async () => (await s.page()).waits === "limit");
     await fake.lift(reset);
     await fake.next(t + ": it was reset", { what: "tool", calls: [["resume", {}]] });
     await k.tell(t + ": it was reset");
 
     expect((await s.status("done")).runs).toMatchObject([{ n: 1, status: "done", attempts: 1 }]);
     await until("the done wake", async () => await said(k, s.woke("done:")) === 1);
-    expect(await said(k, s.woke("waiting:"))).toBe(1);
   });
 
   test.concurrent(via + ": one at work through a server restart goes on in the same holder, and wakes its agent once", async () => {

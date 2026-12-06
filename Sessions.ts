@@ -8,8 +8,8 @@
 // boot the holders still running are adopted, and the sessions whose
 // holder is gone marked as failed, to resume; a holder of one that died
 // is tried again by the server itself, and siblings started together
-// launch once the first has begun to answer. When a run ends, or waits
-// out a usage limit, the agent gets one message that starts its turn
+// launch once the first has begun to answer. When a run ends, the agent
+// gets one message that starts its turn
 // ("[Subagent name] done: …"), kept in the record till it's in the
 // agent's chat, so a restart neither loses nor repeats it (one that
 // reports to no one tells nothing). An ephemeral one is archived once
