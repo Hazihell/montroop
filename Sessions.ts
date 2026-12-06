@@ -10,7 +10,8 @@
 // is tried again by the server itself, and siblings started together
 // launch once the first has begun to answer. When its work is over, as
 // Session decides, the agent gets one message that starts its turn
-// ("[Subagent name] done: …"), kept in the record till it's in the
+// ("[Subagent name] done: …"), and one for each message it sends with
+// its message tool ("… says: …"), each kept in the record till it's in the
 // agent's chat, so a restart neither loses nor repeats it (one that
 // reports to no one tells nothing). An ephemeral one is archived once
 // its run is over and its holder gone, its provider's transcript removed
@@ -236,7 +237,7 @@ export namespace Sessions {
 
   // Montroop's tools a subagent is offered, as its job says
   function kit_of(s: Session, sub: Sub): Spec[] {
-    return HOOKS.tools === null ? [] : Tools.kit(HOOKS.tools, s.agent, { memory: s.memory === 1, mcp: sub.mcp, write: s.write === 1, devices: sub.devices !== false, skills: sub.skills !== false, lead: sub.lead === true });
+    return HOOKS.tools === null ? [] : Tools.kit(HOOKS.tools, s.agent, { memory: s.memory === 1, mcp: sub.mcp, write: s.write === 1, devices: sub.devices !== false, skills: sub.skills !== false, message: s.report === "agent", lead: sub.lead === true });
   }
 
   // a subagent's job, or why it can't be read
@@ -516,6 +517,16 @@ export namespace Sessions {
     Session.due(Date.now()).forEach((f) => f.do === "wake" && deliver(f.wake));
     ring();
     HOOKS.change();
+  }
+
+  // a subagent's message to whoever started it (its message tool), kept
+  // once per call
+  export function message(id: string, call: string, text: string): Out {
+    if (text.trim() === "") {
+      return { text: "Say something.", fail: true };
+    }
+    after(id, Session.message(id, call, text));
+    return { text: "Sent.", fail: false };
   }
 
   // a lead's schedule kept, or why not

@@ -60,6 +60,25 @@ test.concurrent("a lead with two workers wakes its agent once, when the last is 
   expect([(await lead.page()).runs.length, await said(k, lead.woke("done:"))]).toEqual([3, 1]);
 });
 
+test.concurrent("a worker's message starts its lead's next run while it works, a lead's reaches its agent's chat, and one that reports to no one has no message tool", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": work", name: "mw", model: "haiku-5.5", memory: false }] }]] });
+  await fake.next(t + ": work", { what: "tool", calls: [["message", { text: t + " halfway" }], ["Bash", { command: gate(t) }]] });
+  await fake.next(wake_text("subagent", "mw", "says: " + t + " halfway"), { what: "tool", calls: [["message", { text: t + " news" }]] });
+  const [lead, quiet] = await k.subagents({ task: t + ": lead", name: "ml", subagents: true, memory: false }, { task: t + ": quiet", name: "mq", report: "none", memory: false });
+
+  const ran = await until("the lead's second run done", async () => {
+    const p = await lead.page();
+    return p.runs.length === 2 && p.status === "done" ? p : null;
+  });
+  expect([ran.runs[1].prompt, waiting(t)]).toEqual([wake_text("subagent", "mw", "says: " + t + " halfway"), true]);
+  await until("the lead's message", async () => await said(k, lead.woke("says: " + t + " news")) === 1);
+  await quiet.status("done");
+  const offered = async (match: string) => (await fake.seen(match))[0].tools.includes("mcp__montroop__message");
+  expect([await offered(t + ": work"), await offered(t + ": quiet")]).toEqual([true, false]);
+});
+
 test.concurrent("a lead's schedule comes after its run is over, through a server restart, and starts its next run", async () => {
   const k = await Troop.up();
   const t = tag();

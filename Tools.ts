@@ -156,7 +156,7 @@ const boss = (): Spec[] => [
   spec("resume", "Wake every call on this server waiting for an AI service's usage limit (other turns, summaries), when the user says a limit was reset early. Each asks again once; one still limited waits again.", {}, []),
 ];
 // the subagent tool: an agent's, or (lead) a lead's, whose workers lead none
-const SUBAGENT = (lead: boolean): Spec => spec("subagent", "Subagents: workers of your own, each on one task, that run on their own for as long as it takes, through server restarts, each in its own folder on this server's computer (with a repo, its own worktree), with that computer's tools of its provider (files, shell, web) and Montroop's device tools. start: tasks, started at once in one call, their names returned at once; none starts while this computer is nearly out of memory. How many is your judgment: estimate what each needs from the project and the work (builds, installs, browsers and test suites take cores and gigabytes each; reading, searching and reviewing take little), leave room for other agents and the user's own work, mind the usage limits (many at once reach them sooner), and start fewer when unsure: more can start as these finish. Each turn, start and list tell this computer's free cores and memory and what the running ones use; list and read tell what each uses now and the most it used in its run (after a while, and kept once it ends), so you learn what a kind of task costs. It asks no one, and never waits on you while it runs: what it can't settle comes in its result. You get one message: \"[Subagent name] done: …\" with its last reply, its result, once its work is over" + (lead ? "" : " (a lead's, once none of its workers runs and no schedule or message of its is left)") + ", \"failed: …\" at once" + (lead ? "" : " (a lead's workers go on)") + ", or \"stopped: …\" if someone else stops it; " + (lead ? "that message reaches you in your run, or starts your next run once this one is over, so end your run rather than wait for it, read it to check, or schedule a check. Your own result reaches your agent only once none of your workers runs and no schedule or message of yours is left." : "that message starts your turn, so don't wait for it, read it to check, or schedule a check.") + " send: a message (text) to it, by name: mode steer (default: into its work now) or queue (for its next run, once this one ends); to one done or stopped it starts a new run where it left off; request: an id of yours for this message, the same on a retry, so it's sent once. read: its state, what it waits on, what it uses, its result and its latest lines; after (a line's number) and n for its log from there. stop: stop it at once (why: for its record; its folder stays)" + (lead ? "" : "; a lead's workers stop with it and its schedules are cancelled, its run over or not") + ". list: your subagents" + (lead ? "" : ", each lead's workers under it") + ", with what each uses, and this computer's free cores and memory. archive: remove its folder, worktree and branch once its work is merged or not wanted (force: even with commits or changes found nowhere else)" + (lead ? "." : "; a lead's workers are archived with it. " + SETUP), {
+const SUBAGENT = (lead: boolean): Spec => spec("subagent", "Subagents: workers of your own, each on one task, that run on their own for as long as it takes, through server restarts, each in its own folder on this server's computer (with a repo, its own worktree), with that computer's tools of its provider (files, shell, web) and Montroop's device tools. start: tasks, started at once in one call, their names returned at once; none starts while this computer is nearly out of memory. How many is your judgment: estimate what each needs from the project and the work (builds, installs, browsers and test suites take cores and gigabytes each; reading, searching and reviewing take little), leave room for other agents and the user's own work, mind the usage limits (many at once reach them sooner), and start fewer when unsure: more can start as these finish. Each turn, start and list tell this computer's free cores and memory and what the running ones use; list and read tell what each uses now and the most it used in its run (after a while, and kept once it ends), so you learn what a kind of task costs. It asks no one, and never waits on you while it runs: what it can't settle comes in its result. You get a message \"[Subagent name] done: …\" with its last reply, its result, once its work is over" + (lead ? "" : " (a lead's, once none of its workers runs and no schedule or message of its is left)") + ", \"failed: …\" at once" + (lead ? "" : " (a lead's workers go on)") + ", or \"stopped: …\" if someone else stops it; and \"[Subagent name] says: …\" for each message it sends you while it works; " + (lead ? "each reaches you in your run, or starts your next run once this one is over, so end your run rather than wait for one, read it to check, or schedule a check. Your own result reaches your agent only once none of your workers runs and no schedule or message of yours is left." : "each starts your turn, so don't wait for one, read it to check, or schedule a check.") + " send: a message (text) to it, by name: mode steer (default: into its work now) or queue (for its next run, once this one ends); to one done or stopped it starts a new run where it left off; request: an id of yours for this message, the same on a retry, so it's sent once. read: its state, what it waits on, what it uses, its result and its latest lines; after (a line's number) and n for its log from there. stop: stop it at once (why: for its record; its folder stays)" + (lead ? "" : "; a lead's workers stop with it and its schedules are cancelled, its run over or not") + ". list: your subagents" + (lead ? "" : ", each lead's workers under it") + ", with what each uses, and this computer's free cores and memory. archive: remove its folder, worktree and branch once its work is merged or not wanted (force: even with commits or changes found nowhere else)" + (lead ? "." : "; a lead's workers are archived with it. " + SETUP), {
   action  : { type: "string", enum: ["start", "send", "read", "stop", "list", "archive", ...(lead ? [] : ["setup"])] },
   tasks   : { type: "array", items: { type: "object", properties: {
     task   : { type: "string", description: "Its whole brief: it knows only this, what the other options give it, and the pins." },
@@ -185,6 +185,8 @@ const SUBAGENT = (lead: boolean): Spec => spec("subagent", "Subagents: workers o
   force   : { type: "boolean" },
   ...(lead ? {} : { repo: { type: "string", description: "Setup: the repo's folder (~ is the home folder)." }, command: COMMAND }),
 }, ["action"]);
+// what a subagent that reports to whoever started it gets beside its tools
+const MESSAGE = spec("message", "Message whoever started you, now, while you work: it reaches them as \"[Subagent <your name>] says: …\", and you don't wait for an answer. Only for what they need before your result, which reaches them by itself once you're done.", { text: STR }, ["text"]);
 // what a lead gets beside a subagent's tools: its subagent tool, and wakes
 // of its own
 const LEAD = (): Spec[] => [
@@ -548,6 +550,9 @@ export namespace Tools {
         return Tools.unschedule(seat, id) ? { text: "Cancelled " + id + ".", fail: false } : { text: "No schedule " + id + ".", fail: true };
       }
       case "message": {
+        if (by.as === "subagent") {
+          return Sessions.message(by.id, id, text_of(args.text));
+        }
         return await seat.message(text_of(args.agent), text_of(args.text), by.as === "script" ? by.token : "");
       }
       case "subagent": {
@@ -580,13 +585,13 @@ export namespace Tools {
 
   // Montroop's tools a subagent of who's is offered, as its options say:
   // the memory tools on who's memory, the devices' tools, the skill tool,
-  // a lead's own tools, and the devices' MCP tools as last listed (write
-  // false: none that edits a file)
-  export function kit(tools: Tools, who: string, as: { memory: boolean; mcp: boolean; write: boolean; devices: boolean; skills: boolean; lead: boolean }): Spec[] {
+  // the message tool, a lead's own tools, and the devices' MCP tools as
+  // last listed (write false: none that edits a file)
+  export function kit(tools: Tools, who: string, as: { memory: boolean; mcp: boolean; write: boolean; devices: boolean; skills: boolean; message: boolean; lead: boolean }): Spec[] {
     const servers = !as.mcp ? [] : [...Tools.held(tools, who).values()].sort((a, b) => Mcp.by_name(a.conf.name, b.conf.name));
     const mcp = servers.flatMap((s) => Mcp.kept(s) ?? []);
     const own = Tools.list(true).filter((t) => (as.memory || !OWN.includes(t)) && (as.devices || !KIT.includes(t)) && (as.skills || t !== SKILL) && (as.write || !EDITS.includes(t.name)));
-    return [...own, ...(as.lead ? LEAD() : []), ...mcp.filter((t) => t.name.length <= NAME_MOST - HELD.length)];
+    return [...own, ...(as.message ? [MESSAGE] : []), ...(as.lead ? LEAD() : []), ...mcp.filter((t) => t.name.length <= NAME_MOST - HELD.length)];
   }
 
   // Montroop's tools a main turn of who's is offered in a holder (Held),
@@ -615,7 +620,7 @@ export namespace Tools {
         await Bun.sleep(100);
       }
     }
-    if ((by.as === "agent" ? Tools.listed(tools, who) : [...Tools.list(true), ...LEAD()]).some((t) => t.name === name)) {
+    if ((by.as === "agent" ? Tools.listed(tools, who) : [...Tools.list(true), MESSAGE, ...LEAD()]).some((t) => t.name === name)) {
       return again && !devices && !READS.includes(name) ? UNKNOWN : await Tools.call(tools, who, name, args, signal, id, by);
     }
     const mcp = Mcp.find(Tools.held(tools, who), name);

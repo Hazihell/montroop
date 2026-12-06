@@ -6,7 +6,8 @@
 // tools its holder had the server run; the messages sent to it not yet
 // taken in; the messages that wake its agent or the subagent that started
 // it: that it's done once nothing is left under it, that it failed at
-// once; the schedules of a subagent that leads workers of its own.
+// once, what it says with the message tool; the schedules of a subagent
+// that leads workers of its own.
 
 import type { Database } from "bun:sqlite";
 import type { Out } from "./Agent.ts";
@@ -278,10 +279,10 @@ export namespace Session {
     if (to === "done") {
       return settled(db, s.id);
     }
-    const left = to === "failed" ? (db.query(WORKERS + " order by made, name").all(s.id) as Array<{ name: string }>).map((w) => w.name) : [];
     if (s.report === "none") {
       return [];
     }
+    const left = to === "failed" ? (db.query(WORKERS + " order by made, name").all(s.id) as Array<{ name: string }>).map((w) => w.name) : [];
     return kept(db, { id: "session " + s.id + " " + about, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, to + ": " + Wire.clip(text.trim() || NOTHING) + (left.length === 0 ? "" : "\n\nIts workers still at work: " + left.join(", ") + ".")) });
   }
 
@@ -306,6 +307,13 @@ export namespace Session {
   function kept(db: Database, wake: Kept): Effect[] {
     const fresh = db.query("insert or ignore into work_wakes (id, agent, session, text, at) values (?, ?, ?, ?, ?)").run(wake.id, wake.agent, wake.session, wake.text, Date.now()).changes > 0;
     return fresh ? [{ do: "wake", wake }] : [];
+  }
+
+  // a message it sends whoever started it, kept to deliver; call: its tool
+  // call's id, so a call taken again keeps it once
+  export function message(id: string, call: string, text: string): Effect[] {
+    const s = Session.get(id);
+    return s === null ? [] : kept(opened(), { id: "session " + id + " message " + call, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, "says: " + Wire.clip(text.trim())) });
   }
 
   // the server's own step out of work (its holder gone or never started,
