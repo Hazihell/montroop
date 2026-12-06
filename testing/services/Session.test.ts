@@ -96,9 +96,10 @@ test("the messages a run didn't take in start the next run on them when it ends"
   Session.say({ id: s.id + "/r2", session: s.id, text: "And B.", mode: "steer", at: 2 });
   const fx = told(s, 1, { k: "end", ok: true, text: "First part done." });
   expect(fx.map((f) => f.do)).toContain("next");
-  expect(woke(fx)).toEqual([wake_text("subagent", "busy", "done: First part done.\n\nIt runs again now, on the messages sent to it it hadn't taken in.")]);
+  expect(woke(fx)).toEqual([]);
   expect(Session.run(s.id)).toMatchObject({ n: 2, prompt: "Also do A.\n\nAnd B.", status: "running" });
   expect(Session.unheard(s.id)).toEqual([]);
+  expect(woke(told(s, 2, { k: "end", ok: true, text: "A and B done." }))).toEqual([wake_text("subagent", "busy", "done: A and B done.")]);
 });
 
 test("a stop drops the messages not taken in", () => {
@@ -182,7 +183,37 @@ test("a lead's worker reports to the lead, not to their agent, as it ends or is 
   expect([woke(fx), to(fx)]).toEqual([[wake_text("subagent", "worker", "done: Merged.")], [lead.id]]);
   expect(Session.again(w.id, "Once more.")).not.toBeNull();
   expect(to(Session.move(w.id, "stop", "", { about: "stop 2.1", text: "by the user." }) ?? [])).toEqual([lead.id]);
-  expect(to(told(lead, 1, { k: "end", ok: true, text: "Led." }))).toEqual([""]);
+});
+
+test("a lead done while a worker of its runs, a schedule of its is kept or a wake waits for it says nothing; once its last worker that reports to no one ends, its done comes, with its last reply, once", () => {
+  const lead = session("boss");
+  const [w1, w2] = [session("hand-1", "none", lead.id), session("hand-2", "none", lead.id)];
+  told(lead, 1, { k: "end", ok: true, text: "Handed out." });
+  told(w1, 1, { k: "end", ok: true, text: "One." });
+  expect(from(lead)).toEqual([]);
+  told(w2, 1, { k: "end", ok: false, text: "boom" });
+  expect(from(lead)).toEqual([{ session: "", text: wake_text("subagent", "boss", "done: Handed out.") }]);
+  Session.again(w1.id, "Again.");
+  told(w1, 2, { k: "end", ok: true, text: "Two." });
+  expect(from(lead)).toHaveLength(1);
+
+  const ticking = session("ticking");
+  Session.timed(ticking.id, timer("k1" + ticking.id.slice(0, 4), Date.now() + 3600e3));
+  told(ticking, 1, { k: "end", ok: true, text: "Scheduled." });
+  const woken = session("woken");
+  told(session("reporter", "agent", woken.id), 1, { k: "end", ok: true, text: "Reported." });
+  told(woken, 1, { k: "end", ok: true, text: "Waiting." });
+  expect([...from(ticking), ...from(woken)]).toEqual([]);
+});
+
+test("a lead that fails reports at once, naming its workers still at work, and its schedules are cancelled", () => {
+  const lead = session("fallen");
+  session("fa", "agent", lead.id);
+  session("fb", "none", lead.id);
+  told(session("fc", "none", lead.id), 1, { k: "end", ok: true, text: "Over." });
+  Session.timed(lead.id, timer("f1" + lead.id.slice(0, 4), Date.now() + 3600e3));
+  expect(woke(told(lead, 1, { k: "end", ok: false, text: "boom" }))).toEqual([wake_text("subagent", "fallen", "failed: boom\n\nIts workers still at work: fa, fb.")]);
+  expect(Session.timers(lead.id)).toEqual([]);
 });
 
 test("a lead's schedule due wakes it once, at the time it was due, and a cron one is kept for its next time", () => {

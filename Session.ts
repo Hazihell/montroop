@@ -5,7 +5,8 @@
 // tried again (an attempt) when its holder died; the calls of Montroop's
 // tools its holder had the server run; the messages sent to it not yet
 // taken in; the messages that wake its agent or the subagent that started
-// it; the schedules of a subagent that leads workers of its own.
+// it: that it's done once nothing is left under it, that it failed at
+// once; the schedules of a subagent that leads workers of its own.
 
 import type { Database } from "bun:sqlite";
 import type { Out } from "./Agent.ts";
@@ -101,6 +102,10 @@ const GONE = ["work_questions", "work_asks"];
 let MADE = false;
 
 const LAST = 300;
+
+const NOTHING = "(it said nothing)";
+
+const WORKERS = "select name from work_sessions where parent = ?1 and archived = 0 and status = 'running'";
 
 // what an earlier version left: its tables none reads now, and a session
 // it had waiting on the owner's approval, at work again
@@ -231,11 +236,10 @@ export namespace Session {
       if (to === null) {
         return [{ do: "over" }];
       }
+      const woke = noted(db, s, String(seq), to, ev.text);
       const unheard = Session.unheard(s.id);
-      const said = (to === "done" ? Session.run(s.id)?.report || ev.text : ev.text) || "(it said nothing)";
-      const woke = noted(db, s, String(seq), to, said + (unheard.length > 0 ? "\n\nIt runs again now, on the messages sent to it it hadn't taken in." : ""));
       const next = unheard.length > 0 && rerun(db, s.id, unheard.map((say) => say.text).join("\n\n"), unheard.map((say) => say.id)) !== null;
-      return [{ do: "over" }, ...woke, ...(next ? [{ do: "next" as const }] : [])];
+      return [{ do: "over" }, ...woke, ...(next ? [{ do: "next" as const }] : []), ...settled(db, s.parent)];
     }
     return [];
   }
@@ -243,7 +247,7 @@ export namespace Session {
   // a step taken by the session and its latest run; the status it's in
   // now, or null if the step can't happen in the one it was in. Out of
   // work, the calls it sent are forgotten; stopped, the messages it
-  // hadn't taken in are dropped
+  // hadn't taken in are dropped; failed, its schedules are cancelled
   function step(db: Database, id: string, by: Step, why = ""): Status | null {
     const s = Session.get(id);
     const to = s === null ? null : next(s.status, by);
@@ -260,16 +264,43 @@ export namespace Session {
     if (to === "stopped") {
       db.query("update work_says set heard = -1 where session = ? and heard = 0").run(id);
     }
+    if (to === "failed") {
+      db.query("delete from work_timers where session = ?").run(id);
+    }
     return to;
   }
 
   // a wake message kept to send, in the transaction of the step it tells,
-  // to whoever started it; one that reports to no one wakes no one
-  function noted(db: Database, s: Session, about: string, what: string, text: string): Effect[] {
+  // to whoever started it: done once nothing is left under it (settled),
+  // failed or stopped at once, a failed one naming its workers still at
+  // work; one that reports to no one wakes no one
+  function noted(db: Database, s: Session, about: string, to: Status, text: string): Effect[] {
+    if (to === "done") {
+      return settled(db, s.id);
+    }
+    const left = to === "failed" ? (db.query(WORKERS + " order by made, name").all(s.id) as Array<{ name: string }>).map((w) => w.name) : [];
     if (s.report === "none") {
       return [];
     }
-    return kept(db, { id: "session " + s.id + " " + about, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, what + ": " + Wire.clip(text.trim())) });
+    return kept(db, { id: "session " + s.id + " " + about, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, to + ": " + Wire.clip(text.trim() || NOTHING) + (left.length === 0 ? "" : "\n\nIts workers still at work: " + left.join(", ") + ".")) });
+  }
+
+  // its done wake, once per run, kept once its run is done and nothing is
+  // left under it (busy)
+  function settled(db: Database, id: string): Effect[] {
+    const s = Session.get(id);
+    const run = Session.run(id);
+    if (s === null || run === null || s.status !== "done" || s.report === "none" || busy(db, id)) {
+      return [];
+    }
+    return kept(db, { id: "session " + id + " done " + run.n + "." + run.attempts, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, "done: " + Wire.clip(run.report.trim() || NOTHING)) });
+  }
+
+  // whether a worker of its is at work, a wake waits for it, a message to
+  // it isn't taken in, or it has a schedule
+  function busy(db: Database, id: string): boolean {
+    const row = db.query("select exists (" + WORKERS + ") or exists (select 1 from work_wakes where session = ?1 and sent = 0) or exists (select 1 from work_says where session = ?1 and heard = 0) or exists (select 1 from work_timers where session = ?1) as busy").get(id) as { busy: number };
+    return row.busy === 1;
   }
 
   function kept(db: Database, wake: Kept): Effect[] {
@@ -278,8 +309,10 @@ export namespace Session {
   }
 
   // the server's own step out of work (its holder gone or never started,
-  // or stopped), with the wake that tells its agent, if any; null: it
-  // can't be taken now
+  // or stopped), with the wake that tells its agent, if any, and a failed
+  // one's lead's done if that left nothing under it (a stopped lead
+  // stops its workers first, which tells it nothing); null: it can't be
+  // taken now
   export function move(id: string, by: "failed" | "stop", why: string, note: Note | null): Effect[] | null {
     const db = opened();
     return db.transaction(() => {
@@ -288,7 +321,7 @@ export namespace Session {
       if (s === null || to === null) {
         return null;
       }
-      return [{ do: "over" as const }, ...(note === null ? [] : noted(db, s, note.about, to, note.text))];
+      return [{ do: "over" as const }, ...(note === null ? [] : noted(db, s, note.about, to, note.text)), ...(by === "failed" ? settled(db, s.parent) : [])];
     })();
   }
 

@@ -89,7 +89,7 @@ for (const via of VIAS) {
       return p.status === "done" && p.runs.length === 2 ? p : null;
     });
     expect(done.runs.map((r) => r.status)).toEqual(["done", "done"]);
-    await until("both done wakes", async () => await said(k, s.woke("done:")) === 2);
+    await until("the done wake, of its last run only", async () => await said(k, s.woke("done:")) === 1);
     expect(await said(k, s.woke("failed:"))).toBe(0);
   });
 
