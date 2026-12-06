@@ -14,6 +14,11 @@ async function named(k: Troop, name: string): Promise<{ id: string; status: stri
   return await until("subagent " + name, async () => ((await k.api("GET", "/api/sessions?agent=" + k.agent)).json as unknown as Array<{ id: string; name: string; status: string; parent: string }>).find((x) => x.name === name));
 }
 
+// a gate()'s command in a worker's worktree let go, by the worker's name
+async function open(k: Troop, name: string, gate: string): Promise<void> {
+  fs.writeFileSync(path.join((await page(k, (await named(k, name)).id)).worktree, gate), "");
+}
+
 type Page = { status: string; archived: boolean; worktree: string; runs: Array<{ prompt: string; report: string }>; timers: Array<{ id: string; at: string }> };
 
 async function page(k: Troop, id: string): Promise<Page> {
@@ -24,9 +29,12 @@ test.concurrent("a lead starts a worker of its own, whose result starts the lead
   const k = await Troop.up();
   const t = tag();
   await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": work", name: "wk", model: "haiku-5.5", memory: false }] }]] });
-  await fake.next(t + ": work", { what: "reply", text: t + " worked" });
+  await fake.next(t + ": work", { what: "tool", calls: [["Bash", { command: gate(t) }]] });
+  await fake.next(t + "-done", { what: "reply", text: t + " worked" });
   await fake.next(wake_text("subagent", "wk", "done: " + t + " worked"), { what: "reply", text: t + " led" });
   const [lead] = await k.subagents({ task: t + ": lead", name: "ld", subagents: true, memory: false });
+  await until("the lead's run over, its worker at work", async () => (await lead.page()).status === "done" && waiting(t));
+  await open(k, "wk", t);
 
   const done = await until("the lead's second run done", async () => {
     const p = await lead.page();
@@ -42,19 +50,23 @@ test.concurrent("a lead with two workers wakes its agent once, when the last is 
   const k = await Troop.up();
   const t = tag();
   await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": quick", name: "wq", model: "haiku-5.5", memory: false }, { task: t + ": slow", name: "ws", model: "haiku-5.5", memory: false }] }]] });
-  await fake.next(t + ": quick", { what: "reply", text: t + " quick done" });
+  await fake.next(t + ": quick", { what: "tool", calls: [["Bash", { command: gate(t + "q") }]] });
+  await fake.next(t + "q-done", { what: "reply", text: t + " quick done" });
   await fake.next(t + ": slow", { what: "tool", calls: [["Bash", { command: gate(t) }]] });
   await fake.next(t + "-done", { what: "reply", text: t + " slow done" });
   await fake.next(wake_text("subagent", "wq", "done: " + t + " quick done"), { what: "reply", text: t + " led one" });
   await fake.next(wake_text("subagent", "ws", "done: " + t + " slow done"), { what: "reply", text: t + " led both" });
   const [lead] = await k.subagents({ task: t + ": lead", name: "lt", subagents: true, memory: false });
+  await until("the lead's run over, its workers at work", async () => (await lead.page()).status === "done" && waiting(t + "q") && waiting(t));
+  expect(await said(k, lead.woke("done:"))).toBe(0);
+  await open(k, "wq", t + "q");
 
   await until("the lead's second run done, the slow worker at work", async () => {
     const p = await lead.page();
     return p.runs.length === 2 && p.status === "done" && waiting(t);
   });
   expect(await said(k, lead.woke("done:"))).toBe(0);
-  fs.writeFileSync(path.join((await page(k, (await named(k, "ws")).id)).worktree, t), "");
+  await open(k, "ws", t);
 
   await until("the lead's wake", async () => await said(k, lead.woke("done: " + t + " led both")) === 1);
   expect([(await lead.page()).runs.length, await said(k, lead.woke("done:"))]).toEqual([3, 1]);
@@ -64,9 +76,12 @@ test.concurrent("a worker's message starts its lead's next run while it works, a
   const k = await Troop.up();
   const t = tag();
   await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": work", name: "mw", model: "haiku-5.5", memory: false }] }]] });
-  await fake.next(t + ": work", { what: "tool", calls: [["message", { text: t + " halfway" }], ["Bash", { command: gate(t) }]] });
+  await fake.next(t + ": work", { what: "tool", calls: [["Bash", { command: gate(t + "m") }]] });
+  await fake.next(t + "m-done", { what: "tool", calls: [["message", { text: t + " halfway" }], ["Bash", { command: gate(t) }]] });
   await fake.next(wake_text("subagent", "mw", "says: " + t + " halfway"), { what: "tool", calls: [["message", { text: t + " news" }]] });
   const [lead, quiet] = await k.subagents({ task: t + ": lead", name: "ml", subagents: true, memory: false }, { task: t + ": quiet", name: "mq", report: "none", memory: false });
+  await until("the lead's run over, its worker at work", async () => (await lead.page()).status === "done" && waiting(t + "m"));
+  await open(k, "mw", t + "m");
 
   const ran = await until("the lead's second run done", async () => {
     const p = await lead.page();
