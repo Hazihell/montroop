@@ -52,3 +52,10 @@ test("one whose provider told the window it measures its context against lists h
 test("one that went on after a usage limit no longer lists as waiting on it", () => {
   expect(listed("89abcd02", [{ k: "limit", until: 1795620000000 }, { k: "text", text: "Going on." }])).toMatchObject({ status: "running", waits: null, until: null, meter: null, last: "Going on." });
 });
+
+test("stopping a failed subagent stops it", () => {
+  const s = Session.add({ id: "4b000001", name: "broke", agent: "owner4", repo: "", base: "", branch: "", worktree: "/scratch/owner4/sessions/broke", provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, dir: path.join(DIR, "sessions", "4b000001"), script: "", parent: "", report: "agent", ephemeral: 0 }, "a task that fails");
+  Session.move(s.id, "failed", "it broke", null);
+  expect(Sessions.act("owner4", { action: "stop", name: "broke" }, { as: "agent" }).text).toStartWith("Stopped broke. Its folder stays");
+  expect(Session.get(s.id)?.status).toBe("stopped");
+});

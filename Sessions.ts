@@ -600,28 +600,26 @@ export namespace Sessions {
 
   // its holder and everything it started killed (the whole unit), its
   // browser closed; the messages it didn't take in are dropped with it; a
-  // lead's workers stopped first, its schedules cancelled, so nothing wakes
-  // it again (one whose run is over stands down so too). wake: whoever
-  // started it is told (the user stopped it, not they); why: for its record
-  function stop(id: string, wake: boolean, why = ""): string | null {
+  // lead's workers stopped first and its schedules cancelled (one whose run
+  // is over stands down so too). by: the user, or its agent stopping a
+  // lead's worker: whoever started it is told who; why: for its record
+  function stop(id: string, by: "user" | "agent" | null, why = ""): string | null {
     const s = Session.get(id);
     const run = Session.run(id);
     if (s === null || run === null) {
       return "No subagent " + id + ".";
     }
-    const below = workers(s).filter((w) => stop(w.id, false, "its lead " + s.name + " was stopped") === null).length + Session.quiet(id);
-    if (s.status !== "running") {
+    const below = workers(s).filter((w) => stop(w.id, null, "its lead " + s.name + " was stopped") === null).length + Session.quiet(id);
+    const who = by === "user" ? "the user" : by === "agent" && s.parent !== "" ? Team.get(s.agent)?.name ?? "its agent" : null;
+    const fx = Session.move(id, "stop", why, who === null ? null : { about: "stop " + attempt(run), text: "by " + who + ". " + kept(s) + ": send it a message to go on." });
+    if (fx === null) {
       HOOKS.change();
       return below > 0 ? null : Session.label(s) + " is " + s.status + " already.";
-    }
-    const fx = Session.move(id, "stop", why, wake ? { about: "stop " + attempt(run), text: "by the user. " + kept(s) + ": send it a message to go on." } : null);
-    if (fx === null) {
-      return Session.label(s) + " is " + s.status + " already.";
     }
     Holders.stop(holder(s));
     void Browser.close(s.dir);
     tidy(id, true);
-    if (wake) {
+    if (by === "user") {
       Session.set(id, { seen: Date.now() });
     }
     after(id, fx);
@@ -803,22 +801,20 @@ export namespace Sessions {
         return record === null ? no("No subagent " + s.name + ".") : ok(read(record, args.after === undefined ? null : Number(args.after) || 0, Number(args.n) || LINES));
       }
       case "stop": {
-        const was = Session.get(s.id);
-        const why = stop(s.id, false, arg("why"));
+        const why = stop(s.id, lead === null ? "agent" : null, arg("why"));
         const record = Session.get(s.id);
-        if (why !== null || record === null || was === null) {
+        if (why !== null || record === null) {
           return no(why ?? "No subagent " + s.name + ".");
         }
-        const idle = was.status === "running" ? "" : "Its workers are stopped and its schedules cancelled; it was " + was.status + " already. ";
+        const idle = record.status === s.status ? "Its workers are stopped and its schedules cancelled; it was " + s.status + " already. " : "";
         return ok("Stopped " + s.name + ". " + idle + kept(record) + ": send it a message to go on, or archive it.");
       }
-      case "archive": {
+      default: {
         const why = archive(s.id, args.force === true);
         const record = Session.get(s.id);
         return why !== null || record === null ? no(why ?? "No subagent " + s.name + ".") : ok("Archived " + s.name + ": " + ({ folder: "its folder is", detached: "its worktree is", branch: "its worktree and branch are" }[place(record)]) + " removed, its record kept.");
       }
     }
-    return no("action is start, send, read, stop, list, archive" + (lead === null ? " or setup." : "."));
   }
 
   // what its processes use, after lead; "": not measured
@@ -946,7 +942,7 @@ export namespace Sessions {
       case "resume":
         return out(resume(id));
       case "stop":
-        return out(stop(id, true));
+        return out(stop(id, "user"));
       default:
         return out(archive(id, get(body, "force") === true));
     }

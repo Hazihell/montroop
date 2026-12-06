@@ -78,6 +78,24 @@ test.concurrent("stopping a lead whose run is over stops its workers and cancels
   expect(await said(k, wake_text("subagent", "gw", ""))).toBe(0);
 });
 
+test.concurrent("a lead's worker its agent stops tells the lead who stopped it, which starts the lead's next run", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": work", name: "sw", model: "haiku-5.5", memory: false }] }]] });
+  await fake.next(t + ": work", { what: "tool", calls: [["Bash", { command: gate(t) }]] });
+  const [lead] = await k.subagents({ task: t + ": lead", name: "sl", subagents: true, memory: false });
+  await until("the lead's run over, its worker at work", async () => (await lead.page()).status === "done" && waiting(t));
+  const { agents } = (await k.api("GET", "/api/agents")).json as { agents: Array<{ id: string; name: string }> };
+  await fake.next(t + ": stop", { what: "tool", calls: [["subagent", { action: "stop", name: "sw" }]] });
+  await k.tell(t + ": stop");
+
+  const ran = await until("the lead's second run done", async () => {
+    const p = await lead.page();
+    return p.runs.length === 2 && p.status === "done" ? p : null;
+  });
+  expect(ran.runs[1].prompt).toStartWith(wake_text("subagent", "sw", "stopped: by " + agents.find((a) => a.id === k.agent)?.name + ". "));
+});
+
 test.concurrent("a lead's workers lead none: only a lead gets the subagent and schedule tools, and a lead can't give its workers subagents", async () => {
   const k = await Troop.up();
   const t = tag();
