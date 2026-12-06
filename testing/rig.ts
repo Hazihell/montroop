@@ -46,7 +46,7 @@ const UP: Troop[] = [];
 const DEVICES: Bun.Subprocess[] = [];
 
 type Page = {
-  status: string; waits: string | null; until: number | null; worktree: string; parent: string; archived: boolean; timers: Array<{ id: string; at: string }>;
+  status: string; waits: string | null; until: number | null; worktree: string; archived: boolean; timers: Array<{ id: string; at: string }>;
   task: string; model: string; effort: string; meter: { tokens: number; window: number } | null;
   runs: Array<{ n: number; prompt: string; status: string; attempts: number; why: string; report: string }>;
   says: Array<{ id: string; heard: number }>; log: Told[];

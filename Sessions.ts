@@ -764,7 +764,11 @@ export namespace Sessions {
     const all = Session.list(agent);
     const mine = (lead === null ? all : all.filter((x) => x.parent === lead)).map(row);
     const action = arg("action");
-    if (action === "setup" && lead === null) {
+    const actions = ["start", "send", "read", "stop", "list", "archive", ...(lead === null ? ["setup"] : [])];
+    if (!actions.includes(action)) {
+      return no("action is " + actions.slice(0, -1).join(", ") + " or " + actions.at(-1) + ".");
+    }
+    if (action === "setup") {
       return Setup.tool(agent, args);
     }
     if (action === "list") {

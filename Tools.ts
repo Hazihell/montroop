@@ -161,8 +161,8 @@ const SUBAGENT = (lead: boolean): Spec => spec("subagent", "Subagents: workers o
   tasks   : { type: "array", items: { type: "object", properties: {
     task   : { type: "string", description: "Its whole brief: it knows only this, what the other options give it, and the pins." },
     name   : { type: "string", description: "1 to 40 lowercase letters, digits and dashes, none of " + (lead ? "your agent's" : "your") + " other subagents'; by default a new one." },
-    model  : { type: "string", description: "Its model, one offered here; by default, yours. Set it only when the user asks for that model or vendor, since another vendor may cost more. A repo needs a Claude plan's model." },
-    effort : { type: "string", description: "How hard it thinks, one of its model's own levels (" + Subagents.efforts() + "); by default, as hard as you, or its model's default level if it has no level of that name." },
+    model  : { type: "string", description: "Its model, one offered here; by default, " + (lead ? "your agent's" : "yours") + ". Set it only when the user asks for that model or vendor, since another vendor may cost more. A repo needs a Claude plan's model." },
+    effort : { type: "string", description: "How hard it thinks, one of its model's own levels (" + Subagents.efforts() + "); by default, as hard as " + (lead ? "your agent" : "you") + ", or its model's default level if it has no level of that name." },
     memory : { type: "boolean", description: "Whether it starts with " + (lead ? "your agent's" : "your") + " view and can zoom, search and date " + (lead ? "its" : "your") + " memory; by default true without a repo, false with one." },
     repo   : { type: "string", description: "A git repo's folder on this server's computer (~ is the home folder): it works in its own worktree, on a new branch (branch) from base. Without, in a folder of its own." },
     base   : { type: "string", description: "The ref its worktree starts from; by default the repo's HEAD." },

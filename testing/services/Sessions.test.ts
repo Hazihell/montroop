@@ -53,6 +53,20 @@ test("one that went on after a usage limit no longer lists as waiting on it", ()
   expect(listed("89abcd02", [{ k: "limit", until: 1795620000000 }, { k: "text", text: "Going on." }])).toMatchObject({ status: "running", waits: null, until: null, meter: null, last: "Going on." });
 });
 
+test("an agent's subagent tool lists each lead's workers under it, and a lead's lists and reaches only its own workers", () => {
+  const add = (id: string, name: string, parent: string) => Session.add({ id, name, agent: "owner3", repo: "", base: "", branch: "", worktree: "/scratch/owner3/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, dir: path.join(DIR, "sessions", id), script: "", parent, report: "agent", ephemeral: 0 }, "the task of " + name);
+  const lead = add("3a000001", "lead", "");
+  add("3a000002", "worker", lead.id);
+  add("3a000003", "loner", "");
+
+  const rows = Sessions.act("owner3", { action: "list" }, { as: "agent" }).text.split("\n").slice(0, 3);
+  expect(rows.toSorted()).toEqual(["  worker (lead's worker): running", "lead: running", "loner: running"]);
+  expect(rows[rows.indexOf("lead: running") + 1]).toBe("  worker (lead's worker): running");
+  expect(Sessions.act("owner3", { action: "list" }, { as: "subagent", id: lead.id }).text.split("\n")[0]).toBe("worker: running");
+  expect(Sessions.act("owner3", { action: "stop", name: "loner" }, { as: "subagent", id: lead.id })).toEqual({ text: "You have no subagent \"loner\". Yours: worker.", fail: true });
+  expect(Sessions.act("owner3", { action: "setup", repo: "/repo" }, { as: "subagent", id: lead.id })).toEqual({ text: "action is start, send, read, stop, list or archive.", fail: true });
+});
+
 test("stopping a failed subagent stops it", () => {
   const s = Session.add({ id: "4b000001", name: "broke", agent: "owner4", repo: "", base: "", branch: "", worktree: "/scratch/owner4/sessions/broke", provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, dir: path.join(DIR, "sessions", "4b000001"), script: "", parent: "", report: "agent", ephemeral: 0 }, "a task that fails");
   Session.move(s.id, "failed", "it broke", null);
