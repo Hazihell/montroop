@@ -499,7 +499,7 @@ export namespace Sessions {
     if (s.status !== "running" && Room.refused(Room.now(s.agent)) !== null) {
       return false;
     }
-    const sent = say(s.id, w.text, w.id, "steer");
+    const sent = say(s.id, w.text, w.id, "steer", "launch " + w.id);
     return typeof sent === "string" || sent.why !== STOPPING;
   }
 
@@ -548,8 +548,9 @@ export namespace Sessions {
 
   // a message to a session: into its run if one is at work (steer), or
   // kept for its next run (queue), else it starts the next; request: the
-  // caller's id for it, so a retry sends it once
-  function say(id: string, text: string, request: string, mode: Mode): Sent | { why: string } {
+  // caller's id for it, so a retry sends it once; about: with no caller to
+  // tell, whoever started it is told of a run that can't start
+  function say(id: string, text: string, request: string, mode: Mode, about: string | null = null): Sent | { why: string } {
     const s = Session.get(id);
     if (s === null || s.archived !== 0) {
       return { why: "No subagent " + id + "." };
@@ -573,7 +574,7 @@ export namespace Sessions {
       }
       return mode === "steer" ? "steered" : "queued";
     }
-    const why = Session.again(id, text, [key]) === null ? Session.label(s) + " can't take a message now." : launch(s, text, null);
+    const why = Session.again(id, text, [key]) === null ? Session.label(s) + " can't take a message now." : launch(s, text, about);
     if (why !== null) {
       Session.unsay(key);
     }
