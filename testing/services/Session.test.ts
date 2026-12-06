@@ -206,6 +206,15 @@ test("a lead done while a worker of its runs, a schedule of its is kept or a wak
   expect([...from(ticking), ...from(woken)]).toEqual([]);
 });
 
+test("a lead done whose last worker, one that reports to no one, is stopped by the user reports its done then", () => {
+  const lead = session("overseer");
+  const w = session("silent", "none", lead.id);
+  told(lead, 1, { k: "end", ok: true, text: "Waiting on silent." });
+  expect(from(lead)).toEqual([]);
+  Session.move(w.id, "stop", "", { about: "stop 1.1", text: "by the user." });
+  expect(from(lead)).toEqual([{ session: "", text: wake_text("subagent", "overseer", "done: Waiting on silent.") }]);
+});
+
 test("a lead that fails reports at once, naming its workers still at work, and its schedules are cancelled", () => {
   const lead = session("fallen");
   session("fa", "agent", lead.id);

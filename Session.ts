@@ -317,10 +317,10 @@ export namespace Session {
   }
 
   // the server's own step out of work (its holder gone or never started,
-  // or stopped), with the wake that tells its agent, if any, and a failed
-  // one's lead's done if that left nothing under it (a stopped lead
-  // stops its workers first, which tells it nothing); null: it can't be
-  // taken now
+  // or stopped), with the wake that tells its agent, if any, and its
+  // lead's done if that left nothing under it; a stop with no note (a
+  // stopped lead stopping its workers first) tells the lead nothing; null:
+  // it can't be taken now
   export function move(id: string, by: "failed" | "stop", why: string, note: Note | null): Effect[] | null {
     const db = opened();
     return db.transaction(() => {
@@ -329,7 +329,7 @@ export namespace Session {
       if (s === null || to === null) {
         return null;
       }
-      return [{ do: "over" as const }, ...(note === null ? [] : noted(db, s, note.about, to, note.text)), ...(by === "failed" ? settled(db, s.parent) : [])];
+      return [{ do: "over" as const }, ...(note === null ? [] : noted(db, s, note.about, to, note.text)), ...(by === "failed" || note !== null ? settled(db, s.parent) : [])];
     })();
   }
 
