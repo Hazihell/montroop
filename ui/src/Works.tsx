@@ -6,8 +6,9 @@ import * as View from "../../View.ts";
 import { Face } from "./Avatar.tsx";
 import { note, useMontroop, work_mood } from "./Montroop.ts";
 
-// an agent's subagents as the app shows them: in its list of what runs
-// (each opens its page, one at work stops from there), and what they do
+// an agent's subagents as the app shows them: in its list of what runs,
+// each lead's workers under it (each opens its page, one at work stops
+// from there), and what they do
 
 const NO_WORKS: View.SessionRow[] = [];
 
@@ -17,6 +18,24 @@ export function useWorks(agent: string): View.SessionRow[] {
 
 export function work_live(w: View.SessionRow): boolean {
   return w.status === "running";
+}
+
+// the workers a lead started, newest first
+export function work_workers(works: View.SessionRow[], w: View.SessionRow): View.SessionRow[] {
+  return works.filter((x) => x.parent === w.id);
+}
+
+// whether a stop does something to it: it runs, has workers at work, or
+// schedules that would wake it
+export function work_stoppable(works: View.SessionRow[], w: View.SessionRow): boolean {
+  return work_live(w) || w.next !== null || work_workers(works, w).some(work_live);
+}
+
+// what a lead waits on, in words: its workers at work and its next
+// schedule; "" for nothing
+function work_waits(works: View.SessionRow[], w: View.SessionRow, now: number): string {
+  const n = work_workers(works, w).filter(work_live).length;
+  return [n === 0 ? "" : n + (n === 1 ? " worker" : " workers") + " at work", w.next === null ? "" : "wakes " + View.clock(w.next, now)].filter((x) => x !== "").join(" · ");
 }
 
 // what a submon's face is drawn from: the same face wherever it shows
@@ -92,8 +111,10 @@ export async function work_act(id: string, act: "say" | "stop" | "resume" | "arc
   return out;
 }
 
-export function work_stop(w: View.SessionRow): void {
-  if (confirm("Stop " + w.name + "? It stops at once; its worktree and branch stay, and a message starts it again.")) {
+export function work_stop(works: View.SessionRow[], w: View.SessionRow): void {
+  const lead = work_workers(works, w).length > 0 || w.next !== null;
+  const asked = lead ? "Stop " + w.name + " and its workers? They stop at once and its schedules are cancelled; worktrees and branches stay, and a message starts each again." : "Stop " + w.name + "? It stops at once; its worktree and branch stay, and a message starts it again.";
+  if (confirm(asked)) {
     void work_act(w.id, "stop");
   }
 }
@@ -101,20 +122,26 @@ export function work_stop(w: View.SessionRow): void {
 export function WorkRows({ agent }: { agent: string }): ReactNode {
   const works = useWorks(agent);
   const now = useNow(works.some(work_live));
-  return works.map((w) => (
-    <div key={w.id} className="item work">
-      <Link to="/a/$agent/w/$id" params={{ agent, id: w.id }} className="go">
-        <WorkFace w={w} size={32} />
-        <p>
-          <b className="font-semibold">{w.name}</b>
-          <small><WorkState w={w} now={now} /> · <span className="tabular-nums">{work_span(w, now)}</span></small>
-          {w.task === "" ? null : <small className="task">{w.task}</small>}
-          {w.last === "" ? null : <small className="said">{w.last}</small>}
-          <WorkHow w={w} />
-        </p>
-        {work_live(w) ? null : <CaretRightIcon size={16} className="self-center" />}
-      </Link>
-      {work_live(w) ? <button type="button" className="pillbtn min-h-11 self-center px-4 text-[0.875rem]" aria-label={"Stop " + w.name} onClick={() => work_stop(w)}>Stop</button> : null}
-    </div>
-  ));
+  const shown = works.filter((w) => !works.some((x) => x.id === w.parent)).flatMap((w) => [w, ...work_workers(works, w)]);
+  return shown.map((w) => {
+    const sub = works.some((x) => x.id === w.parent);
+    const waits = work_waits(works, w, now);
+    const stoppable = work_stoppable(works, w);
+    return (
+      <div key={w.id} className={"item work" + (sub ? " sub" : "")}>
+        <Link to="/a/$agent/w/$id" params={{ agent, id: w.id }} className="go">
+          <WorkFace w={w} size={sub ? 28 : 32} />
+          <p>
+            <b className="font-semibold">{w.name}</b>
+            <small><WorkState w={w} now={now} /> · <span className="tabular-nums">{work_span(w, now)}</span>{waits === "" ? null : " · " + waits}</small>
+            {w.task === "" ? null : <small className="task">{w.task}</small>}
+            {w.last === "" ? null : <small className="said">{w.last}</small>}
+            <WorkHow w={w} />
+          </p>
+          {stoppable ? null : <CaretRightIcon size={16} className="self-center" />}
+        </Link>
+        {stoppable ? <button type="button" className="pillbtn min-h-11 self-center px-4 text-[0.875rem]" aria-label={"Stop " + w.name} onClick={() => work_stop(works, w)}>Stop</button> : null}
+      </div>
+    );
+  });
 }

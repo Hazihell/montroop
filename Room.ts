@@ -65,11 +65,12 @@ let MEASURED = -Infinity;
 
 export namespace Room {
 
-  export function now(agent: string): State {
+  // the agent's own: its subagents, or with lead, that lead's own workers
+  export function now(agent: string, lead: string | null = null): State {
     Room.sample();
     fresh();
     const live = Session.list(null).filter((s) => s.status === "running");
-    const mine = live.filter((s) => s.agent === agent);
+    const mine = live.filter((s) => s.agent === agent && (lead === null || s.parent === lead));
     const cores = os.availableParallelism();
     const busy = Room.busy(TICKS.length > 1 ? TICKS[0].line : null, TICKS.at(-1)?.line ?? null, os.loadavg()[0], cores);
     return { cores, busy, available: available(), total: os.totalmem(), running: live.length, mine: mine.length, used: summed(live), own: summed(mine) };

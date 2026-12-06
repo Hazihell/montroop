@@ -6,15 +6,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Owner } from "../../Owner.ts";
 import { Session, type Effect, type Report } from "../../Session.ts";
+import type { Timer } from "../../Timer.ts";
 import { wake_text } from "../../Wake.ts";
 import type { Ev } from "../../Wire.ts";
 
 let made = 0;
 
-// a subagent's record, as the subagent tool makes it
-function session(name = "s" + ++made, report: Report = "agent"): Session {
+// a subagent's record, as the subagent tool makes it; parent: the lead
+// that started it ("": its agent)
+function session(name = "s" + ++made, report: Report = "agent", parent = ""): Session {
   const id = crypto.randomUUID().slice(0, 8);
-  return Session.add({ id, name, agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 1, write: 1, dir: path.join(DIR, "sessions", id), script: "", report, ephemeral: 0 }, "the task");
+  return Session.add({ id, name, agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/" + name, provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 1, write: 1, dir: path.join(DIR, "sessions", id), script: "", parent, report, ephemeral: 0 }, "the task");
 }
 
 function told(s: Session, seq: number, ev: Ev): Effect[] {
@@ -23,6 +25,16 @@ function told(s: Session, seq: number, ev: Ev): Effect[] {
 
 function woke(fx: Effect[]): string[] {
   return fx.flatMap((f) => (f.do === "wake" ? [f.wake.text] : []));
+}
+
+// whom each wake goes to: a subagent's id, "" for the agent's chat
+function to(fx: Effect[]): string[] {
+  return fx.flatMap((f) => (f.do === "wake" ? [f.wake.session] : []));
+}
+
+// a wake schedule as the schedule tool makes one, due at at
+function timer(id: string, at: number, cron: string | null = null): Timer {
+  return { id, text: "Check on the workers.", at: new Date(at).toISOString(), cron, zone: "UTC" };
 }
 
 test("a run that ends badly fails, saying why", () => {
@@ -155,4 +167,40 @@ test("a record of a version before opens without its questions and approvals, a 
   const db = new Database(file);
   expect(db.query("select name from sqlite_master where name in ('work_asks', 'work_questions')").all()).toEqual([]);
   db.close();
+});
+
+test("a lead's worker reports to the lead, not to their agent, as it ends, waits on a usage limit, or is stopped", () => {
+  const lead = session("lead");
+  const w = session("worker", "agent", lead.id);
+  expect(to(told(w, 1, { k: "limit", until: Date.now() + 3600e3 }))).toEqual([lead.id]);
+  const fx = told(w, 2, { k: "end", ok: true, text: "Merged." });
+  expect([woke(fx), to(fx)]).toEqual([[wake_text("subagent", "worker", "done: Merged.")], [lead.id]]);
+  expect(Session.again(w.id, "Once more.")).not.toBeNull();
+  expect(to(Session.move(w.id, "stop", "", { about: "stop 2.1", text: "by the user." }) ?? [])).toEqual([lead.id]);
+  expect(to(told(lead, 1, { k: "end", ok: true, text: "Led." }))).toEqual([""]);
+});
+
+test("a lead's schedule due wakes it once, at the time it was due, and a cron one is kept for its next time", () => {
+  const lead = session("ticker");
+  const at = Date.UTC(2020, 0, 6, 12, 0);
+  Session.timed(lead.id, timer("t1" + lead.id.slice(0, 4), at));
+  Session.timed(lead.id, timer("t2" + lead.id.slice(0, 4), at, "0 * * * *"));
+  Session.timed(lead.id, timer("t3" + lead.id.slice(0, 4), at + 7200e3));
+
+  const fx = Session.due(at + 1000).filter((f) => f.do === "wake" && f.wake.session === lead.id);
+  expect(woke(fx).toSorted()).toEqual(["[Timer t1" + lead.id.slice(0, 4) + "]\nCheck on the workers.", "[Timer t2" + lead.id.slice(0, 4) + "]\nCheck on the workers."]);
+  expect(Session.timers(lead.id).map((t) => [t.id, t.at])).toEqual([["t2" + lead.id.slice(0, 4), "2020-01-06T13:00:00.000Z"], ["t3" + lead.id.slice(0, 4), "2020-01-06T14:00:00.000Z"]]);
+  expect(woke(Session.due(at + 2000).filter((f) => f.do === "wake" && f.wake.session === lead.id))).toEqual([]);
+});
+
+test("a lead stood down has its schedules cancelled and the wakes not yet delivered to it dropped", () => {
+  const lead = session("standing");
+  const w = session("helper", "agent", lead.id);
+  const [wake] = told(w, 1, { k: "end", ok: true, text: "Done." }).flatMap((f) => (f.do === "wake" ? [f.wake] : []));
+  Session.timed(lead.id, timer("q1" + lead.id.slice(0, 4), Date.now() + 3600e3));
+
+  expect(Session.quiet(lead.id)).toBe(1);
+  expect(Session.timers(lead.id)).toEqual([]);
+  expect(Session.owed(wake.id)).toBe(false);
+  expect(Session.unsent().map((x) => x.id)).not.toContain(wake.id);
 });

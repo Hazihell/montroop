@@ -14,7 +14,11 @@
 // agent's chat, so a restart neither loses nor repeats it (one that
 // reports to no one tells nothing). An ephemeral one is archived once
 // its run is over and its holder gone, its provider's transcript removed
-// with its folder.
+// with its folder. A lead (one started with the subagent and schedule
+// tools of its own, Subagents) is told the same way of its workers, and
+// of its schedules as they come: each message steers its run at work, or
+// starts its next. Stopping one stops its workers, and cancels its
+// schedules; archiving one archives its workers first.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -34,10 +38,11 @@ import { LABELS, Pick } from "./Pick.ts";
 import { Providers } from "./Providers.ts";
 import type { Job } from "./Driver.ts";
 import type { Spec } from "./Machine.ts";
-import { Session, type Effect, type Mode, type Run } from "./Session.ts";
+import { Session, type Effect, type Kept, type Mode, type Run } from "./Session.ts";
 import type { Wake } from "./Wake.ts";
 import { Team } from "./Team.ts";
-import { Tools } from "./Tools.ts";
+import * as Timer from "./Timer.ts";
+import { Tools, type By } from "./Tools.ts";
 import { clock, PICTURE, VIDEO, type SessionPage, type SessionRow, type Waits } from "./View.ts";
 import { Wire, type Ev, type Told } from "./Wire.ts";
 import { Worktree } from "./Worktree.ts";
@@ -49,8 +54,9 @@ type Sent = "steered" | "queued" | "started" | "again";
 // a subagent's job, fixed at its start: the job its holders run (its
 // context's resume and its tools set at each launch), whether it gets the
 // devices' MCP tools, the devices' tools and the skill tool (one started
-// before those two were options gets them)
-type Sub = { job: Omit<Job, "dir" | "tools">; mcp: boolean; devices?: boolean; skills?: boolean };
+// before those two were options gets them), and whether it leads: the
+// subagent and schedule tools of its own
+type Sub = { job: Omit<Job, "dir" | "tools">; mcp: boolean; devices?: boolean; skills?: boolean; lead?: boolean };
 
 // what a wait on a subagent sees: its state, and its latest run's result
 // (done) or why it ended so (failed, stopped)
@@ -72,8 +78,11 @@ const LINES_MOST = 200;
 const LINE = 300;
 
 // how long, at most, between tries to deliver a wake its agent's chat
-// didn't take
+// or subagent didn't take
 const REDELIVER = 60e3;
+
+// how long, at most, the schedules' bell waits before it looks again
+const BELL = 3600e3;
 
 const AGAIN = "Your process was stopped before you were done, so the outcome of your last calls is unknown. Check what they did before doing any again, then go on with the task. The message you were working on:\n\n";
 
@@ -129,6 +138,8 @@ const REAPING = new Set<string>();
 // the siblings started with a subagent, launched once it has begun to
 // answer
 const FOLLOW = new Map<string, string[]>();
+// the bell for the next schedule due
+let RING: ReturnType<typeof setTimeout> | undefined;
 // the server's: its tools; wake, a message into an agent's chat once (id:
 // its act), false if it didn't take it; change, a session's row changed
 const HOOKS = { tools: null as Tools | null, wake: (_: Wake) => Promise.resolve(false), change: () => {} };
@@ -159,6 +170,7 @@ export namespace Sessions {
       };
     }, welcome, gone, call, took: (_, c) => Session.took(c), mine: (id) => Session.get(id) !== null });
     Session.unsent().forEach(deliver);
+    ring();
     for (const s of Session.list(null)) {
       if (s.status === "running") {
         Session.calls(s.id).filter((c) => c.out === null).forEach((c) => Tools.adopt(tools, s.agent, c.tool, args_of(c.input), c.id));
@@ -224,7 +236,7 @@ export namespace Sessions {
 
   // Montroop's tools a subagent is offered, as its job says
   function kit_of(s: Session, sub: Sub): Spec[] {
-    return HOOKS.tools === null ? [] : Tools.kit(HOOKS.tools, s.agent, { memory: s.memory === 1, mcp: sub.mcp, write: s.write === 1, devices: sub.devices !== false, skills: sub.skills !== false });
+    return HOOKS.tools === null ? [] : Tools.kit(HOOKS.tools, s.agent, { memory: s.memory === 1, mcp: sub.mcp, write: s.write === 1, devices: sub.devices !== false, skills: sub.skills !== false, lead: sub.lead === true });
   }
 
   // a subagent's job, or why it can't be read
@@ -331,7 +343,7 @@ export namespace Sessions {
     }
     const stop = new AbortController();
     CALLS.set(c, { session: id, stop });
-    void Tools.held_call(HOOKS.tools, s.agent, tool, input, c, kept !== null, stop.signal).catch((err: unknown) => ({ text: err_why(err), fail: true })).then((out) => {
+    void Tools.held_call(HOOKS.tools, s.agent, tool, input, c, kept !== null, stop.signal, { as: "subagent", id }).catch((err: unknown) => ({ text: err_why(err), fail: true })).then((out) => {
       CALLS.delete(c);
       Session.called(c, out);
       Holders.send(id, { $: "result", id: c, out });
@@ -451,18 +463,19 @@ export namespace Sessions {
     return run.n + "." + run.attempts;
   }
 
-  // into the agent's chat, unless it's there already; marked sent once
-  // it is. One its chat didn't take is tried again, less often each time,
-  // while the server runs and its agent is there, and at its next boot
-  function deliver(w: Wake): void {
+  // into the agent's chat, unless it's there already, or to a lead;
+  // marked sent once it is. One not taken is tried again, less
+  // often each time, while the server runs and its agent is there, and at
+  // its next boot
+  function deliver(w: Kept): void {
     if (!SENDING.has(w.id)) {
       SENDING.add(w.id);
       redeliver(w, 0);
     }
   }
 
-  function redeliver(w: Wake, tries: number): void {
-    const took = Owner.act_get(w.id) === null ? HOOKS.wake(w).catch(() => false) : Promise.resolve(true);
+  function redeliver(w: Kept, tries: number): void {
+    const took = w.session !== "" ? Promise.resolve(woken(w)) : Owner.act_get(w.id) === null ? HOOKS.wake(w).catch(() => false) : Promise.resolve(true);
     void took.then((ok) => {
       if (ok) {
         Session.sent(w.id);
@@ -473,6 +486,64 @@ export namespace Sessions {
         setTimeout(() => redeliver(w, tries + 1), Math.min(REDELIVER, 1000 * 2 ** tries)).unref();
       }
     });
+  }
+
+  // a wake to a subagent, as a message from its request: false, to try
+  // again (its holder still stopping, or no room for a new run); one it
+  // can't take any more (stood down, archived) is dropped
+  function woken(w: Kept): boolean {
+    const s = Session.get(w.session);
+    if (s === null || s.archived !== 0 || !Session.owed(w.id)) {
+      return true;
+    }
+    if (s.status !== "running" && Room.refused(Room.now(s.agent)) !== null) {
+      return false;
+    }
+    const sent = say(s.id, w.text, w.id, "steer");
+    return typeof sent === "string" || sent.why !== STOPPING;
+  }
+
+  function ring(): void {
+    clearTimeout(RING);
+    const next = Session.next_due();
+    if (next !== null) {
+      RING = setTimeout(fire, Math.min(BELL, Math.max(0, next - Date.now())));
+      RING.unref();
+    }
+  }
+
+  function fire(): void {
+    Session.due(Date.now()).forEach((f) => f.do === "wake" && deliver(f.wake));
+    ring();
+    HOOKS.change();
+  }
+
+  // a lead's schedule kept, or why not
+  export function schedule(id: string, timer: Timer.Timer | string): Out {
+    if (typeof timer === "string") {
+      return { text: timer, fail: true };
+    }
+    if (Session.timers(id).length >= Timer.TIMERS) {
+      return { text: "You have " + Timer.TIMERS + " schedules, the most kept: cancel one first.", fail: true };
+    }
+    Session.timed(id, timer);
+    ring();
+    HOOKS.change();
+    return { text: "Scheduled " + timer.id + ": " + Timer.timer_when(timer) + ".", fail: false };
+  }
+
+  export function schedules(id: string): Out {
+    const lines = Session.timers(id).map(Timer.timer_line);
+    return { text: lines.length === 0 ? "No schedules." : lines.join("\n"), fail: false };
+  }
+
+  export function unschedule(id: string, timer: string): Out {
+    if (!Session.untimed(id, timer)) {
+      return { text: "No schedule " + timer + ".", fail: true };
+    }
+    ring();
+    HOOKS.change();
+    return { text: "Cancelled " + timer + ".", fail: false };
   }
 
   // a message to a session: into its run if one is at work (steer), or
@@ -528,14 +599,20 @@ export namespace Sessions {
   }
 
   // its holder and everything it started killed (the whole unit), its
-  // browser closed; the messages it didn't take in are dropped with it.
-  // wake: its agent is told (the user stopped it, not the agent); why: for
-  // its record
+  // browser closed; the messages it didn't take in are dropped with it; a
+  // lead's workers stopped first, its schedules cancelled, so nothing wakes
+  // it again (one whose run is over stands down so too). wake: whoever
+  // started it is told (the user stopped it, not they); why: for its record
   function stop(id: string, wake: boolean, why = ""): string | null {
     const s = Session.get(id);
     const run = Session.run(id);
     if (s === null || run === null) {
       return "No subagent " + id + ".";
+    }
+    const below = workers(s).filter((w) => stop(w.id, false, "its lead " + s.name + " was stopped") === null).length + Session.quiet(id);
+    if (s.status !== "running") {
+      HOOKS.change();
+      return below > 0 ? null : Session.label(s) + " is " + s.status + " already.";
     }
     const fx = Session.move(id, "stop", why, wake ? { about: "stop " + attempt(run), text: "by the user. " + kept(s) + ": send it a message to go on." } : null);
     if (fx === null) {
@@ -551,15 +628,28 @@ export namespace Sessions {
     return null;
   }
 
-  // its worktree and branch removed, the record kept; force: even with
-  // work found nowhere else
+  // the subagents a lead started, not archived
+  function workers(s: Session): Session[] {
+    return Session.list(s.agent).filter((x) => x.parent === s.id);
+  }
+
+  // its worktree and branch removed, the record kept, its schedules
+  // cancelled; a lead's workers archived first; force: even with work found
+  // nowhere else
   function archive(id: string, force: boolean): string | null {
     const s = Session.get(id);
     if (s === null || s.archived !== 0) {
       return "No subagent " + id + ".";
     }
-    if (s.status === "running") {
-      return Session.label(s) + " is " + s.status + ": stop it first.";
+    const busy = [s, ...workers(s)].find((x) => x.status === "running");
+    if (busy !== undefined) {
+      return Session.label(busy) + " is " + busy.status + ": stop it first.";
+    }
+    for (const w of workers(s)) {
+      const why = archive(w.id, force);
+      if (why !== null) {
+        return "Its worker " + w.name + " isn't archived: " + why;
+      }
     }
     if (Holders.alive(holder(s))) {
       return STOPPING;
@@ -570,6 +660,8 @@ export namespace Sessions {
       return why;
     }
     void Browser.forget(s.dir);
+    Session.quiet(id);
+    ring();
     Session.set(id, { archived: 1 });
     Holders.forget(holder(s));
     LATELY.delete(id);
@@ -596,10 +688,11 @@ export namespace Sessions {
     const model = models.find((m) => m.id === s.model || m.label === s.model);
     // one Claude Code names on its own (opus, its default): the least window
     const window = told.window ?? model?.window ?? Math.min(...models.map((m) => m.window));
+    const next = Session.timers(s.id)[0];
     return {
-      id: s.id, name: s.name, agent: s.agent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort, script: s.script,
+      id: s.id, name: s.name, agent: s.agent, parent: s.parent, branch: s.branch, task: line(Session.task(s.id), LINE), model: model?.label ?? s.model, effort: s.effort, script: s.script,
       status: s.status, waits, until: waits === "limit" ? told.until : null, meter: told.used === null ? null : { tokens: told.used, window },
-      last: told.last, started: run?.started ?? s.made, ended, at: s.at, unseen: ended !== null && ended > s.seen,
+      last: told.last, started: run?.started ?? s.made, ended, at: s.at, unseen: ended !== null && ended > s.seen, next: next === undefined ? null : Date.parse(next.at),
     };
   }
 
@@ -632,6 +725,7 @@ export namespace Sessions {
       archived  : s.archived !== 0,
       runs      : Session.runs(s.id).map(({ n: k, prompt, status, attempts, why, report, started, ended }) => ({ n: k, prompt, status, attempts, why, report, started, ended })),
       says      : Session.says(s.id).map(({ id, text, mode, heard, at }) => ({ id, text, mode, heard, at })),
+      timers    : Session.timers(s.id),
       media     : media(s),
       log       : log(s.id, after, n, before),
     };
@@ -661,20 +755,27 @@ export namespace Sessions {
     }
   }
 
-  // what the subagent tool does but start: on the agent's own subagents,
-  // by name
-  export function act(agent: string, args: Record<string, unknown>): Out {
+  // what the subagent tool does but start, by name: on all the agent's
+  // subagents, its leads' workers too, or on a lead's own workers
+  export function act(agent: string, args: Record<string, unknown>, by: By): Out {
     const arg = (k: string) => (args[k] === undefined || args[k] === null ? "" : text_of(args[k]).trim());
     const ok = (text: string): Out => ({ text, fail: false });
     const no = (text: string): Out => ({ text, fail: true });
-    const mine = Session.list(agent).map(row);
+    const lead = by.as === "subagent" ? by.id : null;
+    const all = Session.list(agent);
+    const mine = (lead === null ? all : all.filter((x) => x.parent === lead)).map(row);
     const action = arg("action");
-    if (action === "setup") {
+    if (action === "setup" && lead === null) {
       return Setup.tool(agent, args);
     }
     if (action === "list") {
-      const rows = mine.length === 0 ? ["You have no subagents."] : mine.map((x) => x.name + ": " + x.status + (x.branch === "" ? "" : ", branch " + x.branch) + used(x.id, ", ") + (x.last === "" ? "" : ", last: " + line(x.last, 80)));
-      return ok([...rows, ...Setup.listed(agent), "This computer: " + Room.said(Room.now(agent)) + "."].join("\n"));
+      const tops = mine.filter((x) => !mine.some((y) => y.id === x.parent));
+      const lines = (x: SessionRow, depth: number): string[] => [
+        "  ".repeat(depth) + x.name + (depth > 0 ? " (" + mine.find((y) => y.id === x.parent)?.name + "'s worker)" : "") + ": " + x.status + (x.branch === "" ? "" : ", branch " + x.branch) + (x.next === null ? "" : ", its next schedule " + clock(x.next)) + used(x.id, ", ") + (x.last === "" ? "" : ", last: " + line(x.last, 80)),
+        ...mine.filter((y) => y.parent === x.id).flatMap((y) => lines(y, depth + 1)),
+      ];
+      const rows = mine.length === 0 ? ["You have no subagents."] : tops.flatMap((x) => lines(x, 0));
+      return ok([...rows, ...(lead === null ? Setup.listed(agent) : []), "This computer: " + Room.said(Room.now(agent, lead)) + "."].join("\n"));
     }
     const s = mine.find((x) => x.name === arg("name"));
     if (s === undefined) {
@@ -690,7 +791,7 @@ export namespace Sessions {
           return no("mode is steer or queue.");
         }
         // one done or stopped starts a new run
-        const floor = s.status === "running" ? null : Room.refused(Room.now(agent));
+        const floor = s.status === "running" ? null : Room.refused(Room.now(agent, lead));
         if (floor !== null) {
           return no(floor);
         }
@@ -702,9 +803,14 @@ export namespace Sessions {
         return record === null ? no("No subagent " + s.name + ".") : ok(read(record, args.after === undefined ? null : Number(args.after) || 0, Number(args.n) || LINES));
       }
       case "stop": {
+        const was = Session.get(s.id);
         const why = stop(s.id, false, arg("why"));
         const record = Session.get(s.id);
-        return why !== null || record === null ? no(why ?? "No subagent " + s.name + ".") : ok("Stopped " + s.name + ". " + kept(record) + ": send it a message to go on, or archive it.");
+        if (why !== null || record === null || was === null) {
+          return no(why ?? "No subagent " + s.name + ".");
+        }
+        const idle = was.status === "running" ? "" : "Its workers are stopped and its schedules cancelled; it was " + was.status + " already. ";
+        return ok("Stopped " + s.name + ". " + idle + kept(record) + ": send it a message to go on, or archive it.");
       }
       case "archive": {
         const why = archive(s.id, args.force === true);
@@ -712,7 +818,7 @@ export namespace Sessions {
         return why !== null || record === null ? no(why ?? "No subagent " + s.name + ".") : ok("Archived " + s.name + ": " + ({ folder: "its folder is", detached: "its worktree is", branch: "its worktree and branch are" }[place(record)]) + " removed, its record kept.");
       }
     }
-    return no("action is start, send, read, stop, list, archive or setup.");
+    return no("action is start, send, read, stop, list, archive" + (lead === null ? " or setup." : "."));
   }
 
   // what its processes use, after lead; "": not measured
@@ -764,8 +870,13 @@ export namespace Sessions {
     const where = { folder: "Folder " + p.worktree, detached: "Worktree " + p.worktree + " at " + p.base + ", on no branch", branch: "Branch " + p.branch + " from " + p.base + ", worktree " + p.worktree }[place(s)];
     const how = " Model " + s.model + (s.effort === "" ? "" : ", effort " + s.effort) + ".";
     const head = Session.label(s) + ": " + p.status + (run === null ? "" : ", run " + run.n + (run.attempts > 1 ? " (attempt " + run.attempts + ")" : "")) + used(s.id, ", ") + ". " + where + ", media " + path.join(s.dir, MEDIA) + "." + how;
+    const lead = s.parent === "" ? null : Session.get(s.parent);
+    const below = workers(s);
     const lines = [
       head,
+      ...(lead === null ? [] : ["Started by " + Session.label(lead) + "."]),
+      ...(below.length === 0 ? [] : ["Its workers: " + below.map((w) => w.name + " (" + w.status + ")").join(", ") + "."]),
+      ...p.timers.map((t) => "Its schedule " + Timer.timer_line(t)),
       ...(run !== null && run.report !== "" ? ["Result: " + run.report] : run !== null && run.why !== "" ? ["Why it " + run.status + ": " + run.why] : []),
       "",
       (after === null ? "Its latest lines" : "Its lines after " + after) + ":",

@@ -14,7 +14,7 @@ test("a running subagent uses what its process tree uses now, and at most what i
   const id = crypto.randomUUID().slice(0, 8);
   const dir = path.join(DIR, "sessions", id);
   fs.mkdirSync(dir, { recursive: true });
-  Session.add({ id, name: "heavy", agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/heavy", provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, dir, script: "", report: "agent", ephemeral: 0 }, "the task");
+  Session.add({ id, name: "heavy", agent: "agent1", repo: "", base: "", branch: "", worktree: "/scratch/agent1/sessions/heavy", provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, dir, script: "", parent: "", report: "agent", ephemeral: 0 }, "the task");
   const unit = { name: "troop-hold-" + id + "-1", dir };
   Session.set(id, { unit: unit.name });
   const [held, drop, gone] = ["held", "drop", "gone"].map((f) => path.join(dir, f));

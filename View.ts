@@ -44,21 +44,24 @@ export type Waits = "limit" | null;
 // how full its context was at its latest request (null: none yet); last,
 // its latest line; started and ended, its latest run's; at, when its
 // record last changed; unseen, its run ended since the owner last looked
-// script: the token's name of the script that started it ("": its agent)
+// script: the token's name of the script that started it ("": its agent);
+// parent: the id of the lead that started it ("": its agent); next, when
+// its next schedule comes (null: it has none)
 export type SessionRow = {
-  id: string; name: string; agent: string; branch: string; task: string; model: string; effort: string; script: string;
-  status: Status; waits: Waits; until: number | null; meter: Meter | null; last: string; started: number; ended: number | null; at: number; unseen: boolean;
+  id: string; name: string; agent: string; parent: string; branch: string; task: string; model: string; effort: string; script: string;
+  status: Status; waits: Waits; until: number | null; meter: Meter | null; last: string; started: number; ended: number | null; at: number; unseen: boolean; next: number | null;
 };
 
 export type Meter = { tokens: number; window: number };
 
 // a subagent's page: its runs, the messages sent to it (heard: 1 taken
-// in, 0 not yet, -1 dropped as it was stopped), its media files and a page
-// of its log
+// in, 0 not yet, -1 dropped as it was stopped), its schedules, its media
+// files and a page of its log
 export type SessionPage = SessionRow & {
   base: string; worktree: string; archived: boolean;
   runs: Array<{ n: number; prompt: string; status: Status; attempts: number; why: string; report: string; started: number; ended: number | null }>;
   says: Array<{ id: string; text: string; mode: Mode; heard: number; at: number }>;
+  timers: Timer[];
   media: string[];
   log: Told[];
 };

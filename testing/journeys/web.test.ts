@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { chat, fake, said, tag, Troop, repo, until } from "../rig.ts";
+import { chat, fake, gate, said, tag, Troop, repo, until, waiting } from "../rig.ts";
 
 let browser: Browser;
 
@@ -79,6 +79,32 @@ test.concurrent("the owner sees in what runs a subagent's task and model, and th
   await page.getByText(/^Hit a usage limit: it goes on by itself at .*\d\d:\d\d\.$/).waitFor();
   expect(await page.getByText(/^Its turn failed/).count()).toBe(0);
   await k.api("POST", "/api/sessions/" + s.id + "/stop", {});
+  await k.kill();
+});
+
+test.concurrent("the owner sees in what runs a lead's worker under it and what the lead waits on, and goes from the worker's page to the lead's", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": work", name: "jw", model: "haiku-5.5", memory: false }] }], ["schedule", { message: t + ": tick", cron: "0 0 1 1 *", zone: "UTC" }]] });
+  await fake.next(t + ": work", { what: "tool", calls: [["Bash", { command: gate(t) }]] });
+  const [lead] = await k.subagents({ task: t + ": lead", name: "jl", subagents: true, memory: false });
+  await until("the lead's run over, its worker at work", async () => (await lead.page()).status === "done" && waiting(t));
+  const page = await phone(k, true);
+  await page.goto(k.url + "/a/" + k.agent + "/running");
+
+  const rows = page.locator(".item.work");
+  await rows.nth(1).getByRole("link", { name: /^jw/ }).waitFor();
+  await rows.nth(0).getByText(/^Done · \S+ · 1 worker at work · wakes /).waitFor();
+  expect(await rows.evaluateAll((all) => all.map((r) => r.classList.contains("sub")))).toEqual([false, true]);
+  await page.getByRole("link", { name: /^jw/ }).click();
+  await page.getByRole("heading", { name: "jw" }).waitFor();
+  await page.getByRole("link", { name: "Lead jl" }).click();
+  await page.getByRole("heading", { name: "jl" }).waitFor();
+  const kin = page.getByRole("navigation", { name: "Its lead, workers and schedules" });
+  await kin.getByRole("link", { name: /^jw/ }).waitFor();
+  await kin.getByText(/^Wakes .*\d\d:\d\d, then again$/).waitFor();
+  await k.api("POST", "/api/sessions/" + lead.id + "/stop", {});
+  await until("its worker's command killed", () => !waiting(t));
   await k.kill();
 });
 

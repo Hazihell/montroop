@@ -41,9 +41,11 @@ export namespace Brief {
   // the folders own_skills names, which its provider lists itself), and
   // own, where it works. With a repo the view ends the system prompt: a
   // worktree's instructions, named by its path, come first in the first
-  // message. A bare one (no parts) is told only how to report
-  export function subagent(agent: { id: string; name: string }, view: Block[], repo: boolean, own: string, tools: Tools | null, parts: ReadonlySet<Part>, own_skills: ReadonlySet<string>): { system: string; first: Block[] } {
-    const intro = Prompts.prompt("subagent", { agent: agent.name });
+  // message. A bare one (no parts) is told only how to report: to its
+  // agent, or to the lead (its name) that started it
+  export function subagent(agent: { id: string; name: string }, lead: string | null, view: Block[], repo: boolean, own: string, tools: Tools | null, parts: ReadonlySet<Part>, own_skills: ReadonlySet<string>): { system: string; first: Block[] } {
+    const by = lead === null ? agent.name + ", one of the user's AI agents in Montroop," : lead + ", a subagent of " + agent.name + " (one of the user's AI agents in Montroop),";
+    const intro = Prompts.prompt("subagent", { by, agent: lead ?? agent.name });
     if (parts.size === 0) {
       return { system: intro, first: [] };
     }

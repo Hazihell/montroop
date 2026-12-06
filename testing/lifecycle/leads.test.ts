@@ -1,0 +1,94 @@
+import { Database } from "bun:sqlite";
+import { afterAll, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { wake_text } from "../../Wake.ts";
+import { down, fake, gate, said, tag, Troop, until, waiting } from "../rig.ts";
+
+afterAll(down);
+
+const LEAD = ["mcp__montroop__subagent", "mcp__montroop__schedule", "mcp__montroop__schedules", "mcp__montroop__unschedule"];
+
+// a subagent of k's agent, by name, once listed
+async function named(k: Troop, name: string): Promise<{ id: string; status: string; parent: string }> {
+  return await until("subagent " + name, async () => ((await k.api("GET", "/api/sessions?agent=" + k.agent)).json as unknown as Array<{ id: string; name: string; status: string; parent: string }>).find((x) => x.name === name));
+}
+
+async function page(k: Troop, id: string): Promise<{ status: string; archived: boolean; runs: Array<{ prompt: string; report: string }>; timers: Array<{ id: string; at: string }> }> {
+  return (await k.api("GET", "/api/sessions/" + id)).json as unknown as { status: string; archived: boolean; runs: Array<{ prompt: string; report: string }>; timers: Array<{ id: string; at: string }> };
+}
+
+test.concurrent("a lead starts a worker of its own, whose result starts the lead's next run, which sees it; its agent hears only from the lead", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": work", name: "wk", model: "haiku-5.5", memory: false }] }]] });
+  await fake.next(t + ": work", { what: "reply", text: t + " worked" });
+  await fake.next(wake_text("subagent", "wk", "done: " + t + " worked"), { what: "reply", text: t + " led" });
+  const [lead] = await k.subagents({ task: t + ": lead", name: "ld", subagents: true, memory: false });
+
+  const done = await until("the lead's second run done", async () => {
+    const p = await lead.page();
+    return p.runs.length === 2 && p.status === "done" ? p : null;
+  });
+  expect(done.runs[1]).toMatchObject({ prompt: wake_text("subagent", "wk", "done: " + t + " worked"), report: t + " led" });
+  expect(await named(k, "wk")).toMatchObject({ status: "done", parent: lead.id });
+  await until("the lead's wake", async () => await said(k, lead.woke("done: " + t + " led")) === 1);
+  expect(await said(k, wake_text("subagent", "wk", ""))).toBe(0);
+});
+
+test.concurrent("a lead's schedule comes after its run is over, through a server restart, and starts its next run", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": lead", { what: "tool", calls: [["schedule", { message: t + ": tick", cron: "0 0 1 1 *", zone: "UTC" }]] });
+  const [lead] = await k.subagents({ task: t + ": lead", name: "tk", subagents: true, memory: false });
+  const [timer] = (await lead.status("done")).timers;
+  await k.kill();
+  const db = new Database(path.join(k.dir, "montroop.db"));
+  db.query("update work_timers set timer = json_set(timer, '$.at', ?) where id = ?").run(new Date(Date.now() - 1000).toISOString(), timer.id);
+  db.close();
+  await k.start();
+
+  const ran = await until("its second run done", async () => {
+    const p = await lead.page();
+    return p.runs.length === 2 && p.status === "done" ? p : null;
+  });
+  expect(ran.runs[1].prompt).toBe("[Timer " + timer.id + "]\n" + t + ": tick");
+  expect(ran.timers).toEqual([{ ...timer, at: new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1)).toISOString() }]);
+});
+
+test.concurrent("stopping a lead whose run is over stops its workers and cancels its schedules, waking no one; archiving it archives its workers first", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": work", name: "gw", model: "haiku-5.5", memory: false }] }], ["schedule", { message: t + ": tick", cron: "0 0 1 1 *", zone: "UTC" }]] });
+  await fake.next(t + ": work", { what: "tool", calls: [["Bash", { command: gate(t) }]] });
+  const [lead] = await k.subagents({ task: t + ": lead", name: "gl", subagents: true, memory: false });
+  await until("the lead's run over, its worker at work", async () => (await lead.page()).status === "done" && waiting(t));
+  const worker = await named(k, "gw");
+  await fake.next(t + ": stop", { what: "tool", calls: [["subagent", { action: "stop", name: "gl" }]] });
+  await k.tell(t + ": stop");
+
+  await until("the worker stopped", async () => (await page(k, worker.id)).status === "stopped");
+  await until("its command killed", () => !waiting(t));
+  expect(await lead.page()).toMatchObject({ status: "done", timers: [] });
+  expect(await until("the stop's answer", async () => (await fake.last("Stopped gl.")).at(-1)?.text)).toStartWith("Stopped gl. Its workers are stopped and its schedules cancelled; it was done already.");
+  await fake.next(t + ": archive", { what: "tool", calls: [["subagent", { action: "archive", name: "gl" }]] });
+  await k.tell(t + ": archive");
+  await until("both archived", async () => (await page(k, worker.id)).archived && (await lead.page()).archived);
+  expect([fs.existsSync(lead.worktree), (await lead.page()).runs.length]).toEqual([false, 1]);
+  expect(await said(k, wake_text("subagent", "gw", ""))).toBe(0);
+});
+
+test.concurrent("a lead's workers lead none: only a lead gets the subagent and schedule tools, and a lead can't give its workers subagents", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": deeper", subagents: true }] }], ["subagent", { action: "start", tasks: [{ task: t + ": work", name: "lw", memory: false }] }]] });
+  const [lead, plain] = await k.subagents({ task: t + ": lead", name: "gd", subagents: true, memory: false }, { task: t + ": plain", name: "pl", memory: false });
+  await Promise.all([named(k, "lw").then((w) => until("the worker done", async () => (await page(k, w.id)).status === "done")), plain.status("done")]);
+
+  const offered = async (match: string) => (await fake.seen(match))[0].tools.filter((x) => LEAD.includes(x)).toSorted();
+  expect(await offered(t + ": lead")).toEqual(LEAD.toSorted());
+  expect(await offered(t + ": work")).toEqual([]);
+  expect(await offered(t + ": plain")).toEqual([]);
+  const refused = (await lead.page()).log.find((x) => x.ev.k === "result" && JSON.stringify(x.ev).includes(t + ": deeper"));
+  expect(refused?.ev).toMatchObject({ text: "Task 1 (\"" + t + ": deeper\"): your workers lead none: subagents is your agent's to give. Nothing started." });
+});

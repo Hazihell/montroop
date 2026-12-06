@@ -1,9 +1,10 @@
-import { ArrowUpIcon, CaretRightIcon, XCircleIcon } from "@phosphor-icons/react";
-import { useNavigate } from "@tanstack/react-router";
+import { AlarmIcon, ArrowUpIcon, CaretRightIcon, XCircleIcon } from "@phosphor-icons/react";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import * as Call from "../../Call.ts";
 import { get, text_of } from "../../Json.ts";
 import * as Md from "../../Md.ts";
+import { timer_line, type Timer } from "../../Timer.ts";
 import * as View from "../../View.ts";
 import type { Told } from "../../Wire.ts";
 import { Back } from "./Back.tsx";
@@ -11,7 +12,7 @@ import { note, show } from "./Montroop.ts";
 import { Blocks } from "./Markdown.tsx";
 import { CallBody, ToolIcon } from "./Rows.tsx";
 import { viewer_open } from "./Viewer.tsx";
-import { useNow, useWorks, work_act, work_live, work_span, work_stop, STATES, WorkFace, WorkHow, WorkState } from "./Works.tsx";
+import { useNow, useWorks, work_act, work_live, work_span, work_stop, work_stoppable, work_workers, STATES, WorkFace, WorkHow, WorkState } from "./Works.tsx";
 
 // one subagent's page: what it is and does now, how it runs, its log as
 // it comes (newest at the bottom, followed while at the bottom), its
@@ -212,6 +213,24 @@ function SayBox({ id, name, live, sent }: { id: string; name: string; live: bool
   );
 }
 
+// where it stands among its agent's subagents: the lead that started it,
+// the workers it leads, and the schedules that wake it, each worker and the
+// lead opening its page
+function Kin({ agent, row, works, timers, now }: { agent: string; row: View.SessionRow; works: View.SessionRow[]; timers: Timer[]; now: number }): ReactNode {
+  const lead = works.find((w) => w.id === row.parent);
+  const below = work_workers(works, row);
+  if (lead === undefined && below.length === 0 && timers.length === 0) {
+    return null;
+  }
+  return (
+    <nav className="work-kin" aria-label="Its lead, workers and schedules">
+      {lead === undefined ? null : <Link to="/a/$agent/w/$id" params={{ agent, id: lead.id }}><WorkFace w={lead} size={22} /><span>Lead <b>{lead.name}</b></span></Link>}
+      {below.map((w) => <Link key={w.id} to="/a/$agent/w/$id" params={{ agent, id: w.id }}><WorkFace w={w} size={22} /><b>{w.name}</b><WorkState w={w} now={now} /></Link>)}
+      {timers.map((t) => <span key={t.id} title={timer_line(t)}><AlarmIcon size={16} />Wakes {View.clock(Date.parse(t.at), now)}{t.cron === null ? "" : ", then again"}</span>)}
+    </nav>
+  );
+}
+
 // the log and what goes with it: the messages sent, in the order things
 // came; its media under the entry that names it, the rest at the end
 function Log({ d, log, id, live, earlier }: { d: View.SessionPage; log: Told[]; id: string; live: boolean; earlier: () => void }): ReactNode {
@@ -266,6 +285,7 @@ export function WorkPage({ agent, id }: { agent: string; id: string }): ReactNod
   const scroll = useRef<HTMLDivElement>(null);
   const held = useRef({ bottom: true, height: 0, first: -1 });
   const live = row !== undefined && work_live(row);
+  const stoppable = row !== undefined && work_stoppable(works, row);
   const now = useNow(live);
   useEffect(() => {
     show(agent, false);
@@ -347,11 +367,12 @@ export function WorkPage({ agent, id }: { agent: string; id: string }): ReactNod
         </div>
       </header>
       <div className="work-acts">
-        {live && row !== undefined ? <button type="button" className="pillbtn" onClick={() => work_stop(row)}>Stop</button> : null}
+        {stoppable && row !== undefined ? <button type="button" className="pillbtn" onClick={() => work_stop(works, row)}>Stop</button> : null}
         {stopped ? <button type="button" className="pillbtn go" onClick={() => void work_act(id, "resume")}>Resume</button> : null}
-        {row !== undefined && !live ? <button type="button" className="pillbtn" onClick={() => void archive()}>Archive</button> : null}
+        {row !== undefined && !live && !work_workers(works, row).some(work_live) ? <button type="button" className="pillbtn" onClick={() => void archive()}>Archive</button> : null}
         {d === null ? null : <bdi className="branch">{d.branch}</bdi>}
       </div>
+      {row === undefined ? null : <Kin agent={agent} row={row} works={works} timers={d?.timers ?? []} now={now} />}
       <div ref={scroll} className="scroll work-log" onScroll={scrolled}>
         <div>
           {d === null ? <p className="wait" role="status" aria-label="Loading"><i /><i /><i /></p> : <Log d={d} log={log} id={id} live={live} earlier={earlier} />}

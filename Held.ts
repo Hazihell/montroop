@@ -360,7 +360,7 @@ export namespace Held {
     }
     const stop = new AbortController();
     t.calls.set(c, { out: null, stop });
-    void Tools.held_call(tools, t.port.id, tool, input, c, kept !== undefined, stop.signal, true).catch((err: unknown) => ({ text: err_why(err), fail: true })).then((out) => {
+    void Tools.held_call(tools, t.port.id, tool, input, c, kept !== undefined, stop.signal, { as: "agent" }).catch((err: unknown) => ({ text: err_why(err), fail: true })).then((out) => {
       t.calls.set(c, { out, stop: null });
       if (!t.ended) {
         Holders.send(t.rec.holder.id, { $: "result", id: c, out });

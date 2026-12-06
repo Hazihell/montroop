@@ -4,11 +4,13 @@
 // session has runs (a message it works on until it's done with it), each
 // tried again (an attempt) when its holder died; the calls of Montroop's
 // tools its holder had the server run; the messages sent to it not yet
-// taken in; the messages that wake its agent.
+// taken in; the messages that wake its agent or the subagent that started
+// it; the schedules of a subagent that leads workers of its own.
 
 import type { Database } from "bun:sqlite";
 import type { Out } from "./Agent.ts";
 import { Owner } from "./Owner.ts";
+import { timer_fired, timer_say, type Timer } from "./Timer.ts";
 import { clock, SUBAGENT } from "./View.ts";
 import { Wire, type Told } from "./Wire.ts";
 import { wake_text, type Wake } from "./Wake.ts";
@@ -30,15 +32,16 @@ type Step = "ended" | "failed" | "stop" | "run";
 // holders so far; unit, sock: the latest one's systemd unit and socket, as
 // named at its launch; last: its latest words; seen: when the owner last
 // looked at it; script: the name of the token whose script started it
-// ("": its agent); report: "agent" if its end and waits wake its agent,
-// "none" if nothing does; ephemeral: 1 if it's archived once its
-// run is over
+// ("": its agent); parent: the id of the subagent that started it ("": its
+// agent); report: "agent" if its end and waits wake whoever started it,
+// "none" if nothing does; ephemeral: 1 if it's archived once its run is
+// over
 export type Session = {
   id: string; name: string; agent: string; repo: string; base: string; branch: string; worktree: string;
   provider: string; account: string; model: string; effort: string; memory: number; write: number;
   dir: string; status: Status; sdk: string; ack: number; launches: number;
   unit: string; sock: string; last: string; made: number; at: number; archived: number; seen: number;
-  script: string; report: Report; ephemeral: number;
+  script: string; parent: string; report: Report; ephemeral: number;
 };
 
 export type Report = "agent" | "none";
@@ -55,11 +58,15 @@ export type Mode = "queue" | "steer";
 
 type Say = { id: string; session: string; text: string; mode: Mode; at: number };
 
+// a wake kept to deliver: into its agent's chat, or (session) to a lead,
+// which it steers or runs again
+export type Kept = Wake & { session: string };
+
 // what the server does once a change to the record is in: deliver a wake;
 // stop the calls of Montroop's tools the session still runs, its work
 // over; launch the run started on the messages not taken in
 export type Effect =
-  | { do: "wake"; wake: Wake }
+  | { do: "wake"; wake: Kept }
   | { do: "over" }
   | { do: "next" };
 
@@ -79,11 +86,12 @@ const NEXT: Record<Status, Partial<Record<Step, Status>>> = {
 // default) has the table rebuilt with this version's columns, its rows
 // copied as far as they allow. Otherwise columns a later version added stay.
 const TABLES: Record<string, string[]> = {
-  work_sessions   : ["id text primary key", "name text not null", "agent text not null", "repo text not null", "base text not null", "branch text not null", "worktree text not null", "account text not null", "model text not null", "provider text not null default ''", "effort text not null default ''", "memory integer not null default 0", "write integer not null default 1", "dir text not null", "status text not null", "sdk text not null default ''", "ack integer not null default 0", "launches integer not null default 0", "unit text not null default ''", "sock text not null default ''", "last text not null default ''", "made integer not null", "at integer not null", "archived integer not null default 0", "seen integer not null default 0", "script text not null default ''", "report text not null default 'agent'", "ephemeral integer not null default 0"],
+  work_sessions   : ["id text primary key", "name text not null", "agent text not null", "repo text not null", "base text not null", "branch text not null", "worktree text not null", "account text not null", "model text not null", "provider text not null default ''", "effort text not null default ''", "memory integer not null default 0", "write integer not null default 1", "dir text not null", "status text not null", "sdk text not null default ''", "ack integer not null default 0", "launches integer not null default 0", "unit text not null default ''", "sock text not null default ''", "last text not null default ''", "made integer not null", "at integer not null", "archived integer not null default 0", "seen integer not null default 0", "script text not null default ''", "report text not null default 'agent'", "ephemeral integer not null default 0", "parent text not null default ''"],
   work_runs       : ["session text not null", "n integer not null", "prompt text not null", "status text not null", "attempts integer not null default 1", "why text not null default ''", "report text not null default ''", "started integer not null", "ended integer", "primary key (session, n)"],
   work_says       : ["id text primary key", "session text not null", "text text not null", "mode text not null default 'steer'", "heard integer not null default 0", "at integer not null"],
   work_calls      : ["id text primary key", "session text not null", "tool text not null", "input text not null", "out text", "at integer not null"],
-  work_wakes      : ["id text primary key", "agent text not null", "text text not null", "sent integer not null default 0", "at integer not null"],
+  work_wakes      : ["id text primary key", "agent text not null", "text text not null", "sent integer not null default 0", "at integer not null", "session text not null default ''"],
+  work_timers     : ["id text primary key", "session text not null", "timer text not null"],
 };
 
 // what an earlier version made and none reads now: a subagent's
@@ -155,7 +163,7 @@ export namespace Session {
     const db = opened();
     const now = Date.now();
     db.transaction(() => {
-      db.query("insert into work_sessions (id, name, agent, repo, base, branch, worktree, account, model, provider, effort, memory, write, dir, status, made, at, script, report, ephemeral) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?)").run(s.id, s.name, s.agent, s.repo, s.base, s.branch, s.worktree, s.account, s.model, s.provider, s.effort, s.memory, s.write, s.dir, now, now, s.script, s.report, s.ephemeral);
+      db.query("insert into work_sessions (id, name, agent, repo, base, branch, worktree, account, model, provider, effort, memory, write, dir, status, made, at, script, parent, report, ephemeral) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)").run(s.id, s.name, s.agent, s.repo, s.base, s.branch, s.worktree, s.account, s.model, s.provider, s.effort, s.memory, s.write, s.dir, now, now, s.script, s.parent, s.report, s.ephemeral);
       db.query("insert into work_runs (session, n, prompt, status, started) values (?, 1, ?, 'running', ?)").run(s.id, prompt, now);
     })();
     return Session.get(s.id) as Session;
@@ -257,15 +265,18 @@ export namespace Session {
     return to;
   }
 
-  // a wake message kept to send, in the transaction of the step it tells;
-  // one that reports to no one wakes no one
+  // a wake message kept to send, in the transaction of the step it tells,
+  // to whoever started it; one that reports to no one wakes no one
   function noted(db: Database, s: Session, about: string, what: string, text: string): Effect[] {
     if (s.report === "none") {
       return [];
     }
-    const wake = { id: "session " + s.id + " " + about, agent: s.agent, text: wake_text("subagent", s.name, what + ": " + Wire.clip(text.trim())) };
-    const kept = db.query("insert or ignore into work_wakes (id, agent, text, at) values (?, ?, ?, ?)").run(wake.id, wake.agent, wake.text, Date.now()).changes > 0;
-    return kept ? [{ do: "wake", wake }] : [];
+    return kept(db, { id: "session " + s.id + " " + about, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, what + ": " + Wire.clip(text.trim())) });
+  }
+
+  function kept(db: Database, wake: Kept): Effect[] {
+    const fresh = db.query("insert or ignore into work_wakes (id, agent, session, text, at) values (?, ?, ?, ?, ?)").run(wake.id, wake.agent, wake.session, wake.text, Date.now()).changes > 0;
+    return fresh ? [{ do: "wake", wake }] : [];
   }
 
   // the server's own step out of work (its holder gone or never started,
@@ -368,12 +379,72 @@ export namespace Session {
     return opened().query("select id, session, text, mode, at from work_says where session = ? and heard = 0 order by at").all(session) as Say[];
   }
 
-  export function unsent(): Wake[] {
-    return opened().query("select id, agent, text from work_wakes where sent = 0 order by at").all() as Wake[];
+  export function unsent(): Kept[] {
+    return opened().query("select id, agent, session, text from work_wakes where sent = 0 order by at").all() as Kept[];
+  }
+
+  // whether a wake is still to deliver
+  export function owed(id: string): boolean {
+    return opened().query("select 1 from work_wakes where id = ? and sent = 0").get(id) !== null;
   }
 
   export function sent(id: string): void {
     opened().query("update work_wakes set sent = 1 where id = ?").run(id);
+  }
+
+  // a subagent's schedules, soonest first
+  export function timers(session: string): Timer[] {
+    const rows = opened().query("select timer from work_timers where session = ?").all(session) as Array<{ timer: string }>;
+    return rows.map((r) => JSON.parse(r.timer) as Timer).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  }
+
+  export function timed(session: string, t: Timer): void {
+    opened().query("insert into work_timers (id, session, timer) values (?, ?, ?)").run(t.id, session, JSON.stringify(t));
+  }
+
+  // false: the subagent has no such schedule
+  export function untimed(session: string, id: string): boolean {
+    return opened().query("delete from work_timers where session = ? and id = ?").run(session, id).changes > 0;
+  }
+
+  // when the next schedule of any subagent comes; null: none
+  export function next_due(): number | null {
+    const all = (opened().query("select timer from work_timers").all() as Array<{ timer: string }>).map((r) => Date.parse((JSON.parse(r.timer) as Timer).at));
+    return all.length === 0 ? null : Math.min(...all);
+  }
+
+  // the schedules due at at, each kept as its next time (or gone) and its
+  // wake kept to deliver, in one transaction; a wake taken already isn't
+  // kept twice
+  export function due(at: number): Effect[] {
+    const db = opened();
+    return db.transaction(() => {
+      const rows = db.query("select id, session, timer from work_timers").all() as Array<{ id: string; session: string; timer: string }>;
+      return rows.flatMap((r) => {
+        const t = JSON.parse(r.timer) as Timer;
+        const s = Session.get(r.session);
+        if (Date.parse(t.at) > at || s === null) {
+          return [];
+        }
+        const next = timer_fired(t, at, true);
+        if (next === null) {
+          db.query("delete from work_timers where id = ?").run(r.id);
+        } else {
+          db.query("update work_timers set timer = ? where id = ?").run(JSON.stringify(next), r.id);
+        }
+        return kept(db, { id: "timer " + t.id + " " + t.at, agent: s.agent, session: s.id, text: timer_say(t, at) });
+      });
+    })();
+  }
+
+  // a subagent stood down: its schedules cancelled and the wakes not yet
+  // delivered to it dropped; how many schedules it had
+  export function quiet(session: string): number {
+    const db = opened();
+    return db.transaction(() => {
+      db.query("update work_wakes set sent = 1 where session = ? and sent = 0").run(session);
+      return db.query("delete from work_timers where session = ?").run(session).changes;
+    })();
   }
 
 }
