@@ -25,6 +25,7 @@ const READS = new Map<string, (x: Input) => Shown>([
   ["search",   (x) => ({ head: text_of(x.query, ""), blocks: [] })],
   ["date",     (x) => ({ head: msg_show(x.id, 1), blocks: [] })],
   ["schedule", (x) => ({ head: (x.cron === undefined ? text_of(x.at) : "cron " + text_of(x.cron, "null")) + " " + text_of(x.zone), blocks: text_block(x.message) })],
+  ["subagent", subagent_shown],
 ]);
 
 // a call streaming in names its tool before its input comes
@@ -77,6 +78,17 @@ function input_shown(input: Input): Shown {
     }
   }
   return { head: args.join(" "), blocks };
+}
+
+// the action, whom it is on and its other options but a message's retry
+// id; each task's brief, and a message's text, below
+function subagent_shown(x: Input): Shown {
+  const { action, name, tasks, text, request: _, ...rest } = x;
+  const given = Array.isArray(tasks) ? tasks.filter(rec) : [];
+  const whom = [name, ...given.map((t) => t.name)].filter((n) => n !== undefined).map((n) => text_of(n)).join(", ");
+  const more = input_shown(rest);
+  const briefs = given.map(({ task, name: _, ...options }): Md.Code => ({ $: "Code", k: Object.entries(options).map(([k, v]) => k + " " + (typeof v === "string" ? v : JSON.stringify(v))).join(", "), x: text_of(task) }));
+  return { head: [text_of(action), whom, more.head].filter((s) => s !== "").join(" "), blocks: [...briefs, ...text_block(text), ...more.blocks] };
 }
 
 function text_block(x: unknown): Md.Code[] {
