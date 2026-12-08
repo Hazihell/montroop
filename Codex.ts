@@ -24,7 +24,7 @@ import { AskAI } from "./AskAI.ts";
 import { BIN } from "./Browser.ts";
 import { ChatGPT } from "./ChatGPT.ts";
 import * as config from "./Config.ts";
-import type { Driver, Io, Job } from "./Driver.ts";
+import { RETOLD, type Driver, type Io, type Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
 import { get, list, rec, str } from "./Json.ts";
 import { Limit } from "./Limit.ts";
@@ -131,7 +131,7 @@ export namespace Codex {
         if (get(item, "type") === "contextCompaction") {
           io.emit({ k: "compacted" });
           if (c.brief !== "") {
-            steer("Your task, as you were first given it:\n\n" + c.brief);
+            steer(RETOLD + c.brief);
           }
         }
       } else if (method === "thread/tokenUsage/updated") {

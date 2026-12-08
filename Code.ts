@@ -18,7 +18,7 @@ import { AskAI } from "./AskAI.ts";
 import { BIN } from "./Browser.ts";
 import { ClaudeSub } from "./ClaudeSub.ts";
 import { MCP_VERSION } from "./Mcp.ts";
-import type { Driver, End, Io, Job } from "./Driver.ts";
+import { RETOLD, type Driver, type End, type Io, type Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
 import { get, list, rec, str } from "./Json.ts";
 import { Limit } from "./Limit.ts";
@@ -50,9 +50,6 @@ const SETTINGS = {
 };
 
 const HOUR = { type: "ephemeral", ttl: "1h" };
-
-// what a brief told again after a compaction starts with
-const AGAIN = "Your task, as you were first given it:\n\n";
 
 // what a turn's messages told of a usage limit: Claude Code's latest word
 // on it, whether a request was refused for one, whether it runs on extra
@@ -169,7 +166,7 @@ export namespace Code {
   // after a compaction, the brief told again: what the compaction summed
   // up keeps nothing of a brief given once
   function again(input: HookInput, brief: string): SyncHookJSONOutput {
-    return input.hook_event_name === "SessionStart" && input.source === "compact" && brief !== "" ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: AGAIN + brief } } : {};
+    return input.hook_event_name === "SessionStart" && input.source === "compact" && brief !== "" ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: RETOLD + brief } } : {};
   }
 
   // texts as a message's blocks, the one at mark (-1: none) ending an

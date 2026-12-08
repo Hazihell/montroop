@@ -55,4 +55,7 @@ export type Io = {
 
 export type End = { ok: boolean; text: string };
 
+// what a brief told again after a compaction starts with
+export const RETOLD = "Your task, as you were first given it:\n\n";
+
 export type Driver = (job: Job, io: Io) => Promise<End>;
