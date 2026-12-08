@@ -41,7 +41,7 @@ function zero_last(file: string, bytes: number): void {
 
 // the last line's length, its newline included
 function last_line(file: string): number {
-  return fs.readFileSync(file, "utf8").split("\n").at(-2)!.length + 1;
+  return (fs.readFileSync(file, "utf8").split("\n").at(-2)?.length ?? 0) + 1;
 }
 
 test("a chat whose index lost its last message's slot to zeros, as a crash leaves it, opens with every message", () => {

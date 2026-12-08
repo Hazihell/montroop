@@ -36,9 +36,11 @@ type Stream = "main" | "tree";
 
 type End = [number, number];
 
+type Slot = { k: number; at: number; day: number; length: number } | null;
+
 type Kept = { parts: Array<[number, number]>; batch: boolean };
 
-type Saved = Kept & { seen: Kept; main: End; tree: End; pick: object | null; goal: string | null; work: string[]; timers: Timer[]; talk: number | null; leader: boolean; lines: number; manage: boolean | null; used: number | null; used_at: number; origin: string | null };
+type Saved = Kept & { seen: Kept; pick: object | null; goal: string | null; work: string[]; timers: Timer[]; talk: number | null; leader: boolean; lines: number; manage: boolean | null; used: number | null; used_at: number; origin: string | null };
 
 // main: the run's inbox, as it was last; held: what came for an archived
 // agent, delivered on its restore
@@ -53,7 +55,6 @@ type Logs = {
   fds    : Map<string, number>;
   count  : number;
   open   : number;
-  ends   : Record<Stream, End>;
 };
 
 // leader: each turn sees lines of the other agents' memories, this many
@@ -140,7 +141,7 @@ export namespace Memory {
   export function load(dir: string, share: Memory["share"], acted: Memory["acted"]): Memory {
     fs.mkdirSync(dir, { recursive: true });
     const mem: Memory = {
-      dir, fds: new Map(), count: 0, open: 0, pick: null, goal: null, talk: null, leader: false, lines: LINES, manage: null, talked: new Map(), used: null, used_at: 0, work: [], timers: [], origin: null, queue: [], held: [], nodes: new Map(), ready: [[], []], ends: { main: [0, 0], tree: [0, 0] },
+      dir, fds: new Map(), count: 0, open: 0, pick: null, goal: null, talk: null, leader: false, lines: LINES, manage: null, talked: new Map(), used: null, used_at: 0, work: [], timers: [], origin: null, queue: [], held: [], nodes: new Map(), ready: [[], []],
       view: { parts: [], size: 0, batch: false, high: VIEW_HIGH }, seen: { parts: [], size: 0, batch: false, high: config.COMPACTOR_CONTEXT },
       busy: new Map(), sides: new Map(), calls: new Map(), hold: [null, "paused"], done: false, wait: new Set(), share, acted, again: null,
     };
@@ -158,8 +159,8 @@ export namespace Memory {
     const queues = Memory.queues(dir);
     mem.queue = queues.main;
     mem.held = queues.held;
-    mem.ends.main = Memory.index(mem, "main", saved?.main ?? [0, 0]);
-    mem.ends.tree = Memory.index(mem, "tree", saved?.tree ?? [0, 0]);
+    Memory.index(mem, "main");
+    Memory.index(mem, "tree");
     mem.count = fs.statSync(dir + "/main.index").size / SLOT;
     while (Memory.message(mem, mem.count - 1)?.more) {
       mem.count -= 1;
@@ -191,7 +192,7 @@ export namespace Memory {
   export function save(mem: Memory): void {
     const file = mem.dir + "/view.json";
     const [chat, seen] = [mem.view, mem.seen].map((view): Kept => ({ parts: view.parts.map((part) => [part.l, part.i]), batch: view.batch }));
-    fs.writeFileSync(file + ".new", JSON.stringify({ ...chat, seen, pick: mem.pick, goal: mem.goal, talk: mem.talk, leader: mem.leader, lines: mem.lines, manage: mem.manage, used: mem.used, used_at: mem.used_at, work: mem.work, timers: mem.timers, origin: mem.origin, ...mem.ends }));
+    fs.writeFileSync(file + ".new", JSON.stringify({ ...chat, seen, pick: mem.pick, goal: mem.goal, talk: mem.talk, leader: mem.leader, lines: mem.lines, manage: mem.manage, used: mem.used, used_at: mem.used_at, work: mem.work, timers: mem.timers, origin: mem.origin }));
     move_over(file + ".new", file);
     void Disk.wrote(file);
   }
@@ -211,23 +212,75 @@ export namespace Memory {
     void Disk.wrote(file);
   }
 
-  export function index(mem: Memory, stream: Stream, from: End): End {
+  // the stream's index brought up to its files, which hold the truth,
+  // from wherever a crash left the tail of either
+  export function index(mem: Memory, stream: Stream): void {
     const file = mem.dir + "/" + stream + ".index";
-    let end: End = fs.existsSync(file) ? from : [0, 0];
     fs.mkdirSync(mem.dir + "/" + stream, { recursive: true });
-    const fd = fs.openSync(file, end[0] === 0 ? "w+" : "r+");
-    const days = fs.readdirSync(mem.dir + "/" + stream).map((f) => Date.parse(f.slice(0, 10)) / DAY);
+    const fd = fs.openSync(file, fs.existsSync(file) ? "r+" : "w+");
     try {
+      const end = resume(mem, stream, fd);
+      const days = fs.readdirSync(mem.dir + "/" + stream).map((f) => Date.parse(f.slice(0, 10)) / DAY);
       for (const day of days.filter((day) => day >= end[0]).sort((a, b) => a - b)) {
-        end = [day, Memory.scan(mem, stream, day, day === end[0] ? end[1] : 0, fd)];
+        Memory.scan(mem, stream, day, day === end[0] ? end[1] : 0, fd);
+      }
+      if (stream === "main") {
+        fs.ftruncateSync(fd, sound(stream, filled(fd)).length * SLOT);
       }
     } finally {
       fs.closeSync(fd);
     }
+  }
+
+  // where to read the stream's files from again: just past the last line
+  // a sound slot points to that is whole and that slot's own, each slot to
+  // a line from there on cleared for the files to fill again
+  function resume(mem: Memory, stream: Stream, fd: number): End {
+    const slots = filled(fd);
+    const last = sound(stream, slots).filter((s) => s !== null).sort((a, b) => b.day - a.day || b.at - a.at).find((s) => owns(mem, stream, s));
+    const end: End = last === undefined ? [0, 0] : [last.day, last.at + last.length + 1];
+    for (const s of slots) {
+      if (s !== null && (s.day > end[0] || (s.day === end[0] && s.at >= end[1]))) {
+        fs.writeSync(fd, Buffer.alloc(SLOT), 0, SLOT, s.k * SLOT);
+      }
+    }
     return end;
   }
 
-  export function scan(mem: Memory, stream: Stream, day: number, at: number, fd: number): number {
+  // main's messages follow each other, so its slots end at its first empty one
+  function sound(stream: Stream, slots: Slot[]): Slot[] {
+    const empty = slots.indexOf(null);
+    return stream === "main" && empty >= 0 ? slots.slice(0, empty) : slots;
+  }
+
+  // the index's whole slots, null where empty
+  function filled(fd: number): Slot[] {
+    const index = Memory.pread(fd, 0, fs.fstatSync(fd).size);
+    return Array.from({ length: Math.floor(index.length / SLOT) }, (_, k) => {
+      const day = index.readUInt32LE(k * SLOT + 8);
+      return day === 0 ? null : { k, at: index.readDoubleLE(k * SLOT), day, length: index.readUInt32LE(k * SLOT + 12) };
+    });
+  }
+
+  function owns(mem: Memory, stream: Stream, s: NonNullable<Slot>): boolean {
+    try {
+      const file = Memory.path(mem, stream, s.day);
+      if (s.at + s.length >= fs.statSync(file).size) {
+        return false;
+      }
+      const line = Memory.slice(file, s.at, s.length + 1);
+      const rec = JSON.parse(line.toString("utf8", 0, s.length)) as Rec;
+      return line[s.length] === 10 && rec.i !== undefined && slot_of(stream, rec.l ?? 0, rec.i) === s.k;
+    } catch {
+      return false;
+    }
+  }
+
+  function slot_of(stream: Stream, l: number, i: number): number {
+    return stream === "main" ? i : Memory.slot(l, i);
+  }
+
+  export function scan(mem: Memory, stream: Stream, day: number, at: number, fd: number): void {
     const file = Memory.path(mem, stream, day);
     const data = Memory.slice(file, at, fs.statSync(file).size - at);
     let k = 0;
@@ -241,9 +294,7 @@ export namespace Memory {
     if (k < data.length) {
       console.error("skipped the last line of " + file + ": cut short");
       fs.appendFileSync(file, "\n");
-      return at + data.length + 1;
     }
-    return at + k;
   }
 
   export function slot(l: number, i: number): number {
@@ -261,7 +312,7 @@ export namespace Memory {
     buf.writeDoubleLE(at, 0);
     buf.writeUInt32LE(day, 8);
     buf.writeUInt32LE(length, 12);
-    fs.writeSync(fd, buf, 0, SLOT, (stream === "main" ? rec.i : Memory.slot(rec.l ?? 0, rec.i)) * SLOT);
+    fs.writeSync(fd, buf, 0, SLOT, slot_of(stream, rec.l ?? 0, rec.i) * SLOT);
   }
 
   export function read<S extends Stream>(mem: Memory, stream: S, slot: number): Recs[S] | null {
@@ -330,7 +381,6 @@ export namespace Memory {
     } finally {
       fs.closeSync(fd);
     }
-    mem.ends[stream] = [day, at];
   }
 
   export function append(file: string, lines: string[]): number {
