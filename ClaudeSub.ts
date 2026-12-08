@@ -65,7 +65,7 @@ const BUSY_ERRORS = ["server_error", "overloaded"];
 
 // the personal folder's files every other account's folder links to, so
 // all of them run on the owner's one set of global settings
-const SHARED = ["settings.json", "CLAUDE.md", "skills", "agents", "hooks", "commands", "output-styles"];
+const SHARED = ["settings.json", "CLAUDE.md", "rules", "skills", "agents", "hooks", "commands", "output-styles"];
 
 const NO_BIN = "Claude Code isn't here: install it (curl -fsSL https://claude.ai/install.sh | bash), or set claude in config.json to its path.";
 
