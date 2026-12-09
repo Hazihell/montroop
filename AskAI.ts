@@ -37,7 +37,7 @@ export type Ask = Pick & {
   probe?    : boolean;
   fallback? : boolean;
   no_wait?  : boolean;
-  repick?   : () => Pick;
+  repick?   : () => Pick & { account?: string };
   used?     : (tokens: number) => void;
   steer?    : Steer;
   limits?   : number;
@@ -55,7 +55,7 @@ export type Flight = { begun: () => void; end: () => void };
 // them for a fresh start of the call (a fallback, a new Claude Code)
 export type Steer = { pending: () => boolean; take: () => Promise<Said[]>; taken: Say[] };
 
-export type Parked = { until: number; known: boolean; vendor: Vendor };
+export type Parked = { until: number; known: boolean; vendor: Vendor; extra?: boolean };
 
 export type Again = { why: string; until: number; limit: boolean };
 
@@ -69,6 +69,7 @@ export type Event =
   | { $: "Again"; again: Again | null }
   | { $: "Run"; run: Pick; from: Pick | null; why: string; key?: string };
 
+// extra: a limit stopped it for extra usage, not a refusal
 export type End = {
   ok     : boolean;
   text   : string;
@@ -82,6 +83,7 @@ export type End = {
   limits?: number;
   vendor?: Vendor;
   gone?  : boolean;
+  extra? : boolean;
 };
 
 // the per-process state a call reads and changes, as a held call's holder
@@ -137,7 +139,13 @@ export namespace AskAI {
 
   export function ask(ask: Ask, on: (ev: Event) => void): Call {
     const halt = new AbortController();
-    const wake = () => call.wake();
+    // a patient call's wait between tries, which a wake since its last
+    // try began ends (or skips)
+    let nap = new AbortController();
+    const wake = () => {
+      call.wake();
+      nap.abort();
+    };
     const stop = () => {
       halt.abort();
       call.stop();
@@ -145,11 +153,12 @@ export namespace AskAI {
     const { promise, resolve } = Promise.withResolvers<End>();
     const out: Call = { wake, stop, done: promise };
     let picks = AskAI.falls(ask);
+    let account = ask.account;
     let whys: (string | null)[] = picks.map(() => null);
     const skip = (from: number): number => {
-      const to = AskAI.up(picks, from, ask.account);
+      const to = AskAI.up(picks, from, account);
       for (let i = from; i < to; i++) {
-        whys[i] = (DOWN.get(AskAI.down_key(picks[i], ask.account))?.why ?? "") + " (skipped for a minute)";
+        whys[i] = (DOWN.get(AskAI.down_key(picks[i], account))?.why ?? "") + " (skipped for a minute)";
       }
       return to;
     };
@@ -159,7 +168,7 @@ export namespace AskAI {
     const go = (): Try => {
       const run = picks[k];
       const from = k > 0 ? picks[k - 1] : null;
-      const why = from === null ? "" : whys[k - 1] ?? DOWN.get(AskAI.down_key(from, ask.account))?.why ?? "";
+      const why = from === null ? "" : whys[k - 1] ?? DOWN.get(AskAI.down_key(from, account))?.why ?? "";
       let heard = picks.length === 1;
       const hear = (ev: Event) => {
         if (!heard && (ev.$ === "Delta" || (ev.$ === "Entry" && ev.kind !== "mind"))) {
@@ -168,9 +177,9 @@ export namespace AskAI {
         }
         on(ev);
       };
-      const probe = picks.length > 1 && DOWN.has(AskAI.down_key(run, ask.account));
+      const probe = picks.length > 1 && DOWN.has(AskAI.down_key(run, account));
       const fallback = k < picks.length - 1;
-      return AskAI.start({ ...ask, ...run, probe, fallback, limits }, hear);
+      return AskAI.start({ ...ask, ...run, account, probe, fallback, limits }, hear);
     };
     let call = go();
     const run = async (): Promise<End> => {
@@ -181,7 +190,7 @@ export namespace AskAI {
         const unset = failed && end.stop === undefined;
         const up = !halt.signal.aborted && (end.ok || end.stop === "fail" || (end.stop === "down" && !off));
         if (picks.length > 1 && (off || up)) {
-          AskAI.down(picks[k], off ? end.text : null, ask.account);
+          AskAI.down(picks[k], off ? end.text : null, account);
         }
         whys[k] = failed ? end.text : null;
         const next = (off || unset) && end.acted !== true && k < picks.length - 1;
@@ -195,8 +204,10 @@ export namespace AskAI {
           const ms = Math.min(WEEK, Math.max(AGAIN, (end.until ?? 0) - Date.now()));
           const why = left.vendor + ":" + Pick.named(left).model + ": " + (limited ? "usage limit" : end.why ?? end.text);
           on({ $: "Again", again: { why, until: Date.now() + ms, limit: limited } });
-          await AskAI.nap_till_woken(ask, picks, limited ? left.vendor : null, ms, halt.signal);
-          const now = ask.repick === undefined || halt.signal.aborted ? picks : AskAI.falls(ask.repick());
+          await AskAI.nap_till_woken(ask, picks, limited ? { vendor: left.vendor, account, extra: end.extra } : null, ms, AbortSignal.any([halt.signal, nap.signal]));
+          const re = ask.repick === undefined || halt.signal.aborted ? null : ask.repick();
+          const now = re === null ? picks : AskAI.falls(re);
+          account = re === null ? account : re.account;
           if (!AskAI.same(now, picks)) {
             picks = now;
             whys = picks.map(() => null);
@@ -213,6 +224,7 @@ export namespace AskAI {
         }
         k = skip(next ? k + 1 : 0);
         limits = limited && picks[k] === left ? end.limits ?? 0 : 0;
+        nap = new AbortController();
         call = go();
         end = await call.done;
       }
@@ -252,11 +264,13 @@ export namespace AskAI {
     return a.map(Pick.label).join() === b.map(Pick.label).join();
   }
 
-  export async function nap_till_woken(ask: Ask, picks: Pick[], vendor: Vendor | null, ms: number, stopped: AbortSignal): Promise<void> {
+  // limited: the account whose usage limit it waits on (null: none), and
+  // whether it's extra usage it waits out
+  export async function nap_till_woken(ask: Ask, picks: Pick[], limited: { vendor: Vendor; account?: string; extra?: boolean } | null, ms: number, stopped: AbortSignal): Promise<void> {
     const repicked = AskAI.repicked(ask, picks);
     try {
       const woken = AbortSignal.any([stopped, repicked.signal]);
-      await (vendor === null ? Machine.nap(ms, woken) : Limit.wait(vendor, ms, woken));
+      await (limited === null ? Machine.nap(ms, woken) : Limit.wait(limited, ms, woken, { extra: limited.extra }));
     } finally {
       repicked.done();
     }

@@ -26,7 +26,7 @@ const TOUCH = matchMedia("(pointer: coarse)").matches;
 // what Claude Code calls the tools the chat has icons for
 const AS: Record<string, string> = { Bash: "shell", Read: "read", Write: "write", Edit: "edit", MultiEdit: "edit", Grep: "search", Glob: "search" };
 // what a log line for each kind of entry never shows
-const QUIET = new Set(["began", "heard", "result", "used"]);
+const QUIET = new Set(["began", "heard", "result", "used", "lifted"]);
 
 // the subagent as the server has it; "gone": it has none such; null: it
 // could not be reached

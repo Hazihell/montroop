@@ -17,7 +17,7 @@ const LEGACY: Record<string, string[]> = {
     "Anthropic.docs", "Anthropic.entry", "Anthropic.server_echo", "Anthropic.result_text",
   ],
   "AskAI.ts": [
-    "AskAI.falls", "AskAI.same", "AskAI.nap_till_woken", "AskAI.repicked", "AskAI.start", "AskAI.up",
+    "AskAI.same", "AskAI.nap_till_woken", "AskAI.repicked", "AskAI.start", "AskAI.up",
     "AskAI.down", "AskAI.down_key", "AskAI.prefix_keys", "AskAI.view_blocks", "AskAI.warm_or_writing",
     "AskAI.rewarm", "AskAI.drop_cold", "AskAI.lead_flight",
   ],
@@ -29,10 +29,10 @@ const LEGACY: Record<string, string[]> = {
     "ChatGPT.unmark", "ChatGPT.headers", "ChatGPT.read", "ChatGPT.refusal", "ChatGPT.reset",
   ],
   "ClaudeSub.ts": [
-    "SUMS", "ClaudeSub.limit_key", "ClaudeSub.env", "ClaudeSub.cli",
+    "SUMS", "ClaudeSub.env", "ClaudeSub.cli",
     "ClaudeSub.mcp", "ClaudeSub.url", "ClaudeSub.slot", "ClaudeSub.grant",
     "ClaudeSub.free", "ClaudeSub.start", "ClaudeSub.close", "ClaudeSub.read", "ClaudeSub.connect",
-    "ClaudeSub.note", "ClaudeSub.off", "ClaudeSub.run",
+    "ClaudeSub.off", "ClaudeSub.run",
     "ClaudeSub.first_message", "ClaudeSub.go_on", "ClaudeSub.died_before_saying", "ClaudeSub.after_tools",
     "ClaudeSub.turn", "ClaudeSub.settle", "ClaudeSub.backs",
   ],

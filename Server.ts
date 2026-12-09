@@ -90,7 +90,7 @@ type Turn = {
   asked : boolean;
   check : Check | null;
   sums  : { from: number; total: number } | null;
-  resume: { wake: AbortController; goal: string | null } | null;
+  resume: { wake: AbortController; goal: string | null; nap: AbortController } | null;
   limits: { vendor: Vendor; n: number } | null;
   fresh : boolean;
   told  : boolean;
@@ -151,6 +151,10 @@ const READ       = 2 ** 20;
 const BUFFER     = 2 ** 31 - 1;
 
 const OWN        = ["/ws"];
+
+// the message of a call that only asks whether an account's usage limit
+// is gone (ask_limit)
+const PROBE      = "Reply with ok.";
 
 const HELLO_LINE = "reply: hello: Montroop, one endless chat kept in a memory tree, recent days in more detail; build anything for years; recalls the past (ad2cat.py); a chatbot with a memory system; troop device on the user's computers.";
 
@@ -684,10 +688,12 @@ export namespace Chat {
     const first = chat.limits?.vendor !== vendor;
     Chat.unpark(chat);
     const wake = new AbortController();
-    chat.resume = { wake, goal };
+    const nap = new AbortController();
+    chat.resume = { wake, goal, nap };
     chat.limits = { vendor, n };
     chat.main.limit = { until, known, vendor };
-    void Limit.wait(vendor, ms, wake.signal).then(() => Chat.go_on(chat, wake, goal));
+    const probe = () => ask_limit(chat, vendor, nap);
+    void Limit.wait({ vendor, ...Chat.account(chat.id) }, ms, AbortSignal.any([wake.signal, nap.signal]), { probe, extra: end.extra }).then(() => Chat.go_on(chat, wake, goal));
     Chat.change(chat);
     if (first) {
       Chat.ring(chat, limit_note(vendor, known ? "resumes" : "tries again", until), true);
@@ -2580,6 +2586,9 @@ function edit_mon(there: Chat, x: unknown, by: Chat | null): Edited | string {
   }
   const was = Team.prompt(a);
   const now = Team.set(a.id, { ...fields, picture: Main.own_picture(there, fields.picture) }, by === null ? null : Chat.name(by)) ?? a;
+  if (now.claude !== a.claude) {
+    moved(there);
+  }
   Main.lead_set(there, knobs);
   if (typeof sent.manage === "boolean" && sent.manage !== Main.manages(there)) {
     there.mem.manage = sent.manage;
@@ -2596,6 +2605,29 @@ function edit_mon(there: Chat, x: unknown, by: Chat | null): Edited | string {
   }
   Main.chats.forEach((c) => Chat.change(c));
   return { agent: now, changes, prompt: was === prompt ? null : [was, prompt], kept: a.prompt !== now.prompt };
+}
+
+// a chat whose Claude account changed: what waits on a usage limit of the
+// old one asks again now, on the new one
+function moved(chat: Chat): void {
+  Memory.wake(chat.mem);
+  chat.resume?.nap.abort();
+}
+
+// a call as small as can be on the account a chat waits on, so the service
+// tells whether its usage limit is gone: if it got through, the chat's
+// wait (nap) ends
+function ask_limit(chat: Chat, vendor: Vendor, nap: AbortController): void {
+  const pick = AskAI.falls(chat.pick).find((p) => p.vendor === vendor);
+  if (pick === undefined) {
+    return;
+  }
+  const { profile: _profile, ...run } = Pick.ask(pick);
+  void AskAI.ask({ ...run, system: PROBE, blocks: [{ text: PROBE, mark: false }], searches: 0, server: "", no_wait: true, ...Chat.account(chat.id), who: "probe" }, () => {}).done.then((end) => {
+    if (end.ok) {
+      nap.abort();
+    }
+  });
 }
 
 // an edit's answer to the agents tool, or (own) to the settings tool, with

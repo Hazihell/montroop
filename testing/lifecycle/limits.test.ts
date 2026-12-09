@@ -5,8 +5,11 @@ import { account_signed, chat, down, fake, SUB, tag, Troop, until } from "../rig
 
 afterAll(down);
 
-// an hour away, so only something other than the reset ends a wait on it
-const HOUR = 3600e3;
+// a reset an hour or more away, so only something else ends a wait on it,
+// and no other case's (fake.lift lifts the limits with the reset it's told)
+function away(): number {
+  return Date.now() + 3600e3 + Math.floor(Math.random() * 3600e3);
+}
 
 async function other(k: Troop): Promise<string> {
   return ((await k.api("POST", "/api/agents", { name: "Other", about: "Another mon.", prompt: "You are Other." })).json.agent as { id: string }).id;
@@ -56,19 +59,19 @@ async function compactor_limited(k: Troop, t: string, reset: number): Promise<vo
 test.concurrent("a compactor call waiting out a usage limit asks again as soon as another call on its account gets through", async () => {
   const k = await Troop.up(SUB);
   const t = tag();
-  const reset = Date.now() + HOUR;
+  const reset = away();
   await compactor_limited(k, t, reset);
   await fake.lift(reset);
   await fake.next(t + ": hi", { what: "reply", text: t + "-other" });
   await k.tell(t + ": hi", await other(k));
 
-  await until("its compactor asked again", async () => (await fake.seen("Compaction: " + t + "-answer")).length === 2);
+  await until("its compactor asked again", async () => (await fake.seen("Compaction: " + t + "-answer")).length >= 2);
 });
 
 test.concurrent("a new message asks the service again rather than wait behind a usage limit that's gone", async () => {
   const k = await Troop.up(SUB);
   const t = tag();
-  const reset = Date.now() + HOUR;
+  const reset = away();
   await compactor_limited(k, t, reset);
   await fake.lift(reset);
   await fake.next(t + ": two", { what: "reply", text: t + "-two" });
@@ -80,7 +83,7 @@ test.concurrent("a new message asks the service again rather than wait behind a 
 test.concurrent("a chat waiting out a usage limit goes on as soon as another call on its account gets through", async () => {
   const k = await Troop.up(SUB);
   const t = tag();
-  const reset = Date.now() + HOUR;
+  const reset = away();
   await fake.next(t + ": go", { what: "error", kind: "usage-limit", reset });
   await k.tell(t + ": go");
   await parked(k);
@@ -94,7 +97,7 @@ test.concurrent("a chat waiting out a usage limit goes on as soon as another cal
 test.concurrent("a subagent waiting out a usage limit goes on as soon as another subagent's call on its account gets through", async () => {
   const k = await Troop.up();
   const t = tag();
-  const reset = Date.now() + HOUR;
+  const reset = away();
   await fake.next(t + ": work", { what: "error", kind: "usage-limit", reset });
   const [s] = await k.subagents({ task: t + ": work", name: "la", memory: false });
   await until("it waits on the limit", async () => (await s.page()).waits === "limit");
@@ -107,7 +110,7 @@ test.concurrent("a subagent waiting out a usage limit goes on as soon as another
 test.concurrent("a message to a subagent waiting out a usage limit has it ask again", async () => {
   const k = await Troop.up();
   const t = tag();
-  const reset = Date.now() + HOUR;
+  const reset = away();
   await fake.next(t + ": work", { what: "error", kind: "usage-limit", reset });
   const [s] = await k.subagents({ task: t + ": work", name: "lm", memory: false });
   await until("it waits on the limit", async () => (await s.page()).waits === "limit");
@@ -121,7 +124,7 @@ test.concurrent("an agent whose Claude account is switched while it waits out a 
   const k = await Troop.up(SUB);
   const t = tag();
   account_signed(path.join(k.dir, "claude-work"));
-  await fake.next(t + ": go", { what: "error", kind: "usage-limit", reset: Date.now() + HOUR });
+  await fake.next(t + ": go", { what: "error", kind: "usage-limit", reset: away() });
   await k.tell(t + ": go");
   await parked(k);
   const r = await k.api("POST", "/api/agents/" + k.agent, { claude: "work" });

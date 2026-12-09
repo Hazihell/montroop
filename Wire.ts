@@ -24,7 +24,9 @@
 // or replied event, a welcome's questions, a say's answer or an answer's
 // answers; 10: nothing waits on the owner: no ask rules or scratch
 // folders in a hello, no rules or answer message, no ask, answered or
-// dropped event, a welcome's asks, or repos either way).
+// dropped event, a welcome's asks, or repos either way; 11: a run tells
+// when a call ran within its account's plan, and the server tells it to
+// ask again whether a usage limit it waits out is gone).
 
 import type * as net from "node:net";
 import type { Out } from "./Agent.ts";
@@ -45,9 +47,11 @@ export const HELD = "mcp__" + MCP + "__";
 
 // what a run did. began: the provider's session id, which resumes it;
 // heard: a message the server sent went in; turn: the model finished a turn; limit: a usage limit stopped it,
-// till until (ms since 1970), when it goes on by itself; used: the tokens
+// till until (ms since 1970), when it goes on by itself (extra: it's extra
+// usage, not a refusal); used: the tokens
 // of its latest request, and the window its provider measures them
-// against when it tells one; setup: its new worktree's setup began (ok null,
+// against when it tells one; lifted: a call ran within the plan of the
+// account of key (Limit.lift); setup: its new worktree's setup began (ok null,
 // text: its command) or ended (text: its output's last lines); end: the
 // holder's run is over and it exits
 export type Ev =
@@ -58,8 +62,9 @@ export type Ev =
   | { k: "heard"; id: string }
   | { k: "compacted" }
   | { k: "turn"; ok: boolean; text: string }
-  | { k: "limit"; until: number }
+  | { k: "limit"; until: number; extra?: boolean }
   | { k: "used"; tokens: number; window?: number; line?: string }
+  | { k: "lifted"; key: string }
   | { k: "setup"; ok: boolean | null; text: string }
   | { k: "event"; ev: Exclude<Event, { $: "Delta" }> }
   | { k: "shared"; ai: Shared; limits: Limits }
@@ -68,21 +73,24 @@ export type Ev =
 
 export type Told = { seq: number; at: number; ev: Ev };
 
-export const VERSION = 10;
+export const VERSION = 11;
 
 const CLIP = 2000;
 
 // say: a message for the run (from and imgs: a main turn's, who sent it
 // and its pictures); result: what a call did, kept by the server till the
 // holder took it; poke: the owner says the usage limits were reset, so a
-// wait for one asks again; stop: a main turn is stopped; wake: a main
-// turn's wait for a busy service asks again now
+// wait for one asks again; lifted: a call ran within the plan of the
+// run's account, or the server has the service asked whether its limit is
+// gone, so a wait a refusal began asks again; stop: a main turn is stopped; wake: a main turn's wait for a busy
+// service asks again now
 export type ToHold =
   | { $: "hello"; v: number; ack: number }
   | { $: "ack"; seq: number }
   | { $: "say"; id: string; text: string; from?: string; imgs?: Img[] }
   | { $: "result"; id: string; out: Out }
   | { $: "poke" }
+  | { $: "lifted" }
   | { $: "stop" }
   | { $: "wake" };
 

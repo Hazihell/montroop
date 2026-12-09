@@ -233,6 +233,8 @@ export namespace Held {
     } else if (ev.k === "heard") {
       t.says.delete(ev.id);
       await t.port.hear(ev.id);
+    } else if (ev.k === "lifted") {
+      Limit.lift(ev.key);
     } else if (ev.k === "used") {
       if (ev.line !== undefined) {
         console.error(ev.line);

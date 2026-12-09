@@ -81,7 +81,7 @@ type Code = {
   cut  : "over" | "steer" | null;
 };
 
-type Out = Partial<End> & { limit?: { until: number | null; text: string }; steered?: boolean };
+type Out = Partial<End> & { limit?: { until: number | null; text: string; extra: boolean }; steered?: boolean };
 
 type Wait = { imp: boolean; n: number; go: () => void };
 
@@ -115,10 +115,6 @@ export namespace ClaudeSub {
   // runs with and whose usage limits it's under
   function account(ask: { account?: string }): string {
     return ask.account === undefined || ask.account === config.PERSONAL ? "" : ask.account;
-  }
-
-  export function limit_key(account: string): string {
-    return account === "" ? "claude-sub" : "claude-sub:" + account;
   }
 
   function sign_in(account: string): string {
@@ -351,17 +347,20 @@ export namespace ClaudeSub {
     return typeof at === "number" && at > 0 ? (at < 1e12 ? at * 1e3 : at) : null;
   }
 
-  export function note(info: SDKRateLimitInfo, account: string): void {
+  export function note(info: SDKRateLimitInfo, ask: Ask): void {
     const bills = info.isUsingOverage === true || info.overageStatus === "allowed" || info.overageStatus === "allowed_warning";
     const on = info.status === "rejected" || info.isUsingOverage === true;
-    Limit.note(ClaudeSub.limit_key(account), on && bills ? ClaudeSub.reset(info) ?? Date.now() + LIMIT : null);
+    Limit.note(Limit.key(ask), on && bills ? ClaudeSub.reset(info) ?? Date.now() + LIMIT : null);
+    if (!on) {
+      Limit.lift(Limit.key(ask));
+    }
   }
 
   export function off(ask: Ask, off: Off, acted: boolean): Partial<End> {
     if (ask.patient !== true) {
       console.error(ask.model + ": " + off.why.slice(0, 300));
     }
-    return { text: off.say, why: off.why, stop: "down", off: true, acted, until: off.until, limits: off.limits };
+    return { text: off.say, why: off.why, stop: "down", off: true, acted, until: off.until, limits: off.limits, extra: off.extra };
   }
 
   export async function run(ask: Ask, on: (ev: Event) => void, signal: AbortSignal, limit: Limit): Promise<Partial<End>> {
@@ -383,7 +382,7 @@ export namespace ClaudeSub {
     let lead: string[] = [];
     try {
       for (let tries = 0; !signal.aborted; ) {
-        const guarded = await Limit.guard(limit, ClaudeSub.limit_key(account(ask)), acted.v);
+        const guarded = await Limit.guard(limit, Limit.key(ask), acted.v);
         if (guarded !== null) {
           return ClaudeSub.off(ask, guarded, acted.v);
         }
@@ -436,7 +435,7 @@ export namespace ClaudeSub {
           void ClaudeSub.close(code);
           code = null;
         }
-        const off = await Limit.hit(limit, got.limit.until, acted.v, got.limit.text);
+        const off = await Limit.hit(limit, got.limit.until, acted.v, got.limit.text, got.limit.extra);
         if (off !== null) {
           return ClaudeSub.off(ask, off, acted.v);
         }
@@ -481,6 +480,11 @@ export namespace ClaudeSub {
     return code.cut === null ? {} : { continue: false, stopReason: code.cut === "over" ? OVERAGE : STEERING };
   }
 
+  // whether what a limit stopped is extra usage, not a refusal
+  export function extra(hit: boolean, over: boolean, info: SDKRateLimitInfo | null): boolean {
+    return over && !hit && info?.status !== "rejected";
+  }
+
   export function limit_ended(whole: boolean, hit: boolean, over: boolean, info: SDKRateLimitInfo | null): boolean {
     return !whole && (hit || over || info?.status === "rejected");
   }
@@ -509,7 +513,7 @@ export namespace ClaudeSub {
       }
       if (msg.type === "rate_limit_event") {
         info = msg.rate_limit_info;
-        ClaudeSub.note(info, account(ask));
+        ClaudeSub.note(info, ask);
         code.over ||= info.isUsingOverage === true;
       }
       if (msg.type === "assistant" && msg.error === undefined) {
@@ -532,7 +536,7 @@ export namespace ClaudeSub {
       const ok = msg.subtype === "success" && !msg.is_error;
       const why = msg.subtype === "success" ? msg.result : msg.errors.join("; ");
       if (ClaudeSub.limit_ended(ok && code.cut !== "over", hit, code.over, info)) {
-        return { limit: { until: info && ClaudeSub.reset(info), text: why } };
+        return { limit: { until: info && ClaudeSub.reset(info), text: why, extra: ClaudeSub.extra(hit, code.over, info) } };
       }
       if (ok && code.cut === "steer") {
         return { steered: true };

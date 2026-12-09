@@ -1,6 +1,7 @@
 import { AGAIN, type Ask, type Event, type Vendor } from "./AskAI.ts";
 import { TRIES } from "./Agent.ts";
 import { ChatGPT } from "./ChatGPT.ts";
+import * as config from "./Config.ts";
 import { Machine } from "./Machine.ts";
 import { limit_note } from "./View.ts";
 
@@ -12,15 +13,33 @@ export type Limit = {
   poke   : () => void;
 };
 
-export type Off = { why: string; say: string; until?: number; limits: number };
+export type Off = { why: string; say: string; until?: number; limits: number; extra?: boolean };
 
 // the accounts known limited, each till when (null: lifted)
 export type Limits = Array<[string, number | null]>;
 
+// a vendor's account a call runs on (account: the sign-in's name, for a
+// vendor with several)
+type Account = { vendor: Vendor; account?: string };
+
+// a long wait on a limit of an account (key): poke ends it; probe has the
+// service asked whether the limit is gone (by default the call itself,
+// woken); extra: it waits out extra usage, not a refusal, so only its
+// reset or resume ends it, as asking again would bill
+type Waiting = { key: string; vendor: Vendor; poke: () => void; probe: () => void; extra: boolean };
+
 const LONG  = 60e3;
 export const LIMIT = 1800e3;
 
+// how often an account's waits ask the service whether its limit is gone,
+// one wait at a time: a refused request every 5 minutes costs nothing, and
+// a limit reset early is caught within 5 minutes even when no other call
+// runs
 const POLL = 300e3;
+
+// the vendors whose calls name the sign-in they run on; any other's are on
+// the server's one account at it
+const NAMED = new Set<Vendor>(["claude-sub"]);
 
 const LIMITS = new Map<string, number>();
 
@@ -28,10 +47,22 @@ const LIMITS = new Map<string, number>();
 // keeps track (a holder's; null: lifted)
 const MOVED: { on: boolean; limits: Map<string, number | null> } = { on: false, limits: new Map() };
 
-const PARKED = new Set<{ vendor: Vendor; poke: () => void }>();
+const PARKED = new Set<Waiting>();
 
 const USAGE: Partial<Record<Vendor, () => Promise<boolean | null>>> = { "openai-sub": () => ChatGPT.clear() };
-const POLLS = new Map<Vendor, Timer>();
+const POLLS = new Map<string, Timer>();
+
+// whether this process polls its waits (a holder's are the server's to)
+const POLLING = { on: true };
+
+// when an account's waits were last woken by a call within its plan, and
+// last asked the service
+const WOKE   = new Map<string, number>();
+const PROBED = new Map<string, number>();
+
+// what hears of each account a call ran within the plan of (a holder: to
+// tell the server)
+export const LIFTED = new Set<(key: string) => void>();
 
 export namespace Limit {
 
@@ -39,12 +70,13 @@ export namespace Limit {
     return { ask, on, signal, n: ask.limits ?? 0, poke: () => {} };
   }
 
-  export async function hit(l: Limit, told: number | null, acted: boolean, why: string): Promise<Off | null> {
+  // extra: what stopped it was extra usage, not a refusal
+  export async function hit(l: Limit, told: number | null, acted: boolean, why: string, extra = false): Promise<Off | null> {
     const { ms, known } = Limit.wait_for(told, l.n, l.ask.patient ? AGAIN : LIMIT);
     if (ends(l.ask, acted, ms)) {
-      return off(why, told, l.ask, l.n);
+      return off(why, told, l.ask, l.n, extra);
     }
-    await park(l, ms, known);
+    await park(l, ms, known, extra);
     return null;
   }
 
@@ -52,9 +84,9 @@ export namespace Limit {
     for (let until = under([key]); until !== null && !l.signal.aborted; until = under([key])) {
       const ms = until - Date.now();
       if (ends(l.ask, acted, ms)) {
-        return off("usage limit", until, l.ask, l.n);
+        return off("usage limit", until, l.ask, l.n, true);
       }
-      await park(l, ms, true);
+      await park(l, ms, true, true);
     }
     return null;
   }
@@ -70,24 +102,24 @@ export namespace Limit {
     return ms >= LONG && (ask.no_wait === true || ((ask.fallback === true || ask.repick !== undefined) && !acted));
   }
 
-  function off(why: string, until: number | null, ask: { vendor: Vendor }, n: number): Off {
+  function off(why: string, until: number | null, ask: { vendor: Vendor }, n: number, extra: boolean): Off {
     const say = limit_note(ask.vendor, "resets", until);
-    return { why: why + "; " + say, say, until: until ?? undefined, limits: n };
+    return { why: why + "; " + say, say, until: until ?? undefined, limits: n, extra };
   }
 
-  async function park(l: Limit, ms: number, known: boolean): Promise<void> {
+  async function park(l: Limit, ms: number, known: boolean, extra: boolean): Promise<void> {
     const wake = new AbortController();
     l.poke = () => wake.abort();
     const parked = ms >= LONG;
     const vendor = l.ask.vendor;
     if (parked) {
-      l.on({ $: "Limit", limit: { until: Date.now() + ms, known, vendor } });
+      l.on({ $: "Limit", limit: { until: Date.now() + ms, known, vendor, extra } });
     }
     if (!parked) {
       Limit.busy(l.on, ms);
     }
     try {
-      await Limit.wait(vendor, ms, AbortSignal.any([l.signal, wake.signal]));
+      await Limit.wait(l.ask, ms, AbortSignal.any([l.signal, wake.signal]), { extra });
     } finally {
       l.poke = () => {};
       if (parked) {
@@ -100,17 +132,67 @@ export namespace Limit {
     on({ $: "Entry", kind: "mind", text: "The AI service is busy: asking again in " + Math.ceil(ms / 1e3) + " s." });
   }
 
-  export async function wait(vendor: Vendor, ms: number, signal: AbortSignal): Promise<void> {
+  // a wait of up to ms on a limit of on's account; a long one that a
+  // refusal began ends as soon as a call runs within the account's plan
+  // (lift) or the service says the limit is gone (poll)
+  export async function wait(on: Account, ms: number, signal: AbortSignal, how: { probe?: () => void; extra?: boolean } = {}): Promise<void> {
+    if (ms < LONG) {
+      return Machine.nap(ms, signal);
+    }
     const wake = new AbortController();
-    const me = { vendor, poke: () => wake.abort() };
+    const poke = () => wake.abort();
+    const me = { key: Limit.key(on), vendor: on.vendor, poke, probe: how.probe ?? poke, extra: how.extra === true };
     PARKED.add(me);
-    poll_soon(vendor);
+    if (!me.extra) {
+      poll_soon(me.key);
+    }
     try {
       await Machine.nap(ms, AbortSignal.any([signal, wake.signal]));
     } finally {
       PARKED.delete(me);
-      poll_off(vendor);
+      poll_off(me.key);
     }
+  }
+
+  export function key(on: Account): string {
+    const named = NAMED.has(on.vendor) && on.account !== undefined && on.account !== "" && on.account !== config.PERSONAL;
+    return named ? on.vendor + ":" + on.account : on.vendor;
+  }
+
+  // a call ran within the plan of key's account, as its provider tells, so
+  // the waits a refusal began on it ask again: at most once every POLL, as
+  // a call on one model runs while a limit of another's holds
+  export function lift(key: string): void {
+    LIFTED.forEach((f) => f(key));
+    if (Date.now() - (WOKE.get(key) ?? -Infinity) < POLL) {
+      return;
+    }
+    if (Limit.wake(key) > 0) {
+      WOKE.set(key, Date.now());
+    }
+  }
+
+  // the waits a refusal began, on key's account (any: undefined), ask
+  // again: how many
+  export function wake(key?: string): number {
+    const woken = [...PARKED].filter((p) => !p.extra && (key === undefined || p.key === key));
+    woken.forEach((p) => p.poke());
+    return woken.length;
+  }
+
+  // asks the service now whether the limit key's account waits on is
+  // gone, if it wasn't asked in the last minute
+  export function recheck(on: Account): void {
+    const key = Limit.key(on);
+    if (POLLING.on && Date.now() - (PROBED.get(key) ?? -Infinity) >= LONG && asks(key)) {
+      void poll(key);
+    }
+  }
+
+  // this process's waits are polled by another's (a holder's, by the
+  // server's)
+  export function polled(): void {
+    POLLING.on = false;
   }
 
   export function note(key: string, until: number | null): void {
@@ -152,42 +234,54 @@ export namespace Limit {
     return told.length > 0 ? Math.max(...told) : null;
   }
 
-  export function resume(vendor?: Vendor): number {
-    const woken = [...PARKED].filter((p) => vendor === undefined || p.vendor === vendor);
+  export function resume(): number {
+    const woken = [...PARKED];
     woken.forEach((p) => p.poke());
     return woken.length;
   }
 
-  function poll_soon(vendor: Vendor): void {
-    if (USAGE[vendor] === undefined || POLLS.has(vendor)) {
+  function poll_soon(key: string): void {
+    if (!POLLING.on || POLLS.has(key)) {
       return;
     }
     const timer = setTimeout(() => {
-      POLLS.delete(vendor);
-      void poll(vendor);
+      POLLS.delete(key);
+      void poll(key);
     }, POLL);
     timer.unref?.();
-    POLLS.set(vendor, timer);
+    POLLS.set(key, timer);
   }
 
-  function poll_off(vendor: Vendor): void {
-    if (![...PARKED].some((p) => p.vendor === vendor)) {
-      clearTimeout(POLLS.get(vendor));
-      POLLS.delete(vendor);
+  function poll_off(key: string): void {
+    if (!asks(key)) {
+      clearTimeout(POLLS.get(key));
+      POLLS.delete(key);
     }
   }
 
-  async function poll(vendor: Vendor): Promise<boolean> {
-    if (![...PARKED].some((p) => p.vendor === vendor)) {
-      return false;
+  // the vendor's usage, if it tells it, else the account's longest wait a
+  // refusal began probes, and goes last
+  async function poll(key: string): Promise<void> {
+    clearTimeout(POLLS.get(key));
+    POLLS.delete(key);
+    PROBED.set(key, Date.now());
+    const first = [...PARKED].find((p) => p.key === key && !p.extra);
+    const usage = first === undefined ? undefined : USAGE[first.vendor];
+    if (first !== undefined && usage === undefined) {
+      PARKED.delete(first);
+      PARKED.add(first);
+      first.probe();
+    } else if (usage !== undefined && await usage().catch(() => null) === true) {
+      Limit.wake(key);
     }
-    const clear = await (USAGE[vendor]?.() ?? Promise.resolve(null)).catch(() => null);
-    if (clear === true) {
-      Limit.resume(vendor);
-    } else if ([...PARKED].some((p) => p.vendor === vendor)) {
-      poll_soon(vendor);
+    if (asks(key)) {
+      poll_soon(key);
     }
-    return clear === true;
+  }
+
+  // whether a wait a refusal began is on key's account
+  function asks(key: string): boolean {
+    return [...PARKED].some((p) => p.key === key && !p.extra);
   }
 
 }

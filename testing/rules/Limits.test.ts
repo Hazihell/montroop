@@ -1,5 +1,6 @@
 import { expect, jest, test } from "bun:test";
 import { Agent } from "../../Agent.ts";
+import { ClaudeSub } from "../../ClaudeSub.ts";
 import { Limit } from "../../Limit.ts";
 
 const NOW = Date.parse("2026-11-25T10:00:00Z");
@@ -72,7 +73,7 @@ test("waits on an account's usage limit ask the service again every 5 minutes, o
   }
 });
 
-test("a call that gets through ends the waits on its account's usage limit, and only those", async () => {
+test("a call within the plan ends the waits on its account's usage limit, and only those", async () => {
   const stop = new AbortController();
   const ended: string[] = [];
   void Limit.wait({ vendor: "claude-sub", account: "work" }, 3600e3, stop.signal).then(() => ended.push("work"));
@@ -88,4 +89,63 @@ test("a call that gets through ends the waits on its account's usage limit, and 
   await settled();
   expect(ended).toEqual(["work", "personal", "api"]);
   stop.abort();
+});
+
+test("calls within the plan end an account's waits at most once every 5 minutes", async () => {
+  jest.useFakeTimers();
+  const stop = new AbortController();
+  try {
+    const on = { vendor: "claude-sub" as const, account: "throttled" };
+    const ended: string[] = [];
+    void Limit.wait(on, 3600e3, stop.signal).then(() => ended.push("first"));
+    Limit.lift(Limit.key(on));
+    await settled();
+    void Limit.wait(on, 3600e3, stop.signal).then(() => ended.push("second"));
+    jest.advanceTimersByTime(299e3);
+    Limit.lift(Limit.key(on));
+    await settled();
+    expect(ended).toEqual(["first"]);
+    jest.advanceTimersByTime(1e3);
+    Limit.lift(Limit.key(on));
+    await settled();
+    expect(ended).toEqual(["first", "second"]);
+  } finally {
+    stop.abort();
+    jest.useRealTimers();
+  }
+});
+
+test("a wait for extra usage to reset is neither ended by a call within the plan nor asks the service again, as asking would bill", async () => {
+  jest.useFakeTimers();
+  const stop = new AbortController();
+  try {
+    const on = { vendor: "claude-sub" as const, account: "billing" };
+    const ended: string[] = [];
+    void Limit.wait(on, 3600e3, stop.signal, { extra: true, probe: () => ended.push("probed") }).then(() => ended.push("wait"));
+    Limit.lift(Limit.key(on));
+    jest.advanceTimersByTime(600e3);
+    await settled();
+    expect(ended).toEqual([]);
+  } finally {
+    stop.abort();
+    jest.useRealTimers();
+  }
+});
+
+test("a call within the plan doesn't cut short a wait of less than a minute, the back-off the service asked for", async () => {
+  const stop = new AbortController();
+  const on = { vendor: "claude-sub" as const, account: "brief" };
+  const ended: string[] = [];
+  void Limit.wait(on, 30e3, stop.signal).then(() => ended.push("wait"));
+  Limit.lift(Limit.key(on));
+  await settled();
+  expect(ended).toEqual([]);
+  stop.abort();
+});
+
+test("a Claude turn cut on extra usage waits it out as extra usage; one the service refused, even while on extra usage, waits out a refusal", () => {
+  expect(ClaudeSub.extra(false, true, { status: "allowed", isUsingOverage: true })).toBe(true);
+  expect(ClaudeSub.extra(false, true, { status: "rejected", isUsingOverage: true })).toBe(false);
+  expect(ClaudeSub.extra(true, true, { status: "allowed", isUsingOverage: true })).toBe(false);
+  expect(ClaudeSub.extra(false, false, { status: "rejected" })).toBe(false);
 });
