@@ -13,7 +13,7 @@ const KIT = [{ name: "wipe", info: "Wipe the data.", schema: { type: "object", p
 // a Codex job on a data folder's ChatGPT plan, in a folder of its own
 function codex(home: string, more: Partial<Omit<Job, "dir">> = {}): Omit<Job, "dir"> {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "cwd-"));
-  return { account: { provider: "openai", id: "chatgpt", kind: "plan", dir: path.join(home, "codex") }, model: "gpt-6-luna", effort: "low", speed: "slow", system: "You are a test agent.", own: "", context: { resume: "", first: [], brief: "" }, cwd, write: true, tools: [], web: 0, ...more };
+  return { account: { provider: "openai", id: "chatgpt", kind: "plan", dir: path.join(home, "codex") }, model: "gpt-6-luna", effort: "low", speed: "slow", system: "You are a test agent.", own: "", context: { resume: "", first: [], run: [], brief: "" }, cwd, write: true, tools: [], web: 0, ...more };
 }
 
 // a server of the test's own for the holder in dir: each call of
@@ -111,7 +111,7 @@ test.concurrent("codex: a job that may not write has its file changes denied, as
 test.concurrent("codex: a new thread's first message starts with the job's first blocks, after its prompt as instructions of the developer's", async () => {
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
-  const job = codex(home, { system: "You are the test agent " + t + ".", context: { resume: "", first: [{ text: "The view " + t + ".\n", mark: true }, { text: "Devices: none.\n", mark: false }], brief: "" } });
+  const job = codex(home, { system: "You are the test agent " + t + ".", context: { resume: "", first: [{ text: "The view " + t + ".\n", mark: true }, { text: "Devices: none.\n", mark: false }], run: [], brief: "" } });
 
   expect((await hold(home, job, t + ": work")).at(-1)?.ev).toEqual({ k: "end", ok: true, text: "ok" });
   const input = ((await fake.body(t + ": work")) as { input: Array<{ role?: string; content?: Array<{ text?: string }> }> }).input;
@@ -129,7 +129,7 @@ test.concurrent("codex: a later holder resumes the thread, its history and Montr
   const began = first.find((e) => e.k === "began");
   await fake.next(t + ": two", { what: "tool", calls: [["wipe", {}]] });
 
-  const told = (await hold(home, { ...job, context: { resume: String(began?.k === "began" && began.sdk), first: [], brief: "" } }, t + ": two", (d) => owner(d), dir, {}, { tools: KIT })).map((x) => x.ev).slice(first.length);
+  const told = (await hold(home, { ...job, context: { resume: String(began?.k === "began" && began.sdk), first: [], run: [], brief: "" } }, t + ": two", (d) => owner(d), dir, {}, { tools: KIT })).map((x) => x.ev).slice(first.length);
   expect(told.filter((e) => e.k === "began")).toEqual([]);
   expect(told as unknown[]).toContainEqual(expect.objectContaining({ k: "result", text: "done", error: false }));
   expect(JSON.stringify(await fake.body(t + ": two"))).toContain(t + " first answer");
@@ -181,7 +181,7 @@ test.concurrent("codex: its brief is told again after Codex compacts its thread"
   // (Codex's own setting, in its home: it compacts past a thousand tokens)
   fs.mkdirSync(path.join(home, "codex"), { recursive: true });
   fs.writeFileSync(path.join(home, "codex", "config.toml"), "model_auto_compact_token_limit = 1000\n");
-  const job = codex(home, { context: { resume: "", first: [], brief: "The brief " + t + "." } });
+  const job = codex(home, { context: { resume: "", first: [], run: [], brief: "The brief " + t + "." } });
   await fake.next(t + ": work", { what: "tool", calls: [["exec_command", { cmd: "echo " + t + "-ran" }]] });
 
   const told = (await hold(home, job, t + ": work")).map((x) => x.ev);

@@ -1,6 +1,7 @@
 import type { Block } from "./AskAI.ts";
 import * as Pins from "./Pins.ts";
 import * as Prompts from "./Prompts.ts";
+import { Todo } from "./Todo.ts";
 import { Tools } from "./Tools.ts";
 
 type Chat = { tools: Tools; id: string; dir: string };
@@ -24,14 +25,14 @@ type For =
 // what a worker is told beside its view, in one place for every kind
 export namespace Brief {
   // after the view, before the call's own last block, in an order the
-  // prompt cache keys on: pins, devices, skills, at work, leader
+  // prompt cache keys on: pins, devices, skills, at work, todo, leader
   export function blocks(f: For): Block[] {
     const leader = f.leader === null ? [] : [{ text: f.leader, mark: false }];
     if (f.kind === "goal") {
       return leader;
     }
     const { tools, id, dir } = f.chat;
-    return [Pins.block(id, true), Tools.devices(tools, id, dir, null), Tools.skills(tools, NONE), Tools.at_work(tools, id), ...leader];
+    return [Pins.block(id, true), Tools.devices(tools, id, dir, null), Tools.skills(tools, NONE), Tools.at_work(tools, id), Todo.block(id), ...leader];
   }
 
   // a subagent's system prompt, the same for its agent's subagents of the

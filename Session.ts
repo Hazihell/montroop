@@ -66,11 +66,13 @@ export type Kept = Wake & { session: string };
 
 // what the server does once a change to the record is in: deliver a wake;
 // stop the calls of Montroop's tools the session still runs, its work
-// over; launch the run started on the messages not taken in
+// over; launch the run started on the messages not taken in; tell it
+// again what its context must keep, its provider having compacted it
 export type Effect =
   | { do: "wake"; wake: Kept }
   | { do: "over" }
-  | { do: "next" };
+  | { do: "next" }
+  | { do: "compacted" };
 
 // a wake about a step (about: what makes its id, the same each time the
 // step is taken)
@@ -228,6 +230,8 @@ export namespace Session {
       db.query("update work_sessions set last = ? where id = ?").run(ev.text.trim().slice(-LAST), s.id);
     } else if (ev.k === "heard") {
       db.query("update work_says set heard = 1 where id = ?").run(ev.id);
+    } else if (ev.k === "compacted" && live) {
+      return [{ do: "compacted" }];
     } else if (ev.k === "end") {
       // a subagent's result is its last reply
       if (ev.ok && live) {

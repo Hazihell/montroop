@@ -30,6 +30,7 @@ import { Run, type Heard } from "./Run.ts";
 import * as Service from "./Service.ts";
 import * as Timer from "./Timer.ts";
 import * as Pins from "./Pins.ts";
+import { Todo, type Item } from "./Todo.ts";
 import { Brief } from "./Brief.ts";
 import { Held, type Port } from "./Held.ts";
 import { Session } from "./Session.ts";
@@ -186,7 +187,7 @@ export namespace Chat {
       id, who: id, mem, tools, pick, socks: new Set(), acts: new Map(), main, model: "", check: null, asked: false,
       eye: { parts: [], from: 0 }, after: Promise.resolve(), batch: null, writes: Promise.resolve(), held: null, sums: null, resume: null, limits: null, bell: undefined, fresh: true, told: false, gist: -1, stopped: false, leader: null, keyed: null, gone: [],
     };
-    const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text), timed: () => Chat.timed(chat), ran: (tag, ran, text) => timer_ran(chat, tag, ran, text), message: (to, text, by) => Chat.message(chat, to, text, by), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
+    const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text), timed: () => Chat.timed(chat), todo: () => Chat.change(chat), ran: (tag, ran, text) => timer_ran(chat, tag, ran, text), message: (to, text, by) => Chat.message(chat, to, text, by), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
     tools.seats.set(id, seat);
     Main.chats.set(id, chat);
     Main.keep_picks();
@@ -1419,7 +1420,7 @@ export namespace Chat {
     const queue: Queued[] = run.queue.map(({ q }) => ({ kind: q.kind, text: shown(q.text) }));
     const sent = run.sent.flatMap(({ m }) => Array.from({ length: m.end - m.id }, (_, k) => m.id + k));
     const bg = Tools.bg(chat.tools, (agent) => agent === chat.who);
-    return { $: "state", agent: chat.id, busy: run.busy, wait: Chat.waits(chat), pick: chat.pick, ...config.OFFER, importing, limit: run.limit, queue, sent, sums: Chat.sums(chat), again: chat.mem.again, timers, mcp, skills: Tools.slashes(chat.tools), talk, bg, build: Web.BUILD, thinking: config.THINKING };
+    return { $: "state", agent: chat.id, busy: run.busy, wait: Chat.waits(chat), pick: chat.pick, ...config.OFFER, importing, limit: run.limit, queue, sent, sums: Chat.sums(chat), again: chat.mem.again, timers, todo: Todo.items(chat.id), mcp, skills: Tools.slashes(chat.tools), talk, bg, build: Web.BUILD, thinking: config.THINKING };
   }
 
   export function sums(chat: Chat): Sums | null {
@@ -2026,7 +2027,7 @@ export namespace Main {
   export async function agent(req: Request, id: string, what: string): Promise<Response> {
     const chat = Main.chats.get(id);
     const agent = Team.get(id);
-    const out = (body: Answer & object) => Response.json(body, { status: body.error === undefined ? 200 : 400 });
+    const out = (body: Answer & { todo?: Item[] }) => Response.json(body, { status: body.error === undefined ? 200 : 400 });
     if (chat === undefined || agent === null) {
       return out({ error: "No agent " + id + "." });
     }
@@ -2049,6 +2050,14 @@ export namespace Main {
     const x: unknown = await req.json().catch(() => null);
     if (what === "prompts") {
       return out(Main.revert(chat, agent, get(x, "id")));
+    }
+    if (what === "todo") {
+      const items = Todo.change(id, rec(x) ? x : {});
+      if (typeof items === "string") {
+        return out({ error: items });
+      }
+      Chat.change(chat);
+      return out({ todo: items });
     }
     const sent = rec(x) ? Object.fromEntries(Object.entries(x).filter(([k]) => APP_FIELDS.includes(k))) : x;
     const edited = edit_mon(chat, sent, null);
@@ -2197,6 +2206,7 @@ export namespace Main {
     Token.drop(chat.id);
     Setup.drop(chat.id);
     Pins.drop(chat.id);
+    Todo.drop(chat.id);
     chat.socks.forEach((sock) => Chat.join(Main.first(), sock, chat.id));
     Main.team_soon();
     for (const [device] of Tools.opened(Main.tools)) {
@@ -2247,7 +2257,7 @@ export namespace Main {
     if (p === "/api/tokens" || p.startsWith("/api/tokens/")) {
       return await Token.http(req, p);
     }
-    const one = /^\/api\/agents\/([a-z0-9]{1,16})(?:\/(archive|restore|left|prompts))?$/.exec(p);
+    const one = /^\/api\/agents\/([a-z0-9]{1,16})(?:\/(archive|restore|left|prompts|todo))?$/.exec(p);
     if (one !== null) {
       return await Main.agent(req, one[1], one[2] ?? "");
     }

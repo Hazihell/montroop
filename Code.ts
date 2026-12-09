@@ -35,8 +35,9 @@ const ENV = {
 // it doesn't act past the holder's control or its own run: no workflows,
 // teammates or messages to other sessions, no schedules, wakeups, remote
 // triggers or monitors that fire after its turn, no switching worktrees;
-// and it asks no one: what it can't settle goes in its result
-const DISALLOWED = ["Workflow", "ListAgents", "SendMessage", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "Monitor", "PushNotification", "EnterWorktree", "ExitWorktree", "AskUserQuestion"];
+// it asks no one: what it can't settle goes in its result; and it keeps
+// Montroop's todo list, which the user sees, not a list of its own
+const DISALLOWED = ["Workflow", "ListAgents", "SendMessage", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "Monitor", "PushNotification", "EnterWorktree", "ExitWorktree", "AskUserQuestion", "TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
 
 // what a job that may not write is denied
 const EDITS = ["Edit", "Write", "NotebookEdit"];
@@ -87,7 +88,7 @@ export namespace Code {
     const dir = signed_in(job);
     const c = job.context;
     const brief = c.brief;
-    const first = c.resume === "" ? c.first.filter((b) => b.text !== "") : [];
+    const first = [...(c.resume === "" ? c.first : []), ...c.run].filter((b) => b.text !== "");
     const marked = first.findLastIndex((b) => b.mark);
     const env = Object.fromEntries(Object.entries(ClaudeSub.bare_env()).filter(([k]) => k !== "DISABLE_AUTO_COMPACT"));
     // the API refuses an hour's mark after Claude Code's own 5 minutes'

@@ -175,7 +175,7 @@ export namespace Codex {
         return { ok: true, text: "" };
       }
       // the messages for the next turn
-      let texts = [...(c.resume === "" ? c.first.map((b) => b.text) : []), text].filter((t) => t !== "");
+      let texts = [...(c.resume === "" ? c.first : []), ...c.run].map((b) => b.text).concat(text).filter((t) => t !== "");
       // the messages that come in go to the turn at work, till the inbox
       // closes, those it holds then taken first
       const reading = (async () => {

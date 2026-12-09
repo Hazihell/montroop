@@ -20,7 +20,8 @@ type Account = { provider: string; id: string } & ({ kind: "plan"; dir: string }
 // model's default); its system prompt, the part every worker of its kind
 // shares (it ends a cache entry) and its own; its context, which the
 // provider keeps: the session it resumes, "" for a new one, the blocks a
-// new one's first message starts with, before the holder's first message,
+// new one's first message starts with, then the blocks this run's first
+// message starts with, new or resumed, before the holder's first message,
 // and the brief it's told again after each compaction, "" for none;
 // the folder the provider's own tools work in (null: none); write: false
 // denies its edit tools; Montroop's tools, each run through io.call; the
@@ -33,7 +34,7 @@ export type Job = {
   speed   : string;
   system  : string;
   own     : string;
-  context : { resume: string; first: Block[]; brief: string };
+  context : { resume: string; first: Block[]; run: Block[]; brief: string };
   cwd     : string | null;
   write   : boolean;
   tools   : Spec[];
