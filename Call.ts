@@ -26,6 +26,7 @@ const READS = new Map<string, (x: Input) => Shown>([
   ["date",     (x) => ({ head: msg_show(x.id, 1), blocks: [] })],
   ["schedule", (x) => ({ head: (x.cron === undefined ? text_of(x.at) : "cron " + text_of(x.cron, "null")) + " " + text_of(x.zone), blocks: text_block(x.message) })],
   ["subagent", subagent_shown],
+  ["todo",     todo_shown],
 ]);
 
 // a call streaming in names its tool before its input comes
@@ -89,6 +90,19 @@ function subagent_shown(x: Input): Shown {
   const more = input_shown(rest);
   const briefs = given.map(({ task, name: _, ...options }): Md.Code => ({ $: "Code", k: Object.entries(options).map(([k, v]) => k + " " + (typeof v === "string" ? v : JSON.stringify(v))).join(", "), x: text_of(task) }));
   return { head: [text_of(action), whom, more.head].filter((s) => s !== "").join(" "), blocks: [...briefs, ...text_block(text), ...more.blocks] };
+}
+
+// the action and the items it changes: those added by their text, each
+// updated by its id and new fields, the one moved and where to, those removed
+function todo_shown(x: Input): Shown {
+  const items = Array.isArray(x.items) ? x.items.filter(rec) : [];
+  const fields = (i: Input) => [text_of(i.id), i.state === undefined ? undefined : text_of(i.state), i.text === undefined ? undefined : JSON.stringify(i.text), i.topic === undefined ? undefined : "topic " + JSON.stringify(i.topic)].filter((f) => f !== undefined).join(" ");
+  const what = x.action === "add" ? items.map((i) => text_of(i.text)).join(" · ")
+    : x.action === "update" ? items.map(fields).join(", ")
+    : x.action === "move" ? text_of(x.id) + " to " + text_of(x.to)
+    : Array.isArray(x.ids) ? x.ids.map((id) => text_of(id)).join(", ")
+    : "";
+  return { head: [text_of(x.action), what].filter((s) => s !== "").join(" "), blocks: [] };
 }
 
 function text_block(x: unknown): Md.Code[] {

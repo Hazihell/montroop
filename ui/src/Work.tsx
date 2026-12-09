@@ -1,4 +1,4 @@
-import { AlarmIcon, ArrowUpIcon, CaretRightIcon, XCircleIcon } from "@phosphor-icons/react";
+import { AlarmIcon, ArrowUpIcon, CaretRightIcon, ListChecksIcon, XCircleIcon } from "@phosphor-icons/react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import * as Call from "../../Call.ts";
@@ -6,11 +6,13 @@ import { get, text_of } from "../../Json.ts";
 import * as Md from "../../Md.ts";
 import { timer_line, type Timer } from "../../Timer.ts";
 import * as View from "../../View.ts";
+import type { Item } from "../../Todo.ts";
 import type { Told } from "../../Wire.ts";
 import { Back } from "./Back.tsx";
 import { note, show } from "./Montroop.ts";
 import { Blocks } from "./Markdown.tsx";
 import { CallBody, ToolIcon } from "./Rows.tsx";
+import { todo_left, TodoList, useTodo } from "./Todo.tsx";
 import { viewer_open } from "./Viewer.tsx";
 import { useNow, useWorks, work_act, work_live, work_span, work_stop, work_stoppable, work_workers, STATES, WorkFace, WorkHow, WorkState } from "./Works.tsx";
 
@@ -231,6 +233,28 @@ function Kin({ agent, row, works, timers, now }: { agent: string; row: View.Sess
   );
 }
 
+// its todo list, folded to the item it works on, or the next, and how
+// many are done
+function Plan({ id, todo }: { id: string; todo: Item[] }): ReactNode {
+  const [items, send] = useTodo(todo, "/api/sessions/" + id + "/todo");
+  const [open, setOpen] = useState(false);
+  if (items.length === 0) {
+    return null;
+  }
+  const at = items.find((i) => i.state === "doing") ?? items.find((i) => i.state === "open");
+  return (
+    <details className="work-todo" open={open} onToggle={(ev) => setOpen(ev.currentTarget.open)}>
+      <summary>
+        <ListChecksIcon size={18} />
+        <span>{at === undefined ? "All done" : at.text}</span>
+        <b>{items.length - todo_left(items)}/{items.length}</b>
+        <CaretRightIcon size={13} weight="bold" />
+      </summary>
+      {open ? <TodoList items={items} send={send} empty="" /> : null}
+    </details>
+  );
+}
+
 // the log and what goes with it: the messages sent, in the order things
 // came; its media under the entry that names it, the rest at the end
 function Log({ d, log, id, live, earlier }: { d: View.SessionPage; log: Told[]; id: string; live: boolean; earlier: () => void }): ReactNode {
@@ -373,6 +397,7 @@ export function WorkPage({ agent, id }: { agent: string; id: string }): ReactNod
         {d === null ? null : <bdi className="branch">{d.branch}</bdi>}
       </div>
       {row === undefined ? null : <Kin agent={agent} row={row} works={works} timers={d?.timers ?? []} now={now} />}
+      {d === null ? null : <Plan id={id} todo={d.todo} />}
       <div ref={scroll} className="scroll work-log" onScroll={scrolled}>
         <div>
           {d === null ? <p className="wait" role="status" aria-label="Loading"><i /><i /><i /></p> : <Log d={d} log={log} id={id} live={live} earlier={earlier} />}
