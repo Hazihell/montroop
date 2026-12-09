@@ -26,7 +26,14 @@ const TOOLS = [...WEB, "ToolSearch"];
 
 const MORE = ["Task", "DesignSync"];
 
-// what turns off what Claude Code does beyond calling the model; its
+// what every Claude Code of Montroop's runs with, a mon's or a submon's:
+// no updates, telemetry or error reports
+export const CODE_ENV = {
+  CLAUDE_AGENT_SDK_CLIENT_APP              : "montroop",
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC : "1",
+};
+
+// what else turns off what Claude Code does beyond calling the model; its
 // prompt cache pinned to an hour (CLAUDE_CODE_PROMPT_CACHE_TTL comes
 // before its own choice, which is an hour on a plan but 5 minutes under
 // extra usage), as is our mark (inbox): the API refuses a 1h
@@ -34,7 +41,6 @@ const MORE = ["Task", "DesignSync"];
 const ENV = {
   CLAUDE_CODE_PROMPT_CACHE_TTL             : "1h",
   CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL    : "1h", // its side requests too
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC : "1", // updates, telemetry, error reports
   CLAUDE_CODE_DISABLE_AUTO_MEMORY          : "1",
   CLAUDE_CODE_DISABLE_ATTACHMENTS          : "1", // "@path" in a message stays text
   CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS     : "1",
@@ -43,7 +49,7 @@ const ENV = {
   CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK     : "1",
   CLAUDE_CODE_MAX_OUTPUT_TOKENS            : "128000",
   MCP_TIMEOUT                              : "60000", // connecting to Montroop's tools, whose list takes up to 5 s
-  CLAUDE_AGENT_SDK_CLIENT_APP              : "montroop",
+  ...CODE_ENV,
 };
 
 // Claude Code's model slots, its side jobs' too: all the picked model
