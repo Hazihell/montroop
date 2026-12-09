@@ -187,7 +187,7 @@ export namespace Chat {
       id, who: id, mem, tools, pick, socks: new Set(), acts: new Map(), main, model: "", check: null, asked: false,
       eye: { parts: [], from: 0 }, after: Promise.resolve(), batch: null, writes: Promise.resolve(), held: null, sums: null, resume: null, limits: null, bell: undefined, fresh: true, told: false, gist: -1, stopped: false, leader: null, keyed: null, gone: [],
     };
-    const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text), timed: () => Chat.timed(chat), todo: () => Chat.change(chat), ran: (tag, ran, text) => timer_ran(chat, tag, ran, text), message: (to, text, by) => Chat.message(chat, to, text, by), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
+    const seat: Seat = { mem, note: (text) => Chat.note(chat, text), report: (text) => Chat.report(chat, text), timed: () => Chat.timed(chat), ran: (tag, ran, text) => timer_ran(chat, tag, ran, text), message: (to, text, by) => Chat.message(chat, to, text, by), agents: { on: () => Main.manages(chat), run: (args) => Main.agents_tool(chat, args) }, settings: (args) => own_settings(chat, args) };
     tools.seats.set(id, seat);
     Main.chats.set(id, chat);
     Main.keep_picks();
@@ -2053,11 +2053,7 @@ export namespace Main {
     }
     if (what === "todo") {
       const items = Todo.change(id, rec(x) ? x : {});
-      if (typeof items === "string") {
-        return out({ error: items });
-      }
-      Chat.change(chat);
-      return out({ todo: items });
+      return out(typeof items === "string" ? { error: items } : { todo: items });
     }
     const sent = rec(x) ? Object.fromEntries(Object.entries(x).filter(([k]) => APP_FIELDS.includes(k))) : x;
     const edited = edit_mon(chat, sent, null);
@@ -2363,6 +2359,12 @@ export namespace Main {
       off    : () => config.MCP_OFF,
     });
     Held.boot(Main.tools);
+    Todo.watch((id) => {
+      const chat = Main.chats.get(id);
+      if (chat !== undefined) {
+        Chat.change(chat);
+      }
+    });
     Team.all().forEach((agent) => Chat.open(agent.id, Main.tools, agent.id === hello));
     Sessions.boot(Main.tools, async (w) => {
       const chat = Main.chats.get(w.agent);

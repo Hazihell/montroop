@@ -126,7 +126,7 @@ export function Todo({ agent }: { agent: string }): ReactNode {
         <Back to={"/a/" + agent} label="Back to the chat" />
         <h1 className="truncate pl-1.5">Todo</h1>
       </header>
-      {name === "" ? null : <p className="lede -mt-1 pb-1">{name} keeps its plan here, and what you leave for later. Tap a ring to tick an item, its text to edit it.</p>}
+      {name === "" ? null : <p className="lede -mt-1 pb-1">{name} keeps its plan here, and what you leave for later. The ring ticks an item; its text opens it to edit.</p>}
       <div className="scroll pb-4"><Todos agent={agent} /></div>
     </section>
   );

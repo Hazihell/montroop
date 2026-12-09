@@ -49,9 +49,10 @@ test.concurrent("a mon's open todo items stay in its turns once the turn that ad
   expect(now).not.toContain(inside_json("|done|Tell the user"));
 });
 
-test.concurrent("a submon's todo list is its own: its open items open each later run of its, and come back once its provider compacted its context", async () => {
+test.concurrent("a submon's todo list is its own: its open items open each later run of its, and come back, with the owner's changes, once its provider compacted its context", async () => {
   const k = await Troop.up();
   const t = tag();
+  const at = async (id: string) => ((await k.api("GET", "/api/sessions")).json as unknown as Array<{ id: string; at: number }>).find((r) => r.id === id)?.at ?? 0;
   await fake.next(t + ": map", { what: "tool", calls: [["todo", { action: "add", items: [{ text: "Map the " + t + " coast" }] }]] });
   await fake.next(t + ": count", { what: "tool", calls: [["todo", { action: "add", items: [{ text: "Count the " + t + " gulls" }] }]] });
   const [map, count] = await k.subagents({ task: t + ": map", name: "map" }, { task: t + ": count", name: "count" });
@@ -60,20 +61,21 @@ test.concurrent("a submon's todo list is its own: its open items open each later
   expect((await map.page()).todo).toEqual([{ id: 1, text: "Map the " + t + " coast", state: "open", topic: null }]);
   expect((await count.page()).todo).toEqual([{ id: 1, text: "Count the " + t + " gulls", state: "open", topic: null }]);
 
+  const before = await at(count.id);
   const ticked = await k.api("POST", "/api/sessions/" + count.id + "/todo", { action: "update", items: [{ id: 1, state: "done" }] });
   expect(ticked.json.todo).toEqual([{ id: 1, text: "Count the " + t + " gulls", state: "done", topic: null }]);
+  expect(await at(count.id)).toBeGreaterThan(before);
 
   await fake.next(t + ": go on", { what: "tool", calls: [["Bash", { command: gate(t), run_in_background: true }]] });
   await until("its holder ended", () => map.holder() === null);
   expect((await map.say(t + ": go on", t + "-1")).status).toBe(200);
   expect(await sent(t + ": go on")).toContain(inside_json(HEAD + "\n1|open|Map the " + t + " coast\n\n"));
   await until("its command running", () => waiting(t));
+  await k.api("POST", "/api/sessions/" + map.id + "/todo", { action: "add", items: [{ text: "Chart the " + t + " reefs" }] });
   expect((await map.say("/compact", t + "-2")).status).toBe(200);
-  await until("the list told again after the compaction", async () => {
-    const told = (await fake.last("Map the " + t + " coast")).findLast((m) => m.role === "user")?.text ?? "";
-    return told.includes(HEAD + "\n1|open|Map the " + t + " coast") && !told.includes(t + ": go on");
-  });
+  await until("its context compacted", () => map.logged().some((x) => x.ev.k === "compacted"));
+  expect((await map.say(t + ": then", t + "-3")).status).toBe(200);
+  expect(await sent(t + ": then")).toContain(inside_json(HEAD + "\n1|open|Map the " + t + " coast\n2|open|Chart the " + t + " reefs"));
   map.open(t);
   await map.status("done");
-  expect(map.logged().map((x) => x.ev.k)).toContain("compacted");
 });

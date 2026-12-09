@@ -74,7 +74,8 @@ const CLIP = 2000;
 
 // say: a message for the run (from and imgs: a main turn's, who sent it
 // and its pictures); result: what a call did, kept by the server till the
-// holder took it; poke: the owner says the usage limits were reset, so a
+// holder took it; context: what the server adds to a run's context now,
+// told again after its provider compacts it (Driver's Io); poke: the owner says the usage limits were reset, so a
 // wait for one asks again; stop: a main turn is stopped; wake: a main
 // turn's wait for a busy service asks again now
 export type ToHold =
@@ -82,6 +83,7 @@ export type ToHold =
   | { $: "ack"; seq: number }
   | { $: "say"; id: string; text: string; from?: string; imgs?: Img[] }
   | { $: "result"; id: string; out: Out }
+  | { $: "context"; text: string }
   | { $: "poke" }
   | { $: "stop" }
   | { $: "wake" };

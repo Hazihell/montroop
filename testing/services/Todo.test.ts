@@ -14,31 +14,41 @@ test("an update changes only the fields given, a topic of \"\" clears it, and an
   expect(Todo.tool("m2", { action: "update", items: [{ id: 1, state: "done" }, { id: "2", topic: "", text: "Test it well" }] }).text).toBe("Your todo list, as id|state|text:\n1|done|Write the parser\n2|open|Test it well\n3|doing|Ship it");
 });
 
-test("move puts an item at a position, 1 the top; remove takes items out, and a later item gets an id past the highest left", () => {
+test("move puts an item at a position, 1 the top; remove takes items out, and no later item gets the id of one removed", () => {
   plan("m3");
   expect(Todo.tool("m3", { action: "move", id: 3, to: 1 }).text).toBe("Your todo list, as id|state|text:\n3|doing|Ship it\n1|open|Write the parser\n2|open|[parser] Test it");
-  expect(Todo.tool("m3", { action: "remove", ids: [1, 2] }).text).toBe("Your todo list, as id|state|text:\n3|doing|Ship it");
+  expect(Todo.tool("m3", { action: "remove", ids: [1, 3] }).text).toBe("Your todo list, as id|state|text:\n2|open|[parser] Test it");
   expect(Todo.tool("m3", { action: "add", items: [{ text: "Next" }] }).text).toEndWith("\n4|open|Next");
-  expect(Todo.tool("m3", { action: "remove", ids: [3, 4] }).text).toBe("Your todo list is empty.");
+  expect(Todo.tool("m3", { action: "remove", ids: [2, 4] }).text).toBe("Your todo list is empty.");
+  expect(Todo.tool("m3", { action: "add", items: [{ text: "Later" }] }).text).toBe("Your todo list, as id|state|text:\n5|open|Later");
+});
+
+test("show answers the list as it is, changing nothing", () => {
+  plan("m8");
+  Todo.tool("m8", { action: "update", items: [{ id: 2, state: "done" }] });
+  expect(Todo.tool("m8", { action: "show" })).toEqual({ text: "Your todo list, as id|state|text:\n1|open|Write the parser\n2|done|[parser] Test it\n3|doing|Ship it", fail: false });
+  expect(Todo.tool("m9", { action: "show" })).toEqual({ text: "Your todo list is empty.", fail: false });
 });
 
 test("a change refused says why and changes nothing", () => {
   plan("m4");
   const before = Todo.items("m4");
   expect(Todo.tool("m4", { action: "add", items: [{ text: "Fine" }, { text: "  " }] })).toEqual({ text: "An item needs its text.", fail: true });
-  expect(Todo.tool("m4", { action: "add", items: [{ text: "x".repeat(501) }] })).toEqual({ text: "An item is one line of at most 500 bytes: shorten it, or split it.", fail: true });
+  expect(Todo.tool("m4", { action: "add", items: [{ text: "x".repeat(501) }] })).toEqual({ text: "An item is one line of at most 500 characters: shorten it, or split it.", fail: true });
+  expect(Todo.tool("m4", { action: "update", items: Array.from({ length: 101 }, () => ({ id: 1, state: "done" })) })).toEqual({ text: "At most 100 items a call.", fail: true });
   expect(Todo.tool("m4", { action: "add", items: [{ text: "Fine", topic: "t".repeat(41) }] })).toEqual({ text: "A topic has at most 40 characters.", fail: true });
   expect(Todo.tool("m4", { action: "update", items: [{ id: 1, state: "finished" }] })).toEqual({ text: "state is open, doing or done.", fail: true });
   expect(Todo.tool("m4", { action: "update", items: [{ id: 1, state: "done" }, { id: 9, state: "done" }] })).toEqual({ text: "No item 9.", fail: true });
   expect(Todo.tool("m4", { action: "move", id: 1, to: 4 })).toEqual({ text: "to is a position from 1 to 3.", fail: true });
   expect(Todo.tool("m4", { action: "remove", ids: [9] })).toEqual({ text: "No item 9.", fail: true });
   expect(Todo.tool("m4", { action: "add" })).toEqual({ text: "add takes items, each with its text.", fail: true });
-  expect(Todo.tool("m4", { action: "tick" })).toEqual({ text: "action is add, update, move or remove.", fail: true });
+  expect(Todo.tool("m4", { action: "tick" })).toEqual({ text: "action is show, add, update, move or remove.", fail: true });
   expect(Todo.items("m4")).toEqual(before);
 });
 
-test("a list keeps at most 100 items", () => {
-  Todo.tool("m5", { action: "add", items: Array.from({ length: 99 }, (_, k) => ({ text: "Item " + k })) });
+test("a list keeps at most 100 items, each up to 500 characters, whatever their bytes", () => {
+  expect(Todo.tool("m5", { action: "add", items: [{ text: "語".repeat(500) }] }).fail).toBe(false);
+  Todo.tool("m5", { action: "add", items: Array.from({ length: 98 }, (_, k) => ({ text: "Item " + k })) });
   expect(Todo.tool("m5", { action: "add", items: [{ text: "One" }, { text: "Two" }] })).toEqual({ text: "The list keeps at most 100 items: remove done ones first.", fail: true });
   expect(Todo.tool("m5", { action: "add", items: [{ text: "One" }] }).fail).toBe(false);
 });

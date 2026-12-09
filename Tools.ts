@@ -65,7 +65,6 @@ export type Seat = {
   note   : (text: string) => void;
   report : (text: string) => void;
   timed  : () => void;
-  todo   : () => void;
   ran    : (tag: string, ran: Ran, text: string) => void;
   message: (to: string, text: string, script: string) => Promise<Out>;
   // the agents tool, for an agent whose Manage agents setting is on
@@ -123,8 +122,8 @@ const OWN: Spec[] = [
   spec("search", "Search every message in this chat for a literal, case-insensitive word or phrase (1–500 characters), however old. Returns oldest first: message id, UTC date, kind and a short matching excerpt; zoom(id, 1) opens the full message. since/until are inclusive YYYY-MM-DD dates. limit defaults to 20, at most 100. after continues after a message id. No regular expressions.", { query: STR, since: STR, until: STR, limit: INT, after: INT }, ["query"]),
   spec("date", "The date and time of message id.", { id: INT }, ["id"]),
 ];
-const TODO = spec("todo", "Your todo list, kept across turns, summaries and server restarts, and shown to the user, who may tick, add and edit items too. Keep it for work of several steps or topics, and for what the user leaves for later: add items as they come up, set the one you work on doing and each done once it is, so it always shows where things stand. Its open and doing items are put in your context as you work, outside any summary; done ones only the user sees. add: items, each with its text and, to group it by, a topic. update: items by id, only the fields given change (topic \"\": none). move: the item id to position to (1: the top). remove: items by ids. Each answers with the whole list.", {
-  action : { type: "string", enum: ["add", "update", "move", "remove"] },
+const TODO = spec("todo", "Your todo list, kept across turns, summaries and server restarts, and shown to the user, who may tick, add and edit items too. Keep it for work of several steps or topics, and for what the user leaves for later: add items as they come up, set the one you work on doing and each done once it is, so it always shows where things stand. Its open and doing items are put in your context as you work, outside any summary; done ones only the user sees. show: the list as it is now, the user's changes too. add: items, each with its text and, to group it by, a topic. update: items by id, only the fields given change (topic \"\": none). move: the item id to position to (1: the top). remove: items by ids. Each answers with the whole list.", {
+  action : { type: "string", enum: ["show", "add", "update", "move", "remove"] },
   items  : { type: "array", items: { type: "object", properties: { id: INT, text: STR, state: { type: "string", enum: [...STATES] }, topic: STR } } },
   id     : INT,
   to     : INT,
@@ -539,11 +538,7 @@ export namespace Tools {
         return Pins.tool(args, who);
       }
       case "todo": {
-        const out = Todo.tool(by.as === "subagent" ? by.id : who, args);
-        if (!out.fail && by.as !== "subagent") {
-          seat.todo();
-        }
-        return out;
+        return Todo.tool(by.as === "subagent" ? by.id : who, args);
       }
       case "agents": {
         return seat.agents.on() ? seat.agents.run(args) : { text: "Your Manage agents setting is off.", fail: true };

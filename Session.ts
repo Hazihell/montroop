@@ -66,13 +66,11 @@ export type Kept = Wake & { session: string };
 
 // what the server does once a change to the record is in: deliver a wake;
 // stop the calls of Montroop's tools the session still runs, its work
-// over; launch the run started on the messages not taken in; tell it
-// again what its context must keep, its provider having compacted it
+// over; launch the run started on the messages not taken in
 export type Effect =
   | { do: "wake"; wake: Kept }
   | { do: "over" }
-  | { do: "next" }
-  | { do: "compacted" };
+  | { do: "next" };
 
 // a wake about a step (about: what makes its id, the same each time the
 // step is taken)
@@ -186,11 +184,10 @@ export namespace Session {
     return opened().query("select * from work_sessions where (? is null or agent = ?) and archived = 0 order by made desc").all(agent, agent) as Session[];
   }
 
+  // no fields: only later, so the app sees a change to what it shows of it
   export function set(id: string, fields: Partial<Pick<Session, "launches" | "unit" | "sock" | "archived" | "seen">>): void {
     const keys = Object.keys(fields) as Array<keyof typeof fields>;
-    if (keys.length > 0) {
-      opened().query("update work_sessions set " + keys.map((k) => k + " = ?").join(", ") + ", at = max(at + 1, ?) where id = ?").run(...keys.map((k) => fields[k] ?? null), Date.now(), id);
-    }
+    opened().query("update work_sessions set " + [...keys.map((k) => k + " = ?"), "at = max(at + 1, ?)"].join(", ") + " where id = ?").run(...keys.map((k) => fields[k] ?? null), Date.now(), id);
   }
 
   export function runs(id: string): Run[] {
@@ -230,8 +227,6 @@ export namespace Session {
       db.query("update work_sessions set last = ? where id = ?").run(ev.text.trim().slice(-LAST), s.id);
     } else if (ev.k === "heard") {
       db.query("update work_says set heard = 1 where id = ?").run(ev.id);
-    } else if (ev.k === "compacted" && live) {
-      return [{ do: "compacted" }];
     } else if (ev.k === "end") {
       // a subagent's result is its last reply
       if (ev.ok && live) {

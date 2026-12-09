@@ -236,16 +236,13 @@ function Kin({ agent, row, works, timers, now }: { agent: string; row: View.Sess
 function Plan({ id, todo }: { id: string; todo: Item[] }): ReactNode {
   const [items, send] = useTodo(todo, "/api/sessions/" + id + "/todo");
   const [open, setOpen] = useState(false);
-  if (items.length === 0) {
-    return null;
-  }
   const at = items.find((i) => i.state === "doing") ?? items.find((i) => i.state === "open");
   return (
     <details className="work-todo" open={open} onToggle={(ev) => setOpen(ev.currentTarget.open)}>
       <summary>
         <ListChecksIcon size={18} />
-        <span>{at === undefined ? "All done" : at.text}</span>
-        <b>{items.length - todo_left(items)}/{items.length}</b>
+        <span>{items.length === 0 ? "Todo" : at === undefined ? "All done" : at.text}</span>
+        {items.length === 0 ? null : <b>{items.length - todo_left(items)}/{items.length}</b>}
         <CaretRightIcon size={13} weight="bold" />
       </summary>
       {open ? <TodoList items={items} send={send} /> : null}

@@ -17,19 +17,24 @@ const TOPIC = 40;
 
 const HEAD = "Your todo list's open and doing items, as id|state|text, done ones left out (the todo tool changes it):";
 
+const WATCHERS: Array<(whose: string) => void> = [];
+
 let MADE = false;
 
 function opened() {
   const db = Owner.open();
   if (!MADE) {
-    db.run("create table if not exists todos (whose text primary key, items text not null)");
+    db.run("create table if not exists todos (whose text primary key, items text not null, next integer not null)");
     MADE = true;
   }
   return db;
 }
 
-function write(whose: string, items: Item[]): void {
-  opened().query("insert into todos (whose, items) values (?1, ?2) on conflict (whose) do update set items = ?2").run(whose, JSON.stringify(items));
+// next: the id the next item gets; an id is never given again, so one an
+// agent or a page still holds can't name an item added since
+function read(whose: string): { items: Item[]; next: number } {
+  const row = opened().query("select items, next from todos where whose = ?").get(whose) as { items: string; next: number } | null;
+  return row === null ? { items: [], next: 1 } : { items: JSON.parse(row.items) as Item[], next: row.next };
 }
 
 function line(item: Item): string {
@@ -47,8 +52,8 @@ function fields(x: Record<string, unknown>): Partial<Omit<Item, "id">> | string 
   if (text === "") {
     return "An item needs its text.";
   }
-  if (text !== undefined && Buffer.byteLength(text) > LONGEST) {
-    return "An item is one line of at most " + LONGEST + " bytes: shorten it, or split it.";
+  if (text !== undefined && text.length > LONGEST) {
+    return "An item is one line of at most " + LONGEST + " characters: shorten it, or split it.";
   }
   if (topic !== undefined && topic.length > TOPIC) {
     return "A topic has at most " + TOPIC + " characters.";
@@ -66,15 +71,26 @@ function ids(x: unknown): number[] {
 export namespace Todo {
 
   export function items(whose: string): Item[] {
-    const row = opened().query("select items from todos where whose = ?").get(whose) as { items: string } | null;
-    return row === null ? [] : (JSON.parse(row.items) as Item[]);
+    return read(whose).items;
+  }
+
+  // fn: told whose list each change is to, made by its agent or the owner
+  export function watch(fn: (whose: string) => void): void {
+    WATCHERS.push(fn);
   }
 
   export function change(whose: string, args: Record<string, unknown>): Item[] | string {
-    const all = items(whose);
+    const { items: all, next } = read(whose);
     const given = list(get(args, "items")).filter(rec);
-    const next = ((): Item[] | string => {
+    if (given.length > MOST) {
+      return "At most " + MOST + " items a call.";
+    }
+    let id = next;
+    const after = ((): Item[] | string => {
       switch (args.action) {
+        case "show": {
+          return all;
+        }
         case "add": {
           if (given.length === 0) {
             return "add takes items, each with its text.";
@@ -91,7 +107,7 @@ export namespace Todo {
             if (f.text === undefined) {
               return "An item needs its text.";
             }
-            made.push({ id: Math.max(0, ...all.map((i) => i.id), ...made.map((i) => i.id)) + 1, text: f.text, state: f.state ?? "open", topic: f.topic ?? null });
+            made.push({ id: id++, text: f.text, state: f.state ?? "open", topic: f.topic ?? null });
           }
           return [...all, ...made];
         }
@@ -105,11 +121,10 @@ export namespace Todo {
             if (typeof f === "string") {
               return f;
             }
-            const id = Number(x.id);
-            if (!out.some((i) => i.id === id)) {
+            if (!out.some((i) => i.id === Number(x.id))) {
               return "No item " + text_of(x.id, "without an id") + ".";
             }
-            out = out.map((i) => (i.id === id ? { ...i, ...f } : i));
+            out = out.map((i) => (i.id === Number(x.id) ? { ...i, ...f } : i));
           }
           return out;
         }
@@ -131,14 +146,15 @@ export namespace Todo {
           return left.length === all.length ? "No item " + (gone.join(", ") || "named: ids lists them") + "." : left;
         }
         default: {
-          return "action is add, update, move or remove.";
+          return "action is show, add, update, move or remove.";
         }
       }
     })();
-    if (typeof next !== "string") {
-      write(whose, next);
+    if (typeof after !== "string" && args.action !== "show") {
+      opened().query("insert into todos (whose, items, next) values (?1, ?2, ?3) on conflict (whose) do update set items = ?2, next = ?3").run(whose, JSON.stringify(after), id);
+      WATCHERS.forEach((fn) => fn(whose));
     }
-    return next;
+    return after;
   }
 
   export function tool(whose: string, args: Record<string, unknown>): Out {

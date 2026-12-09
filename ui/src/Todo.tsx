@@ -1,11 +1,11 @@
-import { CaretRightIcon, CheckIcon, PlusIcon } from "@phosphor-icons/react";
+import { CaretRightIcon, CheckIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { text_of } from "../../Json.ts";
 import type { Item } from "../../Todo.ts";
 import * as View from "../../View.ts";
 import { note } from "./Montroop.ts";
 
-type Send = (args: Record<string, unknown>) => Promise<void>;
+type Send = (args: Record<string, unknown>) => Promise<boolean>;
 
 export function useTodo(server: Item[], url: string): [Item[], Send] {
   const [ours, setOurs] = useState<{ base: Item[]; items: Item[] } | null>(null);
@@ -21,6 +21,7 @@ export function useTodo(server: Item[], url: string): [Item[], Send] {
       note(text_of(out.error, "Could not change the list."));
     }
     keep(out.ok === true ? (out.todo as Item[]) : null);
+    return out.ok === true;
   };
   return [all, send];
 }
@@ -44,10 +45,10 @@ function Edit({ item, send, done }: { item: Item; send: Send; done: () => void }
     if (text.trim() === "") {
       return;
     }
-    if (text.trim() !== item.text || topic.trim() !== (item.topic ?? "")) {
-      await send({ action: "update", items: [{ id: item.id, text, topic }] });
+    const same = text.trim() === item.text && topic.trim() === (item.topic ?? "");
+    if (same || (await send({ action: "update", items: [{ id: item.id, text, topic }] }))) {
+      done();
     }
-    done();
   };
   const key = (ev: KeyboardEvent) => ev.key === "Escape" && done();
   return (
@@ -55,7 +56,8 @@ function Edit({ item, send, done }: { item: Item; send: Send; done: () => void }
       <input className="field" value={text} maxLength={500} aria-label="The item" autoFocus onChange={(ev) => setText(ev.target.value)} />
       <div>
         <input className="field" value={topic} maxLength={40} placeholder="Topic" aria-label="Its topic" onChange={(ev) => setTopic(ev.target.value)} />
-        <button type="button" className="pillbtn" onClick={() => void send({ action: "remove", ids: [item.id] })}>Remove</button>
+        <button type="button" className="round small" aria-label="Remove" title="Remove" onClick={() => void send({ action: "remove", ids: [item.id] })}><TrashIcon size={18} /></button>
+        <button type="button" className="pillbtn" onClick={done}>Cancel</button>
         <button type="submit" className="pillbtn go" disabled={text.trim() === ""}>Save</button>
       </div>
     </form>
@@ -84,8 +86,7 @@ function Row({ item, send, topic }: { item: Item; send: Send; topic: boolean }):
 function Add({ send }: { send: Send }): ReactNode {
   const [text, setText] = useState("");
   const add = async () => {
-    if (text.trim() !== "") {
-      await send({ action: "add", items: [{ text }] });
+    if (text.trim() !== "" && (await send({ action: "add", items: [{ text }] }))) {
       setText("");
     }
   };

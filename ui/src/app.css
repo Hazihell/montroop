@@ -2432,6 +2432,9 @@
     gap: 0.5rem;
     padding: 0.25rem 1rem 0.5rem;
   }
+  .todo-edit .round {
+    background: var(--raise);
+  }
   .todo-edit .pillbtn {
     flex: none;
     min-height: 2.75rem;

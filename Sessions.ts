@@ -171,6 +171,13 @@ export namespace Sessions {
         }
       };
     }, welcome, gone, call, took: (_, c) => Session.took(c), mine: (id) => Session.get(id) !== null });
+    Todo.watch((id) => {
+      if (Session.get(id) !== null) {
+        Session.set(id, {});
+        Holders.send(id, { $: "context", text: Todo.block(id).text });
+        HOOKS.change();
+      }
+    });
     Session.unsent().forEach(deliver);
     ring();
     for (const s of Session.list(null)) {
@@ -313,9 +320,10 @@ export namespace Sessions {
     HOOKS.change();
   }
 
-  // a link's first message: the holder catches up with the messages it
-  // hasn't taken in
+  // a link's first message: the holder catches up with its todo list and
+  // the messages it hasn't taken in
   function welcome(id: string): void {
+    Holders.send(id, { $: "context", text: Todo.block(id).text });
     Session.unheard(id).filter((say) => say.mode !== "queue").forEach((say) => Holders.send(id, { $: "say", id: say.id, text: say.text }));
   }
 
@@ -375,11 +383,6 @@ export namespace Sessions {
         deliver(f.wake);
       } else if (f.do === "over") {
         [...CALLS.values()].filter((c) => c.session === id).forEach((c) => c.stop.abort());
-      } else if (f.do === "compacted") {
-        const text = Todo.block(id).text.trim();
-        if (text !== "") {
-          Holders.send(id, { $: "say", id: crypto.randomUUID(), text });
-        }
       } else {
         next_run(id);
       }

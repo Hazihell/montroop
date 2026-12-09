@@ -82,14 +82,14 @@ for (const [name, of] of Object.entries(DRIVERS)) {
 }
 
 for (const name of ["claude-code, native", "anthropic api"]) {
-  test.concurrent(name + ": a new conversation's first message starts with the job's first blocks, a marked one ending a cache entry", async () => {
+  test.concurrent(name + ": a new conversation's first message starts with the job's first blocks, a marked one ending a cache entry, then its run's", async () => {
     const t = tag();
     const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
-    const job = { ...DRIVERS[name](home), context: { resume: "", first: [{ text: "The view " + t + ".\n", mark: true }, { text: "Devices: none.\n", mark: false }], run: [], brief: "" } };
+    const job = { ...DRIVERS[name](home), context: { resume: "", first: [{ text: "The view " + t + ".\n", mark: true }, { text: "Devices: none.\n", mark: false }], run: [{ text: "The list " + t + ".\n", mark: false }], brief: "" } };
 
     expect(evs(await hold(home, job, t + ": work")).at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
     const first = ((await fake.body(t + ": work")) as { messages: Array<{ content: Array<{ text?: string; cache_control?: unknown }> }> }).messages[0].content.filter((b) => !(b.text ?? "").startsWith("<system-reminder>"));
-    expect(first.map((b) => b.text)).toEqual(["The view " + t + ".\n", "Devices: none.\n", t + ": work"]);
+    expect(first.map((b) => b.text)).toEqual(["The view " + t + ".\n", "Devices: none.\n", "The list " + t + ".\n", t + ": work"]);
     expect(first[0].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
   });
 }
@@ -129,17 +129,17 @@ for (const id of ["personal", "work"]) {
   });
 }
 
-test.concurrent("claude-code, native: a brief is told again after a compaction", async () => {
+test.concurrent("claude-code, native: a brief and the server's latest word on its context are told again after a compaction", async () => {
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
-  const job = { ...DRIVERS["claude-code, native"](home), context: { resume: "", first: [], run: [], brief: "The brief " + t + "." } };
+  const job = { ...DRIVERS["claude-code, native"](home), context: { resume: "", first: [], run: [{ text: "The list " + t + " at first.\n\n", mark: false }], brief: "The brief " + t + "." } };
   await fake.next(t + ": work", { what: "stall", ms: 2000 });
 
   const told = evs(await hold(home, job, t + ": work", async (dir) => {
-    await tell(dir, { $: "say", id: t + "-1", text: "/compact" }, { $: "say", id: t + "-2", text: t + ": after" });
+    await tell(dir, { $: "context", text: "The list " + t + " now.\n\n" }, { $: "say", id: t + "-1", text: "/compact" }, { $: "say", id: t + "-2", text: t + ": after" });
   }));
   expect(told).toContainEqual({ k: "compacted" });
-  expect(JSON.stringify(await fake.body(t + ": after"))).toContain("Your task, as you were first given it:\\n\\nThe brief " + t + ".");
+  expect(JSON.stringify(await fake.body(t + ": after"))).toContain("Your task, as you were first given it:\\n\\nThe brief " + t + ".\\n\\nThe list " + t + " now.");
 });
 
 // a server of the test's own for a holder: each call of Montroop's tools
@@ -228,10 +228,10 @@ test.concurrent("claude-code, native: Claude Code's own todo and task tools don'
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
   fs.writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" } }));
-  await fake.next(t + ": work", { what: "tool", calls: [["TaskCreate", { subject: "Count the " + t + " herons", description: "All of them." }]] });
+  await fake.next(t + ": work", { what: "tool", calls: [["TaskCreate", { subject: "Count the " + t + " herons", description: "All of them." }], ["TodoWrite", { todos: [{ content: "Count the " + t + " herons", status: "pending", activeForm: "Counting" }] }]] });
 
   const told = evs(await hold(home, DRIVERS["claude-code, native"](home), t + ": work"));
-  expect(told.find((e) => e.k === "result")).toMatchObject({ error: true });
+  expect(told.filter((e) => e.k === "result").map((e) => e.k === "result" && e.error)).toEqual([true, true]);
 });
 
 test.concurrent.each([
