@@ -66,14 +66,13 @@ export function RunList({ agent }: { agent: string }): ReactNode {
   );
 }
 
-// the agent's todo list, the chat held's
 export function Todos({ agent }: { agent: string }): ReactNode {
   const held = useHeld(agent);
   const [items, send] = useTodo(useMontroop((s) => s.todo), "/api/agents/" + agent + "/todo");
   if (!held) {
     return <p className="lede py-2">…</p>;
   }
-  return <TodoList items={items} send={send} empty="Nothing on it. Your mon keeps the steps of its work here, and what you leave for later." />;
+  return <TodoList items={items} send={send} />;
 }
 
 // how full the agent's context is

@@ -2332,8 +2332,6 @@
     white-space: nowrap;
   }
 
-  /* a todo list: each item a ring to tick and its text to edit, the done ones folded under the
-     rest, struck through */
   .todos h3 {
     padding: 0.75rem 1.375rem 0;
     color: var(--mid);
@@ -2461,7 +2459,6 @@
   .todo-done[open] > summary > svg, .work-todo[open] > summary > svg:last-child {
     transform: rotate(90deg);
   }
-  /* a submon's list, folded to what it works on now */
   .work-todo {
     width: calc(100% - 2.75rem);
     max-width: 43.25rem;

@@ -117,7 +117,6 @@ export function Running({ agent }: { agent: string }): ReactNode {
   );
 }
 
-// the agent's todo list, the steps of its work and what is left for later
 export function Todo({ agent }: { agent: string }): ReactNode {
   const name = useMontroop((s) => s.team.find((m) => m.id === agent)?.name ?? "");
   useHold(agent);

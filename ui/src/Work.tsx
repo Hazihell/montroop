@@ -233,8 +233,6 @@ function Kin({ agent, row, works, timers, now }: { agent: string; row: View.Sess
   );
 }
 
-// its todo list, folded to the item it works on, or the next, and how
-// many are done
 function Plan({ id, todo }: { id: string; todo: Item[] }): ReactNode {
   const [items, send] = useTodo(todo, "/api/sessions/" + id + "/todo");
   const [open, setOpen] = useState(false);
@@ -250,7 +248,7 @@ function Plan({ id, todo }: { id: string; todo: Item[] }): ReactNode {
         <b>{items.length - todo_left(items)}/{items.length}</b>
         <CaretRightIcon size={13} weight="bold" />
       </summary>
-      {open ? <TodoList items={items} send={send} empty="" /> : null}
+      {open ? <TodoList items={items} send={send} /> : null}
     </details>
   );
 }

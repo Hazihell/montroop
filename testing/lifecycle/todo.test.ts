@@ -5,13 +5,10 @@ afterAll(down);
 
 const HEAD = "Your todo list's open and doing items, as id|state|text, done ones left out (the todo tool changes it):";
 
-// text as it shows inside a request's JSON
-const json = (text: string) => JSON.stringify(text).slice(1, -1);
+const inside_json = (text: string) => JSON.stringify(text).slice(1, -1);
 
-// the request of the latest model call whose newest message has match, as JSON
 const sent = async (match: string) => JSON.stringify(await until("a request with " + match, async () => await fake.body(match)));
 
-// a message to the mon, once its turn on it has ended
 async function turn(k: Troop, text: string): Promise<void> {
   await k.tell(text);
   await until("its turn on " + text, async () => {
@@ -27,7 +24,7 @@ test.concurrent("a mon's todo list lasts across turns and a server restart: each
   await turn(k, t + ": plan");
 
   await turn(k, t + ": later");
-  expect(await sent(t + ": later")).toContain(json(HEAD + "\n1|open|Rotate the " + t + " keys\n2|open|[ops] Tell the " + t + " team\n\n"));
+  expect(await sent(t + ": later")).toContain(inside_json(HEAD + "\n1|open|Rotate the " + t + " keys\n2|open|[ops] Tell the " + t + " team\n\n"));
 
   const ticked = await k.api("POST", "/api/agents/" + k.agent + "/todo", { action: "update", items: [{ id: 1, state: "done" }] });
   expect(ticked).toEqual({ status: 200, json: { todo: [{ id: 1, text: "Rotate the " + t + " keys", state: "done", topic: null }, { id: 2, text: "Tell the " + t + " team", state: "open", topic: "ops" }] } });
@@ -35,7 +32,7 @@ test.concurrent("a mon's todo list lasts across turns and a server restart: each
   await k.start();
 
   await turn(k, t + ": after");
-  expect(await sent(t + ": after")).toContain(json(HEAD + "\n2|open|[ops] Tell the " + t + " team\n\n"));
+  expect(await sent(t + ": after")).toContain(inside_json(HEAD + "\n2|open|[ops] Tell the " + t + " team\n\n"));
 });
 
 test.concurrent("a mon's open todo items stay in its turns once the turn that added them is summarized", async () => {
@@ -48,8 +45,8 @@ test.concurrent("a mon's open todo items stay in its turns once the turn that ad
 
   await turn(k, t + ": now");
   const now = await sent(t + ": now");
-  expect(now).toContain(json(HEAD + "\n1|doing|" + herons + "\n\n"));
-  expect(now).not.toContain(json("|done|Tell the user"));
+  expect(now).toContain(inside_json(HEAD + "\n1|doing|" + herons + "\n\n"));
+  expect(now).not.toContain(inside_json("|done|Tell the user"));
 });
 
 test.concurrent("a submon's todo list is its own: its open items open each later run of its, and come back once its provider compacted its context", async () => {
@@ -69,7 +66,7 @@ test.concurrent("a submon's todo list is its own: its open items open each later
   await fake.next(t + ": go on", { what: "tool", calls: [["Bash", { command: gate(t), run_in_background: true }]] });
   await until("its holder ended", () => map.holder() === null);
   expect((await map.say(t + ": go on", t + "-1")).status).toBe(200);
-  expect(await sent(t + ": go on")).toContain(json(HEAD + "\n1|open|Map the " + t + " coast\n\n"));
+  expect(await sent(t + ": go on")).toContain(inside_json(HEAD + "\n1|open|Map the " + t + " coast\n\n"));
   await until("its command running", () => waiting(t));
   expect((await map.say("/compact", t + "-2")).status).toBe(200);
   await until("the list told again after the compaction", async () => {

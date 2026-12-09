@@ -5,19 +5,12 @@ import type { Item } from "../../Todo.ts";
 import * as View from "../../View.ts";
 import { note } from "./Montroop.ts";
 
-// an agent's or a submon's todo list: its open and doing items on top,
-// grouped by topic, the done ones folded under them. A tap on an item's
-// ring ticks it, on its text edits it
-
 type Send = (args: Record<string, unknown>) => Promise<void>;
 
-// the list as the server last said (items) with the owner's changes to it,
-// sent to url as the todo tool takes them: a tick shows at once, the rest
-// once the server took it, and one refused is a note saying why
-export function useTodo(items: Item[], url: string): [Item[], Send] {
-  const [mine, setMine] = useState<{ of: Item[]; list: Item[] } | null>(null);
-  const all = mine !== null && mine.of === items ? mine.list : items;
-  const keep = (list: Item[] | null) => setMine(list === null ? null : { of: items, list });
+export function useTodo(server: Item[], url: string): [Item[], Send] {
+  const [ours, setOurs] = useState<{ base: Item[]; items: Item[] } | null>(null);
+  const all = ours?.base === server ? ours.items : server;
+  const keep = (items: Item[] | null) => setOurs(items === null ? null : { base: server, items });
   const send: Send = async (args) => {
     const ticked = args.action === "update" && Array.isArray(args.items) && args.items.length === 1 ? (args.items[0] as Partial<Item>) : null;
     if (ticked?.state !== undefined) {
@@ -36,7 +29,6 @@ export function todo_left(items: Item[]): number {
   return items.filter((i) => i.state !== "done").length;
 }
 
-// the open items by topic, each topic where its first item is
 function grouped(items: Item[]): Array<[string | null, Item[]]> {
   const groups = new Map<string | null, Item[]>();
   for (const i of items) {
@@ -105,13 +97,12 @@ function Add({ send }: { send: Send }): ReactNode {
   );
 }
 
-// empty: what an empty list says
-export function TodoList({ items, send, empty }: { items: Item[]; send: Send; empty: string }): ReactNode {
+export function TodoList({ items, send }: { items: Item[]; send: Send }): ReactNode {
   const open = items.filter((i) => i.state !== "done");
   const done = items.filter((i) => i.state === "done");
   return (
     <div className="todos">
-      {open.length === 0 ? <p className="lede py-1 text-[0.875rem]">{done.length === 0 ? empty : "All done."}</p> : null}
+      {open.length === 0 ? <p className="lede py-1 text-[0.875rem]">{done.length === 0 ? "Nothing on it. The steps of the work go here, and what you leave for later." : "All done."}</p> : null}
       {grouped(open).map(([topic, group]) => (
         <div key={topic ?? ""} role="group" aria-label={topic ?? "No topic"}>
           {topic === null ? null : <h3>{topic}</h3>}

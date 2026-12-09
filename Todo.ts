@@ -3,15 +3,10 @@ import type { Block } from "./AskAI.ts";
 import { get, list, rec, text_of } from "./Json.ts";
 import { Owner } from "./Owner.ts";
 
-// a todo list in montroop.db, one per mon (its chat's) and one per submon,
-// by its id: what the agent works through, shown to the user, who changes
-// it too. Its open and doing items go into the agent's context outside the
-// summaries (Brief, Sessions)
 export const STATES = ["open", "doing", "done"] as const;
 
 type State = (typeof STATES)[number];
 
-// topic: what it is grouped by, null for none
 export type Item = { id: number; text: string; state: State; topic: string | null };
 
 const MOST = 100;
@@ -45,7 +40,6 @@ function one_line(x: unknown): string {
   return text_of(x).replace(/\s+/g, " ").trim();
 }
 
-// an item's fields as given, each checked: those left out undefined
 function fields(x: Record<string, unknown>): Partial<Omit<Item, "id">> | string {
   const text = x.text === undefined ? undefined : one_line(x.text);
   const topic = x.topic === undefined || x.topic === null ? undefined : one_line(x.topic);
@@ -76,9 +70,6 @@ export namespace Todo {
     return row === null ? [] : (JSON.parse(row.items) as Item[]);
   }
 
-  // the list changed as args say, the tool's and the app's alike: add
-  // items, update items by id (only the fields given), move one to a
-  // position (1: the top), remove some by ids. The list after, or why not
   export function change(whose: string, args: Record<string, unknown>): Item[] | string {
     const all = items(whose);
     const given = list(get(args, "items")).filter(rec);
@@ -150,7 +141,6 @@ export namespace Todo {
     return next;
   }
 
-  // the todo tool: the whole list after the change, done items too
   export function tool(whose: string, args: Record<string, unknown>): Out {
     const out = change(whose, args);
     if (typeof out === "string") {
@@ -159,13 +149,11 @@ export namespace Todo {
     return { text: out.length === 0 ? "Your todo list is empty." : "Your todo list, as id|state|text:\n" + out.map(line).join("\n"), fail: false };
   }
 
-  // its open and doing items, for the agent's context; none: no text
   export function block(whose: string): Block {
     const left = items(whose).filter((i) => i.state !== "done");
     return { text: left.length === 0 ? "" : HEAD + "\n" + left.map(line).join("\n") + "\n\n", mark: false };
   }
 
-  // its mon deleted, or its submon archived
   export function drop(whose: string): void {
     opened().query("delete from todos where whose = ?").run(whose);
   }

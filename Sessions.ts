@@ -214,9 +214,9 @@ export namespace Sessions {
     return null;
   }
 
-  // its holder on its job, its run opening with its todo list's open
-  // items, in its folder (a worktree on no branch made again, and set up
-  // again, if its last run's end removed it). null: started; else why not
+  // its holder on its job, in its folder (a worktree on no
+  // branch made again, and set up again, if its last run's end removed
+  // it). null: started; else why not
   function start_holder(s: Session, h: Holder, prompt: string): string | null {
     const sub = job_of(s);
     if (typeof sub === "string") {

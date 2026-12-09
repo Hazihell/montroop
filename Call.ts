@@ -92,8 +92,6 @@ function subagent_shown(x: Input): Shown {
   return { head: [text_of(action), whom, more.head].filter((s) => s !== "").join(" "), blocks: [...briefs, ...text_block(text), ...more.blocks] };
 }
 
-// the action and the items it changes: those added by their text, each
-// updated by its id and new fields, the one moved and where to, those removed
 function todo_shown(x: Input): Shown {
   const items = Array.isArray(x.items) ? x.items.filter(rec) : [];
   const fields = (i: Input) => [text_of(i.id), i.state === undefined ? undefined : text_of(i.state), i.text === undefined ? undefined : JSON.stringify(i.text), i.topic === undefined ? undefined : "topic " + JSON.stringify(i.topic)].filter((f) => f !== undefined).join(" ");
