@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { Agent } from "../../Agent.ts";
 import { Limit } from "../../Limit.ts";
 
@@ -40,4 +40,52 @@ test("a call waits for the reset it was told, else backs off doubling up to its 
 
 test("after its first tries, a call never waits less than its back-off, even with a nearer reset told", () => {
   expect(Limit.wait_for(NOW + 1e3, 8, 60e3, NOW)).toEqual({ ms: 60e3, known: false });
+});
+
+// microtasks run till the waits woken have ended
+async function settled(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    await Promise.resolve();
+  }
+}
+
+test("waits on an account's usage limit ask the service again every 5 minutes, one wait at a time, though nothing else runs", async () => {
+  jest.useFakeTimers();
+  const stop = new AbortController();
+  try {
+    const on = { vendor: "claude-sub" as const, account: "polled" };
+    const ended: string[] = [];
+    void Limit.wait(on, 3600e3, stop.signal).then(() => ended.push("first"));
+    void Limit.wait(on, 3600e3, stop.signal).then(() => ended.push("second"));
+    jest.advanceTimersByTime(299e3);
+    await settled();
+    expect(ended).toEqual([]);
+    jest.advanceTimersByTime(1e3);
+    await settled();
+    expect(ended).toEqual(["first"]);
+    jest.advanceTimersByTime(300e3);
+    await settled();
+    expect(ended).toEqual(["first", "second"]);
+  } finally {
+    stop.abort();
+    jest.useRealTimers();
+  }
+});
+
+test("a call that gets through ends the waits on its account's usage limit, and only those", async () => {
+  const stop = new AbortController();
+  const ended: string[] = [];
+  void Limit.wait({ vendor: "claude-sub", account: "work" }, 3600e3, stop.signal).then(() => ended.push("work"));
+  void Limit.wait({ vendor: "claude-sub", account: "personal" }, 3600e3, stop.signal).then(() => ended.push("personal"));
+  void Limit.wait({ vendor: "claude-api", account: "work" }, 3600e3, stop.signal).then(() => ended.push("api"));
+  Limit.lift(Limit.key({ vendor: "claude-sub", account: "work" }));
+  await settled();
+  expect(ended).toEqual(["work"]);
+  Limit.lift(Limit.key({ vendor: "claude-sub" }));
+  await settled();
+  expect(ended).toEqual(["work", "personal"]);
+  Limit.lift(Limit.key({ vendor: "claude-api", account: "other" }));
+  await settled();
+  expect(ended).toEqual(["work", "personal", "api"]);
+  stop.abort();
 });
