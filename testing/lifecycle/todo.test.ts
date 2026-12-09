@@ -78,4 +78,5 @@ test.concurrent("a submon's todo list is its own: its open items open each later
   expect(await sent(t + ": then")).toContain(inside_json(HEAD + "\n1|open|Map the " + t + " coast\n2|open|Chart the " + t + " reefs"));
   map.open(t);
   await map.status("done");
+  expect(map.logged().flatMap(({ ev }) => (ev.k === "heard" ? [String((ev as { id?: string }).id).split("/").at(-1)] : []))).toEqual([t + "-2", t + "-3"]);
 });

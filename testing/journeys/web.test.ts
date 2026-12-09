@@ -158,6 +158,9 @@ test.concurrent("the owner opens a mon's todo list from its menu, ticks what it 
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Open: Book the room" }).waitFor();
   await page.getByRole("button", { name: "Edit: Write the notes" }).click();
+  await page.getByRole("textbox", { name: "The item" }).fill("Forget this");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Edit: Write the notes" }).click();
   await page.getByRole("textbox", { name: "The item" }).fill("Write the release notes");
   await page.getByRole("textbox", { name: "Its topic" }).fill("ops");
   await page.getByRole("button", { name: "Save" }).click();
@@ -167,6 +170,22 @@ test.concurrent("the owner opens a mon's todo list from its menu, ticks what it 
   const all = page.locator(".todo-text");
   await all.first().waitFor();
   expect(await all.allTextContents()).toEqual(["Tell the team", "Write the release notes", "Book the room", "Rotate the keys"]);
+  await k.kill();
+});
+
+test.concurrent("the owner adds the first item to the todo list of a submon that keeps none", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const [s] = await k.subagents({ task: t + ": rest", name: "rest", memory: false });
+  await s.status("done");
+  const page = await phone(k, true);
+  await page.goto(k.url + "/a/" + k.agent + "/w/" + s.id);
+
+  await page.locator(".work-todo > summary").click();
+  await page.getByRole("textbox", { name: "Add an item" }).fill("Check the " + t + " logs");
+  await page.keyboard.press("Enter");
+  await page.locator(".work-todo > summary").getByText("Check the " + t + " logs").waitFor();
+  expect((await s.page()).todo).toEqual([{ id: 1, text: "Check the " + t + " logs", state: "open", topic: null }]);
   await k.kill();
 });
 

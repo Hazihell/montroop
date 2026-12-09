@@ -392,7 +392,7 @@ export function WorkPage({ agent, id }: { agent: string; id: string }): ReactNod
         {d === null ? null : <bdi className="branch">{d.branch}</bdi>}
       </div>
       {row === undefined ? null : <Kin agent={agent} row={row} works={works} timers={d?.timers ?? []} now={now} />}
-      {d === null ? null : <Plan id={id} todo={d.todo} />}
+      {d === null || d.archived ? null : <Plan id={id} todo={d.todo} />}
       <div ref={scroll} className="scroll work-log" onScroll={scrolled}>
         <div>
           {d === null ? <p className="wait" role="status" aria-label="Loading"><i /><i /><i /></p> : <Log d={d} log={log} id={id} live={live} earlier={earlier} />}

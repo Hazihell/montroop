@@ -82,15 +82,14 @@ export namespace Todo {
   export function change(whose: string, args: Record<string, unknown>): Item[] | string {
     const { items: all, next } = read(whose);
     const given = list(get(args, "items")).filter(rec);
-    if (given.length > MOST) {
+    if (given.length > MOST || list(args.ids).length > MOST) {
       return "At most " + MOST + " items a call.";
     }
-    let id = next;
+    if (args.action === "show") {
+      return all;
+    }
     const after = ((): Item[] | string => {
       switch (args.action) {
-        case "show": {
-          return all;
-        }
         case "add": {
           if (given.length === 0) {
             return "add takes items, each with its text.";
@@ -107,7 +106,7 @@ export namespace Todo {
             if (f.text === undefined) {
               return "An item needs its text.";
             }
-            made.push({ id: id++, text: f.text, state: f.state ?? "open", topic: f.topic ?? null });
+            made.push({ id: next + made.length, text: f.text, state: f.state ?? "open", topic: f.topic ?? null });
           }
           return [...all, ...made];
         }
@@ -150,8 +149,9 @@ export namespace Todo {
         }
       }
     })();
-    if (typeof after !== "string" && args.action !== "show") {
-      opened().query("insert into todos (whose, items, next) values (?1, ?2, ?3) on conflict (whose) do update set items = ?2, next = ?3").run(whose, JSON.stringify(after), id);
+    if (typeof after !== "string") {
+      const later = args.action === "add" ? next + given.length : next;
+      opened().query("insert into todos (whose, items, next) values (?1, ?2, ?3) on conflict (whose) do update set items = ?2, next = ?3").run(whose, JSON.stringify(after), later);
       WATCHERS.forEach((fn) => fn(whose));
     }
     return after;

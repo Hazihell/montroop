@@ -28,6 +28,7 @@ test("show answers the list as it is, changing nothing", () => {
   Todo.tool("m8", { action: "update", items: [{ id: 2, state: "done" }] });
   expect(Todo.tool("m8", { action: "show" })).toEqual({ text: "Your todo list, as id|state|text:\n1|open|Write the parser\n2|done|[parser] Test it\n3|doing|Ship it", fail: false });
   expect(Todo.tool("m9", { action: "show" })).toEqual({ text: "Your todo list is empty.", fail: false });
+  expect(Todo.tool("m8", { action: "add", items: [{ text: "Next" }] }).text).toEndWith("\n4|open|Next");
 });
 
 test("a change refused says why and changes nothing", () => {
@@ -36,6 +37,7 @@ test("a change refused says why and changes nothing", () => {
   expect(Todo.tool("m4", { action: "add", items: [{ text: "Fine" }, { text: "  " }] })).toEqual({ text: "An item needs its text.", fail: true });
   expect(Todo.tool("m4", { action: "add", items: [{ text: "x".repeat(501) }] })).toEqual({ text: "An item is one line of at most 500 characters: shorten it, or split it.", fail: true });
   expect(Todo.tool("m4", { action: "update", items: Array.from({ length: 101 }, () => ({ id: 1, state: "done" })) })).toEqual({ text: "At most 100 items a call.", fail: true });
+  expect(Todo.tool("m4", { action: "remove", ids: Array.from({ length: 101 }, () => 1) })).toEqual({ text: "At most 100 items a call.", fail: true });
   expect(Todo.tool("m4", { action: "add", items: [{ text: "Fine", topic: "t".repeat(41) }] })).toEqual({ text: "A topic has at most 40 characters.", fail: true });
   expect(Todo.tool("m4", { action: "update", items: [{ id: 1, state: "finished" }] })).toEqual({ text: "state is open, doing or done.", fail: true });
   expect(Todo.tool("m4", { action: "update", items: [{ id: 1, state: "done" }, { id: 9, state: "done" }] })).toEqual({ text: "No item 9.", fail: true });

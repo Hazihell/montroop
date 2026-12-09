@@ -48,7 +48,7 @@ export type Inbox = { pending: () => boolean; next: () => Promise<string | null>
 
 // emit: an event told to the server and logged; call: one of Montroop's
 // tools (Job.tools), run once; context: what the server adds to the
-// context now, as its latest word on it says
+// context now
 export type Io = {
   emit    : (ev: Ev) => void;
   inbox   : Inbox;

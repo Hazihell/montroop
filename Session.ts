@@ -184,7 +184,7 @@ export namespace Session {
     return opened().query("select * from work_sessions where (? is null or agent = ?) and archived = 0 order by made desc").all(agent, agent) as Session[];
   }
 
-  // no fields: only later, so the app sees a change to what it shows of it
+  // no fields: only at moves on, so the app sees a change to what it shows
   export function set(id: string, fields: Partial<Pick<Session, "launches" | "unit" | "sock" | "archived" | "seen">>): void {
     const keys = Object.keys(fields) as Array<keyof typeof fields>;
     opened().query("update work_sessions set " + [...keys.map((k) => k + " = ?"), "at = max(at + 1, ?)"].join(", ") + " where id = ?").run(...keys.map((k) => fields[k] ?? null), Date.now(), id);
