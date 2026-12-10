@@ -19,6 +19,7 @@ import { Room } from "./Room.ts";
 import { Team } from "./Team.ts";
 import * as Timer from "./Timer.ts";
 import * as Pins from "./Pins.ts";
+import { STATES, Todo } from "./Todo.ts";
 import { PING, type BgJob, type Slash } from "./View.ts";
 import { err_why } from "./Err.ts";
 import { get, list as items, rec, text_of } from "./Json.ts";
@@ -121,6 +122,13 @@ const OWN: Spec[] = [
   spec("search", "Search every message in this chat for a literal, case-insensitive word or phrase (1–500 characters), however old. Returns oldest first: message id, UTC date, kind and a short matching excerpt; zoom(id, 1) opens the full message. since/until are inclusive YYYY-MM-DD dates. limit defaults to 20, at most 100. after continues after a message id. No regular expressions.", { query: STR, since: STR, until: STR, limit: INT, after: INT }, ["query"]),
   spec("date", "The date and time of message id.", { id: INT }, ["id"]),
 ];
+const TODO = spec("todo", "Your todo list, kept across turns, summaries and server restarts, and shown to the user, who may tick, add and edit items too. Keep it for work of several steps or topics, and for what the user leaves for later: add items as they come up, set the one you work on doing and each done once it is, so it always shows where things stand. Its open and doing items are put in your context as you work, outside any summary; done ones only the user sees. show: the list as it is now, the user's changes too. add: items, each with its text and, to group it by, a topic. update: items by id, only the fields given change (topic \"\": none). move: the item id to position to (1: the top). remove: items by ids. Each answers with the whole list.", {
+  action : { type: "string", enum: ["show", "add", "update", "move", "remove"] },
+  items  : { type: "array", items: { type: "object", properties: { id: INT, text: STR, state: { type: "string", enum: [...STATES] }, topic: STR } } },
+  id     : INT,
+  to     : INT,
+  ids    : { type: "array", items: INT },
+}, ["action"]);
 // the subagent tool's setup action
 const SETUP = "setup: what each new worktree of a repo runs before its first turn, so it doesn't start bare (no dependencies, no gitignored env files): repo and command set it, an empty command clears it, no command shows it, no repo lists them all. The command runs in the worktree with your shell, with TROOP_REPO (the repo's main checkout) and TROOP_WORKTREE set, for at most " + MINUTES + " minutes, after the gitignored files the repo's .worktreeinclude names are copied in; one that fails is told to the worker in its first message, with its last lines.";
 const COMMAND = { type: "string", description: "Setup: a shell command, such as cp \"$TROOP_REPO\"/.env* . 2>/dev/null; bun install --frozen-lockfile" };
@@ -170,7 +178,7 @@ const SUBAGENT = (lead: boolean): Spec => spec("subagent", "Subagents: workers o
     write  : { type: "boolean", description: "false: a worktree at base on no branch, its edit tools denied, removed when its run ends: for reviews and research. Default true." },
     mcp    : { type: "boolean", description: "Whether it gets the devices' MCP tools; default true." },
     browser: { type: "boolean", description: "Whether it gets a headless browser of its own (when agent-browser is on this server's computer); default true." },
-    context: { type: "array", items: { type: "string", enum: [...PARTS] }, description: "In place of memory, mcp and browser: every part of " + (lead ? "your agent's" : "your") + " context it starts with (view: " + (lead ? "its" : "your") + " view and memory tools; pins; devices: the devices and their tools; skills; mcp; browser). [] for a bare worker: only its brief, how to report, and its provider's own tools. Default: as memory, mcp and browser say, the rest all." },
+    context: { type: "array", items: { type: "string", enum: [...PARTS] }, description: "In place of memory, mcp and browser: every part of " + (lead ? "your agent's" : "your") + " context it starts with (view: " + (lead ? "its" : "your") + " view and memory tools; pins; devices: the devices and their tools; skills; mcp; browser). [] for a bare worker: only its brief, how to report, its todo list and its provider's own tools. Default: as memory, mcp and browser say, the rest all." },
     report : { type: "string", enum: ["agent", "none"], description: "none: nothing it does wakes you; read it for its result. Default agent: it reports to you." },
     ephemeral: { type: "boolean", description: "true: archived once its run is over, its folder and transcript removed, its record kept. Default false." },
     ...(lead ? {} : { subagents: { type: "boolean", description: "true: it leads workers of its own, for work that outlasts one run, such as a program of changes it hands out, checks and sees through: it gets this tool (its workers get none) and the schedule tool, for wakes of its own; its workers' ends and its schedules each reach it in its run, or start its next one. Not with ephemeral. Default false." } }),
@@ -450,7 +458,7 @@ export namespace Tools {
   // the same for every agent of the same settings, so one cached copy
   // serves them all; sub: the ones a subagent may be offered
   export function list(sub = false, manage = false): Spec[] {
-    return sub ? [...OWN, ...KIT, SKILL] : [...OWN, ...boss(), SETTINGS, ...(manage ? [AGENTS] : []), ...KIT, SKILL];
+    return sub ? [...OWN, TODO, ...KIT, SKILL] : [...OWN, TODO, ...boss(), SETTINGS, ...(manage ? [AGENTS] : []), ...KIT, SKILL];
   }
 
   export function listed(tools: Tools, who: string): Spec[] {
@@ -528,6 +536,9 @@ export namespace Tools {
       }
       case "pin": {
         return Pins.tool(args, who);
+      }
+      case "todo": {
+        return Todo.tool(by.as === "subagent" ? by.id : who, args);
       }
       case "agents": {
         return seat.agents.on() ? seat.agents.run(args) : { text: "Your Manage agents setting is off.", fail: true };

@@ -20,7 +20,8 @@ type Account = { provider: string; id: string } & ({ kind: "plan"; dir: string }
 // model's default); its system prompt, the part every worker of its kind
 // shares (it ends a cache entry) and its own; its context, which the
 // provider keeps: the session it resumes, "" for a new one, the blocks a
-// new one's first message starts with, before the holder's first message,
+// new one's first message starts with, then the blocks this run's first
+// message starts with, new or resumed, before the holder's first message,
 // and the brief it's told again after each compaction, "" for none;
 // the folder the provider's own tools work in (null: none); write: false
 // denies its edit tools; Montroop's tools, each run through io.call; the
@@ -33,7 +34,7 @@ export type Job = {
   speed   : string;
   system  : string;
   own     : string;
-  context : { resume: string; first: Block[]; brief: string };
+  context : { resume: string; first: Block[]; run: Block[]; brief: string };
   cwd     : string | null;
   write   : boolean;
   tools   : Spec[];
@@ -46,12 +47,21 @@ export type Job = {
 export type Inbox = { pending: () => boolean; next: () => Promise<string | null>; close: () => void };
 
 // emit: an event told to the server and logged; call: one of Montroop's
-// tools (Job.tools), run once
+// tools (Job.tools), run once; context: what the server adds to the
+// context now
 export type Io = {
-  emit  : (ev: Ev) => void;
-  inbox : Inbox;
-  call  : (call: Calling) => Promise<Out>;
+  emit    : (ev: Ev) => void;
+  inbox   : Inbox;
+  call    : (call: Calling) => Promise<Out>;
+  context : () => string;
 };
+
+// what a run is told again once its provider compacted its context, whose
+// summary keeps nothing whole: its brief and what the server adds to the
+// context now; "" for nothing
+export function retold(job: Job, io: Io): string {
+  return [job.context.brief === "" ? "" : "Your task, as you were first given it:\n\n" + job.context.brief, io.context().trim()].filter((t) => t !== "").join("\n\n");
+}
 
 export type End = { ok: boolean; text: string };
 

@@ -1,0 +1,176 @@
+import type { Out } from "./Agent.ts";
+import type { Block } from "./AskAI.ts";
+import { get, list, rec, text_of } from "./Json.ts";
+import { Owner } from "./Owner.ts";
+
+export const STATES = ["open", "doing", "done"] as const;
+
+type State = (typeof STATES)[number];
+
+export type Item = { id: number; text: string; state: State; topic: string | null };
+
+const MOST = 100;
+
+const LONGEST = 500;
+
+const TOPIC = 40;
+
+const HEAD = "Your todo list's open and doing items, as id|state|text, done ones left out (the todo tool changes it):";
+
+const WATCHERS: Array<(whose: string) => void> = [];
+
+let MADE = false;
+
+function opened() {
+  const db = Owner.open();
+  if (!MADE) {
+    db.run("create table if not exists todos (whose text primary key, items text not null, next integer not null)");
+    MADE = true;
+  }
+  return db;
+}
+
+// next: the id the next item gets; an id is never given again, so one an
+// agent or a page still holds can't name an item added since
+function read(whose: string): { items: Item[]; next: number } {
+  const row = opened().query("select items, next from todos where whose = ?").get(whose) as { items: string; next: number } | null;
+  return row === null ? { items: [], next: 1 } : { items: JSON.parse(row.items) as Item[], next: row.next };
+}
+
+function line(item: Item): string {
+  return item.id + "|" + item.state + "|" + (item.topic === null ? "" : "[" + item.topic + "] ") + item.text;
+}
+
+function one_line(x: unknown): string {
+  return text_of(x).replace(/\s+/g, " ").trim();
+}
+
+function fields(x: Record<string, unknown>): Partial<Omit<Item, "id">> | string {
+  const text = x.text === undefined ? undefined : one_line(x.text);
+  const topic = x.topic === undefined || x.topic === null ? undefined : one_line(x.topic);
+  const state = x.state === undefined ? undefined : STATES.find((s) => s === x.state);
+  if (text === "") {
+    return "An item needs its text.";
+  }
+  if (text !== undefined && text.length > LONGEST) {
+    return "An item is one line of at most " + LONGEST + " characters: shorten it, or split it.";
+  }
+  if (topic !== undefined && topic.length > TOPIC) {
+    return "A topic has at most " + TOPIC + " characters.";
+  }
+  if (x.state !== undefined && state === undefined) {
+    return "state is open, doing or done.";
+  }
+  return { ...(text === undefined ? {} : { text }), ...(state === undefined ? {} : { state }), ...(topic === undefined ? {} : { topic: topic === "" ? null : topic }) };
+}
+
+function ids(x: unknown): number[] {
+  return list(x).map(Number).filter(Number.isInteger);
+}
+
+export namespace Todo {
+
+  export function items(whose: string): Item[] {
+    return read(whose).items;
+  }
+
+  // fn: told whose list each change is to, made by its agent or the owner
+  export function watch(fn: (whose: string) => void): void {
+    WATCHERS.push(fn);
+  }
+
+  export function change(whose: string, args: Record<string, unknown>): Item[] | string {
+    const { items: all, next } = read(whose);
+    const given = list(get(args, "items")).filter(rec);
+    if (given.length > MOST || list(args.ids).length > MOST) {
+      return "At most " + MOST + " items a call.";
+    }
+    if (args.action === "show") {
+      return all;
+    }
+    const after = ((): Item[] | string => {
+      switch (args.action) {
+        case "add": {
+          if (given.length === 0) {
+            return "add takes items, each with its text.";
+          }
+          if (all.length + given.length > MOST) {
+            return "The list keeps at most " + MOST + " items: remove done ones first.";
+          }
+          const made: Item[] = [];
+          for (const x of given) {
+            const f = fields(x);
+            if (typeof f === "string") {
+              return f;
+            }
+            if (f.text === undefined) {
+              return "An item needs its text.";
+            }
+            made.push({ id: next + made.length, text: f.text, state: f.state ?? "open", topic: f.topic ?? null });
+          }
+          return [...all, ...made];
+        }
+        case "update": {
+          if (given.length === 0) {
+            return "update takes items, each with its id and the fields that change.";
+          }
+          let out = all;
+          for (const x of given) {
+            const f = fields(x);
+            if (typeof f === "string") {
+              return f;
+            }
+            if (!out.some((i) => i.id === Number(x.id))) {
+              return "No item " + text_of(x.id, "without an id") + ".";
+            }
+            out = out.map((i) => (i.id === Number(x.id) ? { ...i, ...f } : i));
+          }
+          return out;
+        }
+        case "move": {
+          const item = all.find((i) => i.id === Number(args.id));
+          const to = Number(args.to);
+          if (item === undefined) {
+            return "No item " + text_of(args.id, "without an id") + ".";
+          }
+          if (!Number.isInteger(to) || to < 1 || to > all.length) {
+            return "to is a position from 1 to " + all.length + ".";
+          }
+          const rest = all.filter((i) => i !== item);
+          return [...rest.slice(0, to - 1), item, ...rest.slice(to - 1)];
+        }
+        case "remove": {
+          const gone = ids(args.ids);
+          const left = all.filter((i) => !gone.includes(i.id));
+          return left.length === all.length ? "No item " + (gone.join(", ") || "named: ids lists them") + "." : left;
+        }
+        default: {
+          return "action is show, add, update, move or remove.";
+        }
+      }
+    })();
+    if (typeof after !== "string") {
+      const later = args.action === "add" ? next + given.length : next;
+      opened().query("insert into todos (whose, items, next) values (?1, ?2, ?3) on conflict (whose) do update set items = ?2, next = ?3").run(whose, JSON.stringify(after), later);
+      WATCHERS.forEach((fn) => fn(whose));
+    }
+    return after;
+  }
+
+  export function tool(whose: string, args: Record<string, unknown>): Out {
+    const out = change(whose, args);
+    if (typeof out === "string") {
+      return { text: out, fail: true };
+    }
+    return { text: out.length === 0 ? "Your todo list is empty." : "Your todo list, as id|state|text:\n" + out.map(line).join("\n"), fail: false };
+  }
+
+  export function block(whose: string): Block {
+    const left = items(whose).filter((i) => i.state !== "done");
+    return { text: left.length === 0 ? "" : HEAD + "\n" + left.map(line).join("\n") + "\n\n", mark: false };
+  }
+
+  export function drop(whose: string): void {
+    opened().query("delete from todos where whose = ?").run(whose);
+  }
+}

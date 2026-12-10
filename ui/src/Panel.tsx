@@ -1,4 +1,4 @@
-import { AlarmIcon, CaretRightIcon, ClockClockwiseIcon, GearSixIcon, PaintBrushIcon, PlayIcon, TerminalWindowIcon, TreeStructureIcon, BrainIcon } from "@phosphor-icons/react";
+import { AlarmIcon, CaretRightIcon, ClockClockwiseIcon, GearSixIcon, ListChecksIcon, PaintBrushIcon, PlayIcon, TerminalWindowIcon, TreeStructureIcon, BrainIcon } from "@phosphor-icons/react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useGone } from "./Pages.tsx";
@@ -6,6 +6,7 @@ import type { Timer } from "../../Timer.ts";
 import { timer_when } from "../../Timer.ts";
 import * as View from "../../View.ts";
 import { act, MOODS, mood_of, useMontroop } from "./Montroop.ts";
+import { todo_left, TodoList, useTodo } from "./Todo.tsx";
 import { useWorks, work_live, WorkRows } from "./Works.tsx";
 
 // everything about one agent past its chat: what goes on for it, its memory,
@@ -63,6 +64,15 @@ export function RunList({ agent }: { agent: string }): ReactNode {
       ))}
     </div>
   );
+}
+
+export function Todos({ agent }: { agent: string }): ReactNode {
+  const held = useHeld(agent);
+  const [items, send] = useTodo(useMontroop((s) => s.todo), "/api/agents/" + agent + "/todo");
+  if (!held) {
+    return <p className="lede py-2">…</p>;
+  }
+  return <TodoList items={items} send={send} />;
 }
 
 // how full the agent's context is
@@ -137,6 +147,7 @@ export function Menu({ agent, face, close, leaving, gone }: { agent: string; fac
   const mood = useMontroop((s) => (mate === undefined ? "idle" : mood_of(mate, s)));
   const going = useGoing(agent);
   const full = useContext(agent);
+  const left = useMontroop((s) => (s.agent === agent && s.loaded ? todo_left(s.todo) : 0));
   const state = useMontroop((s) => (s.offline ? "Offline" : MOODS[mood]));
   useGone(box, leaving, gone);
   useEffect(() => {
@@ -179,6 +190,10 @@ export function Menu({ agent, face, close, leaving, gone }: { agent: string; fac
             <PlayIcon size={20} weight={going > 0 ? "fill" : "regular"} />Running
             {going > 0 ? <em className="count static">{going}</em> : null}
           </Link>
+          <Link role="menuitem" to="/a/$agent/todo" params={{ agent }} replace>
+            <ListChecksIcon size={20} />Todo
+            {left === 0 ? null : <small>{left} open</small>}
+          </Link>
           <Link role="menuitem" to="/a/$agent/memory" params={{ agent }} replace>
             <BrainIcon size={20} />Memory
             {full === null ? null : <small>{full}%</small>}
@@ -199,13 +214,15 @@ export function Menu({ agent, face, close, leaving, gone }: { agent: string; fac
   );
 }
 
-// a wide screen's column beside the chat: what runs for the agent, open,
-// then its other places
+// a wide screen's column beside the chat: its todo list and what runs for
+// the agent, open, then its other places
 export function Panel({ agent }: { agent: string }): ReactNode {
   return (
     <aside className="panel" aria-label="The mon">
       <Who agent={agent} />
       <Context agent={agent} />
+      <h2 className="label pt-3">Todo</h2>
+      <Todos agent={agent} />
       <h2 className="label pt-3">Running</h2>
       <RunList agent={agent} />
       <Places agent={agent} />

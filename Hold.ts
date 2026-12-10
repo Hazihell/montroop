@@ -51,7 +51,7 @@ type Box = { queue: Item[]; wake: () => void; shut: boolean };
 // the server runs till their results come, the messages the server sent
 // (by id), the driver's inbox, the connection that owns it now, how it
 // tells an event; turn: it runs a main turn, which the server may stop or
-// wake
+// wake; context: what the server last said it adds to the run's context
 type Held = {
   out     : Outbox;
   calls   : Map<string, Sent>;
@@ -60,6 +60,7 @@ type Held = {
   conn    : net.Socket | null;
   emit    : Io["emit"];
   turn    : { stop: () => void; wake: () => void } | null;
+  context : string;
 };
 
 // what a run tells once its first message is the provider's: a new
@@ -154,6 +155,8 @@ export namespace Hold {
       }
       put(h.box, { id: msg.id, text: msg.text, from: "", imgs: [] });
       h.emit({ k: "heard", id: msg.id });
+    } else if (msg.$ === "context" && typeof msg.text === "string") {
+      h.context = msg.text;
     } else if (msg.$ === "stop") {
       h.turn?.stop();
     } else if (msg.$ === "wake") {
@@ -302,7 +305,7 @@ export namespace Hold {
       fs.writeSync(log, "\n");
     }
     const first: Item[] = "job" in start ? [{ id: "", text: start.prompt, from: "", imgs: [] }] : [];
-    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), calls: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null };
+    const h: Held = { out: Wire.outbox(Hold.told(dir).at(-1)?.seq ?? 0), calls: new Map(), says: new Set(), box: { queue: first, wake: () => {}, shut: false }, conn: null, emit: () => {}, turn: "turn" in start ? { stop: () => {}, wake: () => {} } : null, context: "job" in start ? start.job.context.run.map((b) => b.text).join("") : "" };
     h.emit = (ev) => {
       if (TAKEN.has(ev.k)) {
         Setup.taken(dir);
@@ -339,7 +342,7 @@ export namespace Hold {
       }
       const job: Job = { ...start.job, dir, tools: start.tools };
       const driver = Providers.driver(job);
-      const io: Io = { emit: h.emit, inbox: inbox(h.box), call: (c) => call(h, start.tools, c) };
+      const io: Io = { emit: h.emit, inbox: inbox(h.box), call: (c) => call(h, start.tools, c), context: () => h.context };
       try {
         end = typeof driver === "string" ? { ok: false, text: driver } : await driver(job, io);
       } catch (err) {

@@ -139,6 +139,74 @@ test.concurrent("the owner sees on the memory page who each pin holds for, and s
   await k.kill();
 });
 
+test.concurrent("the owner opens a mon's todo list from its menu, ticks what it works on, adds and edits items, and the list stays after a reload", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": plan", { what: "tool", calls: [["todo", { action: "add", items: [{ text: "Rotate the keys", state: "doing" }, { text: "Tell the team", topic: "ops" }, { text: "Write the notes" }] }]] });
+  await k.tell(t + ": plan");
+  await until("its turn on it", async () => (await chat(k)).some((m) => m.kind === "reply"));
+  const page = await phone(k, true);
+  await page.goto(k.url + "/a/" + k.agent);
+
+  await page.getByRole("button", { name: "Montroop", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Todo 3 open" }).click();
+  await page.getByRole("group", { name: "ops" }).getByRole("button", { name: "Open: Tell the team" }).waitFor();
+  await page.getByRole("button", { name: "Doing: Rotate the keys" }).click();
+  await page.getByText("Done").click();
+  await page.getByRole("button", { name: "Done: Rotate the keys" }).waitFor();
+  await page.getByRole("textbox", { name: "Add an item" }).fill("Book the room");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Open: Book the room" }).waitFor();
+  await page.getByRole("button", { name: "Edit: Write the notes" }).click();
+  await page.getByRole("textbox", { name: "The item" }).fill("Forget this");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Edit: Write the notes" }).click();
+  await page.getByRole("textbox", { name: "The item" }).fill("Write the release notes");
+  await page.getByRole("textbox", { name: "Its topic" }).fill("ops");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("group", { name: "ops" }).getByRole("button", { name: "Open: Write the release notes" }).waitFor();
+
+  await page.reload();
+  const all = page.locator(".todo-text");
+  await all.first().waitFor();
+  expect(await all.allTextContents()).toEqual(["Tell the team", "Write the release notes", "Book the room", "Rotate the keys"]);
+  await k.kill();
+});
+
+test.concurrent("the owner adds the first item to the todo list of a submon that keeps none", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const [s] = await k.subagents({ task: t + ": rest", name: "rest", memory: false });
+  await s.status("done");
+  const page = await phone(k, true);
+  await page.goto(k.url + "/a/" + k.agent + "/w/" + s.id);
+
+  await page.locator(".work-todo > summary").click();
+  await page.getByRole("textbox", { name: "Add an item" }).fill("Check the " + t + " logs");
+  await page.keyboard.press("Enter");
+  await page.locator(".work-todo > summary").getByText("Check the " + t + " logs").waitFor();
+  expect((await s.page()).todo).toEqual([{ id: 1, text: "Check the " + t + " logs", state: "open", topic: null }]);
+  await k.kill();
+});
+
+test.concurrent("the owner sees a submon's todo list folded to what it works on and how much is done, and ticks an item", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  await fake.next(t + ": survey", { what: "tool", calls: [["todo", { action: "add", items: [{ text: "Walk the shore", state: "doing" }, { text: "Count the gulls" }] }]] });
+  const [s] = await k.subagents({ task: t + ": survey", name: "survey", memory: false });
+  await s.status("done");
+  const page = await phone(k, true);
+  await page.goto(k.url + "/a/" + k.agent + "/w/" + s.id);
+
+  const plan = page.locator(".work-todo > summary");
+  await plan.getByText("Walk the shore").waitFor();
+  await plan.getByText("0/2").click();
+  await page.getByRole("button", { name: "Open: Count the gulls" }).click();
+  await plan.getByText("1/2").waitFor();
+  expect((await s.page()).todo.map((i) => i.state)).toEqual(["doing", "done"]);
+  await k.kill();
+});
+
 test.concurrent("the owner watches a held turn go on through a server restart, its live text and its answer shown without a reload", async () => {
   const k = await Troop.up({ held: "*" });
   const t = tag();

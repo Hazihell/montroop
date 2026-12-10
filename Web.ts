@@ -26,9 +26,9 @@ for (const place of ["/settings", "/new"]) {
   WEB[place] = PAGE;
 }
 
-// an agent's pages: /a/<id>, its /edit, /look, /running, /memory, /tree
+// an agent's pages: /a/<id>, its /edit, /look, /running, /todo, /memory, /tree
 // and /w/<session id>
-const AGENT_PAGE = /^\/a\/[a-z0-9]{1,16}(\/edit|\/look|\/running|\/memory|\/tree|\/w\/[0-9a-f]{8})?$/;
+const AGENT_PAGE = /^\/a\/[a-z0-9]{1,16}(\/edit|\/look|\/running|\/todo|\/memory|\/tree|\/w\/[0-9a-f]{8})?$/;
 
 // vite names these by what is in them, so one never changes
 const NAMED_BY_HASH = "/assets/";

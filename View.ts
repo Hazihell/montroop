@@ -4,6 +4,7 @@ import * as Md from "./Md.ts";
 import { LABELS, type Fall, type Move, Pick } from "./Pick.ts";
 import { GLYPH, WHO } from "./Theme.ts";
 import type { Timer } from "./Timer.ts";
+import type { Item } from "./Todo.ts";
 import type { Bg, Job } from "./Machine.ts";
 import type { Mode, Status } from "./Session.ts";
 import type { Told } from "./Wire.ts";
@@ -55,13 +56,14 @@ export type SessionRow = {
 export type Meter = { tokens: number; window: number };
 
 // a subagent's page: its runs, the messages sent to it (heard: 1 taken
-// in, 0 not yet, -1 dropped as it was stopped), its schedules, its media
-// files and a page of its log
+// in, 0 not yet, -1 dropped as it was stopped), its schedules, its todo
+// list, its media files and a page of its log
 export type SessionPage = SessionRow & {
   base: string; worktree: string; archived: boolean;
   runs: Array<{ n: number; prompt: string; status: Status; attempts: number; why: string; report: string; started: number; ended: number | null }>;
   says: Array<{ id: string; text: string; mode: Mode; heard: number; at: number }>;
   timers: Timer[];
+  todo: Item[];
   media: string[];
   log: Told[];
 };
@@ -111,6 +113,7 @@ type Offered = {
 
 type ChatSet = {
   timers    : Timer[];
+  todo      : Item[];
   mcp       : Plug[];
   skills    : Slash[];
   talk      : Talk | null;
@@ -145,7 +148,7 @@ export const MOVED = "(moved to the background after ";
 const MOVED_AS = new RegExp("\\" + MOVED + "\\d+ s as job (\\w+), pid ", "g");
 
 // what the view holds of one agent's chat
-const CHAT = ["busy", "wait", "importing", "limit", "queue", "sent", "sums", "again", "timers", "talk", "bg", "pick", "mcp", "skills", "parts", "turn", "nodes", "whole", "firsts", "open", "live", "minds"] as const;
+const CHAT = ["busy", "wait", "importing", "limit", "queue", "sent", "sums", "again", "timers", "todo", "talk", "bg", "pick", "mcp", "skills", "parts", "turn", "nodes", "whole", "firsts", "open", "live", "minds"] as const;
 type Chat = { [K in (typeof CHAT)[number]]: View[K] };
 
 // agent: the agent whose chat is wanted; on: whose chat the server sends
@@ -384,6 +387,7 @@ export function view_new(agent: string): View {
     sums      : null,
     again     : null,
     timers    : [],
+    todo      : [],
     mcp       : [],
     skills    : [],
     talk      : null,
@@ -561,8 +565,8 @@ export function view_copy(v: View, from: number): Server[] {
       nodes[id + "+" + n] = node;
     }
   }
-  const { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, skills, talk, bg, thinking } = v;
-  const state = { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, mcp, skills, talk, bg, thinking };
+  const { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, todo, mcp, skills, talk, bg, thinking } = v;
+  const state = { busy, wait, sums, again, importing, limit, queue, sent, pick, vendors, models, profiles, timers, todo, mcp, skills, talk, bg, thinking };
   return [{ $: "state", agent: v.agent, ...state }, { $: "know", nodes, whole }, { $: "view", parts, turn: v.turn }, { $: "live", live: v.live }];
 }
 

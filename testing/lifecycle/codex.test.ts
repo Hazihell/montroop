@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { err_code } from "../../Err.ts";
 import type { Job } from "../../Driver.ts";
 import { VERSION } from "../../Wire.ts";
-import { connect, fake, hold, signed, tag } from "../rig.ts";
+import { connect, fake, hold, signed, tag, tell } from "../rig.ts";
 
 // one of Montroop's tools a start offers
 const KIT = [{ name: "wipe", info: "Wipe the data.", schema: { type: "object", properties: {} } }];
@@ -13,7 +13,7 @@ const KIT = [{ name: "wipe", info: "Wipe the data.", schema: { type: "object", p
 // a Codex job on a data folder's ChatGPT plan, in a folder of its own
 function codex(home: string, more: Partial<Omit<Job, "dir">> = {}): Omit<Job, "dir"> {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "cwd-"));
-  return { account: { provider: "openai", id: "chatgpt", kind: "plan", dir: path.join(home, "codex") }, model: "gpt-6-luna", effort: "low", speed: "slow", system: "You are a test agent.", own: "", context: { resume: "", first: [], brief: "" }, cwd, write: true, tools: [], web: 0, ...more };
+  return { account: { provider: "openai", id: "chatgpt", kind: "plan", dir: path.join(home, "codex") }, model: "gpt-6-luna", effort: "low", speed: "slow", system: "You are a test agent.", own: "", context: { resume: "", first: [], run: [], brief: "" }, cwd, write: true, tools: [], web: 0, ...more };
 }
 
 // a server of the test's own for the holder in dir: each call of
@@ -108,18 +108,18 @@ test.concurrent("codex: a job that may not write has its file changes denied, as
   expect((await fake.seen("This job may not write: its edits are denied.")).some((x) => x.model !== "")).toBe(true);
 });
 
-test.concurrent("codex: a new thread's first message starts with the job's first blocks, after its prompt as instructions of the developer's", async () => {
+test.concurrent("codex: a new thread's first message starts with the job's first blocks, then its run's, after its prompt as instructions of the developer's", async () => {
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
-  const job = codex(home, { system: "You are the test agent " + t + ".", context: { resume: "", first: [{ text: "The view " + t + ".\n", mark: true }, { text: "Devices: none.\n", mark: false }], brief: "" } });
+  const job = codex(home, { system: "You are the test agent " + t + ".", context: { resume: "", first: [{ text: "The view " + t + ".\n", mark: true }, { text: "Devices: none.\n", mark: false }], run: [{ text: "The list " + t + ".\n", mark: false }], brief: "" } });
 
   expect((await hold(home, job, t + ": work")).at(-1)?.ev).toEqual({ k: "end", ok: true, text: "ok" });
   const input = ((await fake.body(t + ": work")) as { input: Array<{ role?: string; content?: Array<{ text?: string }> }> }).input;
   expect(input.filter((i) => i.role === "developer").some((i) => i.content?.some((c) => c.text === "You are the test agent " + t + "."))).toBe(true);
-  expect(input.findLast((i) => i.role === "user")?.content?.map((c) => c.text)).toEqual(["The view " + t + ".\n", "Devices: none.\n", t + ": work"]);
+  expect(input.findLast((i) => i.role === "user")?.content?.map((c) => c.text)).toEqual(["The view " + t + ".\n", "Devices: none.\n", "The list " + t + ".\n", t + ": work"]);
 });
 
-test.concurrent("codex: a later holder resumes the thread, its history and Montroop's tools kept", async () => {
+test.concurrent("codex: a later holder resumes the thread, its history and Montroop's tools kept, its first message starting with its run's blocks only", async () => {
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hold-"));
@@ -129,10 +129,13 @@ test.concurrent("codex: a later holder resumes the thread, its history and Montr
   const began = first.find((e) => e.k === "began");
   await fake.next(t + ": two", { what: "tool", calls: [["wipe", {}]] });
 
-  const told = (await hold(home, { ...job, context: { resume: String(began?.k === "began" && began.sdk), first: [], brief: "" } }, t + ": two", (d) => owner(d), dir, {}, { tools: KIT })).map((x) => x.ev).slice(first.length);
+  const told = (await hold(home, { ...job, context: { resume: String(began?.k === "began" && began.sdk), first: [{ text: "The view " + t + ".\n", mark: true }], run: [{ text: "The list " + t + ".\n", mark: false }], brief: "" } }, t + ": two", (d) => owner(d), dir, {}, { tools: KIT })).map((x) => x.ev).slice(first.length);
   expect(told.filter((e) => e.k === "began")).toEqual([]);
   expect(told as unknown[]).toContainEqual(expect.objectContaining({ k: "result", text: "done", error: false }));
-  expect(JSON.stringify(await fake.body(t + ": two"))).toContain(t + " first answer");
+  const body = JSON.stringify(await fake.body(t + ": two"));
+  expect(body).toContain(t + " first answer");
+  expect(body).toContain("The list " + t + ".");
+  expect(body).not.toContain("The view " + t + ".");
 });
 
 test.concurrent("codex: the ChatGPT sign-in stays Montroop's: a token due is refreshed by Montroop, and Codex keeps none of it", async () => {
@@ -175,19 +178,19 @@ test("codex: an access token the backend refuses has Codex ask Montroop's sign-i
   expect(renewals.map((x) => x.path + " " + x.answer)).toEqual(["/oauth/token 401"]);
 });
 
-test.concurrent("codex: its brief is told again after Codex compacts its thread", async () => {
+test.concurrent("codex: its brief and the server's latest word on its context are told again after Codex compacts its thread", async () => {
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
   // (Codex's own setting, in its home: it compacts past a thousand tokens)
   fs.mkdirSync(path.join(home, "codex"), { recursive: true });
   fs.writeFileSync(path.join(home, "codex", "config.toml"), "model_auto_compact_token_limit = 1000\n");
-  const job = codex(home, { context: { resume: "", first: [], brief: "The brief " + t + "." } });
+  const job = codex(home, { context: { resume: "", first: [], run: [{ text: "The list " + t + " at first.\n\n", mark: false }], brief: "The brief " + t + "." } });
   await fake.next(t + ": work", { what: "tool", calls: [["exec_command", { cmd: "echo " + t + "-ran" }]] });
 
-  const told = (await hold(home, job, t + ": work")).map((x) => x.ev);
+  const told = (await hold(home, job, t + ": work", (dir) => tell(dir, { $: "context", text: "The list " + t + " now.\n\n" }))).map((x) => x.ev);
   expect(told).toContainEqual({ k: "compacted" });
   expect(told.at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
-  expect((await fake.seen("Your task, as you were first given it:\n\nThe brief " + t + ".")).some((x) => x.model !== "")).toBe(true);
+  expect((await fake.seen("Your task, as you were first given it:\n\nThe brief " + t + ".\n\nThe list " + t + " now.")).some((x) => x.model !== "")).toBe(true);
 });
 
 test.concurrent("codex: the owner's own instructions for Codex are in its request", async () => {

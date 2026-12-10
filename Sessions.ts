@@ -43,6 +43,7 @@ import { Session, type Effect, type Kept, type Mode, type Run } from "./Session.
 import type { Wake } from "./Wake.ts";
 import { Team } from "./Team.ts";
 import * as Timer from "./Timer.ts";
+import { Todo } from "./Todo.ts";
 import { Tools, type By } from "./Tools.ts";
 import { clock, PICTURE, VIDEO, type SessionPage, type SessionRow, type Waits } from "./View.ts";
 import { Wire, type Ev, type Told } from "./Wire.ts";
@@ -170,6 +171,13 @@ export namespace Sessions {
         }
       };
     }, welcome, gone, call, took: (_, c) => Session.took(c), mine: (id) => Session.get(id) !== null });
+    Todo.watch((id) => {
+      if (Session.get(id) !== null) {
+        Session.set(id, {});
+        Holders.send(id, { $: "context", text: Todo.block(id).text });
+        HOOKS.change();
+      }
+    });
     Session.unsent().forEach(deliver);
     ring();
     for (const s of Session.list(null)) {
@@ -231,7 +239,7 @@ export namespace Sessions {
       }
       Setup.arm(s.agent, s.repo, s.worktree, s.dir);
     }
-    const job = { ...sub.job, context: { ...sub.job.context, resume: s.sdk }, tools: [] };
+    const job = { ...sub.job, context: { ...sub.job.context, resume: s.sdk, run: [Todo.block(s.id)] }, tools: [] };
     return Holders.launch(h, "Montroop subagent " + s.name, { job, prompt, tools: kit_of(s, sub) });
   }
 
@@ -312,9 +320,10 @@ export namespace Sessions {
     HOOKS.change();
   }
 
-  // a link's first message: the holder catches up with the messages it
-  // hasn't taken in
+  // a link's first message: the holder catches up with its todo list and
+  // the messages it hasn't taken in
   function welcome(id: string): void {
+    Holders.send(id, { $: "context", text: Todo.block(id).text });
     Session.unheard(id).filter((say) => say.mode !== "queue").forEach((say) => Holders.send(id, { $: "say", id: say.id, text: say.text }));
   }
 
@@ -673,6 +682,7 @@ export namespace Sessions {
     Session.quiet(id);
     ring();
     Session.set(id, { archived: 1 });
+    Todo.drop(id);
     Holders.forget(holder(s));
     LATELY.delete(id);
     TRIED.delete(id);
@@ -736,6 +746,7 @@ export namespace Sessions {
       runs      : Session.runs(s.id).map(({ n: k, prompt, status, attempts, why, report, started, ended }) => ({ n: k, prompt, status, attempts, why, report, started, ended })),
       says      : Session.says(s.id).map(({ id, text, mode, heard, at }) => ({ id, text, mode, heard, at })),
       timers    : Session.timers(s.id),
+      todo      : Todo.items(s.id),
       media     : media(s),
       log       : log(s.id, after, n, before),
     };
@@ -911,7 +922,7 @@ export namespace Sessions {
       const kept: Record<string, string> = PICTURE.test(name) || VIDEO.test(name) ? {} : { "content-type": "application/octet-stream", "content-disposition": "attachment" };
       return at !== null && (await at.exists()) ? new Response(at, { headers: { "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", ...kept } }) : new Response("not found", { status: 404 });
     }
-    const m = /^\/api\/sessions(?:\/([0-9a-f]{8})(?:\/(say|resume|stop|archive|seen))?)?$/.exec(p);
+    const m = /^\/api\/sessions(?:\/([0-9a-f]{8})(?:\/(say|resume|stop|archive|seen|todo))?)?$/.exec(p);
     if (m === null) {
       return Response.json({ error: "No such subagent call." }, { status: 404 });
     }
@@ -946,6 +957,11 @@ export namespace Sessions {
       case "say": {
         const sent = say(id, text("text"), text("request") || crypto.randomUUID(), text("mode") === "queue" ? "queue" : "steer");
         return typeof sent === "string" ? out(null, { sent: SENT[sent] }) : out(sent.why);
+      }
+      case "todo": {
+        const s = Session.get(id);
+        const items = s === null || s.archived !== 0 ? "No subagent " + id + "." : Todo.change(id, rec(body) ? body : {});
+        return typeof items === "string" ? out(items) : out(null, { todo: items });
       }
       case "seen": {
         const s = Session.get(id);

@@ -18,7 +18,7 @@ import { AskAI } from "./AskAI.ts";
 import { BIN } from "./Browser.ts";
 import { ClaudeSub } from "./ClaudeSub.ts";
 import { MCP_VERSION } from "./Mcp.ts";
-import type { Driver, End, Io, Job } from "./Driver.ts";
+import { retold, type Driver, type End, type Io, type Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
 import { get, list, rec, str } from "./Json.ts";
 import { Limit } from "./Limit.ts";
@@ -35,8 +35,9 @@ const ENV = {
 // it doesn't act past the holder's control or its own run: no workflows,
 // teammates or messages to other sessions, no schedules, wakeups, remote
 // triggers or monitors that fire after its turn, no switching worktrees;
-// and it asks no one: what it can't settle goes in its result
-const DISALLOWED = ["Workflow", "ListAgents", "SendMessage", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "Monitor", "PushNotification", "EnterWorktree", "ExitWorktree", "AskUserQuestion"];
+// it asks no one: what it can't settle goes in its result; and it keeps
+// Montroop's todo list, which the user sees, not a list of its own
+const DISALLOWED = ["Workflow", "ListAgents", "SendMessage", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "Monitor", "PushNotification", "EnterWorktree", "ExitWorktree", "AskUserQuestion", "TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
 
 // what a job that may not write is denied
 const EDITS = ["Edit", "Write", "NotebookEdit"];
@@ -50,9 +51,6 @@ const SETTINGS = {
 };
 
 const HOUR = { type: "ephemeral", ttl: "1h" };
-
-// what a brief told again after a compaction starts with
-const AGAIN = "Your task, as you were first given it:\n\n";
 
 // what a turn's messages told of a usage limit: Claude Code's latest word
 // on it, whether a request was refused for one, whether it runs on extra
@@ -86,8 +84,7 @@ export namespace Code {
     const sdk = await ClaudeSub.sdk();
     const dir = signed_in(job);
     const c = job.context;
-    const brief = c.brief;
-    const first = c.resume === "" ? c.first.filter((b) => b.text !== "") : [];
+    const first = [...(c.resume === "" ? c.first : []), ...c.run].filter((b) => b.text !== "");
     const marked = first.findLastIndex((b) => b.mark);
     const env = Object.fromEntries(Object.entries(ClaudeSub.bare_env()).filter(([k]) => k !== "DISABLE_AUTO_COMPACT"));
     // the API refuses an hour's mark after Claude Code's own 5 minutes'
@@ -123,7 +120,7 @@ export namespace Code {
       canUseTool                 : (_, input) => Promise.resolve({ behavior: "allow", updatedInput: input }),
       hooks                      : {
         PostToolBatch : [{ hooks: [() => Promise.resolve(cut(watch, false))] }],
-        SessionStart  : [{ hooks: [(input) => Promise.resolve(again(input, brief))] }],
+        SessionStart  : [{ hooks: [(input) => Promise.resolve(again(input, retold(job, io)))] }],
       },
     } });
     for await (const msg of q) {
@@ -166,10 +163,8 @@ export namespace Code {
     return job.account.dir;
   }
 
-  // after a compaction, the brief told again: what the compaction summed
-  // up keeps nothing of a brief given once
-  function again(input: HookInput, brief: string): SyncHookJSONOutput {
-    return input.hook_event_name === "SessionStart" && input.source === "compact" && brief !== "" ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: AGAIN + brief } } : {};
+  function again(input: HookInput, text: string): SyncHookJSONOutput {
+    return input.hook_event_name === "SessionStart" && input.source === "compact" && text !== "" ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } } : {};
   }
 
   // texts as a message's blocks, the one at mark (-1: none) ending an

@@ -24,7 +24,9 @@
 // or replied event, a welcome's questions, a say's answer or an answer's
 // answers; 10: nothing waits on the owner: no ask rules or scratch
 // folders in a hello, no rules or answer message, no ask, answered or
-// dropped event, a welcome's asks, or repos either way).
+// dropped event, a welcome's asks, or repos either way; 11: a job's
+// context has its run's blocks, and the server tells a subagent's holder
+// what it adds to its run's context).
 
 import type * as net from "node:net";
 import type { Out } from "./Agent.ts";
@@ -68,20 +70,23 @@ export type Ev =
 
 export type Told = { seq: number; at: number; ev: Ev };
 
-export const VERSION = 10;
+export const VERSION = 11;
 
 const CLIP = 2000;
 
 // say: a message for the run (from and imgs: a main turn's, who sent it
 // and its pictures); result: what a call did, kept by the server till the
-// holder took it; poke: the owner says the usage limits were reset, so a
-// wait for one asks again; stop: a main turn is stopped; wake: a main
-// turn's wait for a busy service asks again now
+// holder took it; context: what the server adds to a run's context now,
+// told again after its provider compacts it (Driver's Io); poke: the
+// owner says the usage limits were reset, so a wait for one asks again;
+// stop: a main turn is stopped; wake: a main turn's wait for a busy
+// service asks again now
 export type ToHold =
   | { $: "hello"; v: number; ack: number }
   | { $: "ack"; seq: number }
   | { $: "say"; id: string; text: string; from?: string; imgs?: Img[] }
   | { $: "result"; id: string; out: Out }
+  | { $: "context"; text: string }
   | { $: "poke" }
   | { $: "stop" }
   | { $: "wake" };

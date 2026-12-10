@@ -90,7 +90,7 @@ export namespace Loop {
       if (text === null) {
         return { ok: true, text: "" };
       }
-      keep([{ $: "User", parts: [...(items.length === 0 ? c.first : []), { text, mark: false }].filter((b) => b.text !== ""), imgs: [] }]);
+      keep([{ $: "User", parts: [...(items.length === 0 ? c.first : []), ...c.run, { text, mark: false }].filter((b) => b.text !== ""), imgs: [] }]);
       for (;;) {
         keep(await steered(io, items));
         const step = await Agent.step(wire, run, key, (max) => wire.body(ask, items, job.tools, max), items);

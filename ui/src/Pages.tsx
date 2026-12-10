@@ -8,7 +8,7 @@ import { Back } from "./Back.tsx";
 import { MOODS, mood_of, show, useMontroop, work_mood, works_said } from "./Montroop.ts";
 import { Minis, type Mini } from "./Minis.tsx";
 import { work_seed } from "./Works.tsx";
-import { Context, RunList } from "./Panel.tsx";
+import { Context, RunList, Todos } from "./Panel.tsx";
 
 // what is shown stays drawn, leaving, after it closes, until it says it
 // is gone
@@ -113,6 +113,21 @@ export function Running({ agent }: { agent: string }): ReactNode {
       </header>
       {name === "" ? null : <p className="lede -mt-1 pb-1">{name}'s submons, background jobs and timers.</p>}
       <div className="scroll pb-4"><RunList agent={agent} /></div>
+    </section>
+  );
+}
+
+export function Todo({ agent }: { agent: string }): ReactNode {
+  const name = useMontroop((s) => s.team.find((m) => m.id === agent)?.name ?? "");
+  useHold(agent);
+  return (
+    <section className="page">
+      <header className="head pl-3.5">
+        <Back to={"/a/" + agent} label="Back to the chat" />
+        <h1 className="truncate pl-1.5">Todo</h1>
+      </header>
+      {name === "" ? null : <p className="lede -mt-1 pb-1">{name} keeps its plan here, and what you leave for later. The ring ticks an item; its text opens it to edit.</p>}
+      <div className="scroll pb-4"><Todos agent={agent} /></div>
     </section>
   );
 }

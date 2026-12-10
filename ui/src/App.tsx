@@ -5,7 +5,7 @@ import { Avatar, Face, look_of } from "./Avatar.tsx";
 import { Composer } from "./Composer.tsx";
 import { intro_end, MOODS, mood_of, noted, show, useMontroop, welcomed } from "./Montroop.ts";
 import { Back, steps_of, turn, TURNS, useBack, useEdgeBack, useStep } from "./Back.tsx";
-import { Agents, Memory, Running, useLeaving, usePop } from "./Pages.tsx";
+import { Agents, Memory, Running, Todo, useLeaving, usePop } from "./Pages.tsx";
 import { Menu, Panel, useGoing } from "./Panel.tsx";
 import { list_set, panel_set, usePrefs } from "./Prefs.ts";
 import { Timeline } from "./Timeline.tsx";
@@ -109,8 +109,8 @@ function useMedia(query: MediaQueryList): boolean {
 
 // where the ground's lamps sit for each screen
 function lamps(path: string): string {
-  const own = /^\/a\/[^/]+\/(running|memory|tree|w)\b/.exec(path)?.[1];
-  return own === "tree" ? "memory" : own === "w" ? "running" : own ?? (/^\/a\/[^/]+$/.test(path) ? "chat" : "team");
+  const own = /^\/a\/[^/]+\/(running|todo|memory|tree|w)\b/.exec(path)?.[1];
+  return own === "tree" ? "memory" : own === "w" || own === "todo" ? "running" : own ?? (/^\/a\/[^/]+$/.test(path) ? "chat" : "team");
 }
 
 // the view transition's own animations, once they have started: a phone
@@ -336,12 +336,13 @@ const fresh    = createRoute({ getParentRoute: () => root, path: "/new", compone
 const edit     = createRoute({ getParentRoute: () => root, path: "/a/$agent/edit", component: () => <AgentPage agent={edit.useParams().agent} /> });
 const look     = createRoute({ getParentRoute: () => root, path: "/a/$agent/look", component: () => <Look agent={look.useParams().agent} /> });
 const running  = createRoute({ getParentRoute: () => root, path: "/a/$agent/running", component: () => <Running agent={running.useParams().agent} /> });
+const todo     = createRoute({ getParentRoute: () => root, path: "/a/$agent/todo", component: () => <Todo agent={todo.useParams().agent} /> });
 const work     = createRoute({ getParentRoute: () => root, path: "/a/$agent/w/$id", component: () => <WorkPage key={work.useParams().id} agent={work.useParams().agent} id={work.useParams().id} /> });
 const memory   = createRoute({ getParentRoute: () => root, path: "/a/$agent/memory", component: () => <Memory agent={memory.useParams().agent} /> });
 const tree     = createRoute({ getParentRoute: () => root, path: "/a/$agent/tree", component: () => <Tree agent={tree.useParams().agent} /> });
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: Settings });
 
-export const router = createRouter({ routeTree: root.addChildren([home, chat, fresh, edit, look, running, work, memory, tree, settings]), defaultViewTransition: TURNS && { types: turn } });
+export const router = createRouter({ routeTree: root.addChildren([home, chat, fresh, edit, look, running, todo, work, memory, tree, settings]), defaultViewTransition: TURNS && { types: turn } });
 
 declare module "@tanstack/react-router" {
   interface Register {
