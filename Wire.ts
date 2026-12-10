@@ -75,7 +75,7 @@ export type Ev =
 
 export type Told = { seq: number; at: number; ev: Ev };
 
-export const VERSION = 11;
+export const VERSION = 12;
 
 const CLIP = 2000;
 
