@@ -30,6 +30,7 @@ import { call_gist, call_parse } from "./Call.ts";
 import * as config from "./Config.ts";
 import { Hold } from "./Hold.ts";
 import { Holders, type Holder } from "./Holders.ts";
+import { Limit } from "./Limit.ts";
 import { err_why } from "./Err.ts";
 import { get, parse, rec, str, text_of } from "./Json.ts";
 import { Owner } from "./Owner.ts";
@@ -122,11 +123,17 @@ const FILE = /^[\w][\w.-]{0,200}$/;
 
 // what each session's log told lately, once known, as far as seq: its
 // latest line; the reset of the usage limit it waits on (null: none; a
-// new holder waits on none till it says so); the tokens of its latest
+// new holder waits on none till it says so) and whether it's extra
+// usage's; the tokens of its latest
 // request (null: none yet) and the window its provider told it measures
 // them against (null: none told)
-type Lately = { seq: number; last: string; until: number | null; used: number | null; window: number | null };
+type Lately = { seq: number; last: string; until: number | null; extra: boolean; used: number | null; window: number | null };
 const LATELY = new Map<string, Lately>();
+
+// the server's stand-ins for its runs' waits on usage limits (stand_in),
+// by session
+const STANDS = new Map<string, AbortController>();
+
 // the wakes being delivered
 const SENDING = new Set<string>();
 // the calls of Montroop's tools running here, by id, with their session
@@ -184,6 +191,10 @@ export namespace Sessions {
       if (s.status === "running") {
         Session.calls(s.id).filter((c) => c.out === null).forEach((c) => Tools.adopt(tools, s.agent, c.tool, args_of(c.input), c.id));
         Holders.adopt(s.id);
+        const { until, extra } = lately(s);
+        if (until !== null && until > Date.now()) {
+          stand_in(s.id, until, extra);
+        }
       } else if (s.status === "stopped" && Holders.alive(holder(s))) {
         Holders.stop(holder(s));
       }
@@ -314,6 +325,7 @@ export namespace Sessions {
         after(id, Session.move(id, "failed", GONE, { about: "gone " + attempt(run), text: GONE + ": send it a message to go on" }) ?? []);
       }
     }
+    STANDS.get(id)?.abort();
     release(id);
     tidy(id, false);
     reap(id);
@@ -373,7 +385,38 @@ export namespace Sessions {
     if (known !== undefined) {
       LATELY.set(id, lately_after(known, told));
     }
+    const ev = told.ev;
+    if (ev.k === "lifted") {
+      Limit.lift(ev.key);
+    } else if (ev.k === "limit") {
+      stand_in(id, ev.until, ev.extra === true);
+    } else if (GOES_ON.has(ev.k)) {
+      STANDS.get(id)?.abort();
+    }
     return fx;
+  }
+
+  // a run's wait on a usage limit till until, as one of the server's own:
+  // what wakes the waits on its account, or has the service asked whether
+  // its limit is gone, has the run ask again (extra: one for extra usage,
+  // which only its reset ends)
+  function stand_in(id: string, until: number, extra: boolean): void {
+    STANDS.get(id)?.abort();
+    const s = Session.get(id);
+    if (s === null) {
+      return;
+    }
+    const stop = new AbortController();
+    STANDS.set(id, stop);
+    const ask = () => Holders.send(id, { $: "lifted" });
+    void Limit.wait(account(s), until - Date.now(), stop.signal, { probe: ask, extra }).then(() => {
+      if (STANDS.get(id) === stop) {
+        STANDS.delete(id);
+      }
+      if (!stop.signal.aborted) {
+        ask();
+      }
+    });
   }
 
   // what a change to the record leaves to do, done once it's in
@@ -721,9 +764,13 @@ export namespace Sessions {
     return s.provider === "openai" ? (s.account === "key" ? "openai-api" : "openai-sub") : s.account === "key" ? "claude-api" : "claude-sub";
   }
 
+  function account(s: Session): { vendor: Vendor; account: string } {
+    return { vendor: vendor(s), account: s.account };
+  }
+
   // what its log told lately, read from it the first time
   function lately(s: Session): Lately {
-    const known = LATELY.get(s.id) ?? Hold.told(s.dir).reduce(lately_after, { seq: 0, last: line(s.last, LINE), until: null, used: null, window: null });
+    const known = LATELY.get(s.id) ?? Hold.told(s.dir).reduce(lately_after, { seq: 0, last: line(s.last, LINE), until: null, extra: false, used: null, window: null });
     LATELY.set(s.id, known);
     return known;
   }
@@ -733,7 +780,7 @@ export namespace Sessions {
       return l;
     }
     const last = latest_of(t.ev);
-    return { seq: t.seq, last: last === "" ? l.last : last, until: t.ev.k === "limit" ? t.ev.until : GOES_ON.has(t.ev.k) ? null : l.until, used: t.ev.k === "used" ? t.ev.tokens : l.used, window: t.ev.k === "used" && t.ev.window !== undefined ? t.ev.window : l.window };
+    return { seq: t.seq, last: last === "" ? l.last : last, until: t.ev.k === "limit" ? t.ev.until : GOES_ON.has(t.ev.k) ? null : l.until, extra: t.ev.k === "limit" ? t.ev.extra === true : l.extra, used: t.ev.k === "used" ? t.ev.tokens : l.used, window: t.ev.k === "used" && t.ev.window !== undefined ? t.ev.window : l.window };
   }
 
   // the session's page, with a page of its log (log)
@@ -887,7 +934,7 @@ export namespace Sessions {
   function read(s: Session, after: number | null, n: number): string {
     const p = page(s, 0, Infinity, null);
     const run = p.runs.at(-1) ?? null;
-    const all = p.log.filter((t) => !["began", "heard", "compacted", "used"].includes(t.ev.k));
+    const all = p.log.filter((t) => !["began", "heard", "compacted", "used", "lifted"].includes(t.ev.k));
     const shown = after === null ? all.slice(-TAIL) : all.filter((t) => t.seq > after).slice(0, Math.min(Math.max(1, n), LINES_MOST));
     const more = after !== null && shown.length > 0 && all.at(-1) !== shown.at(-1);
     const where = { folder: "Folder " + p.worktree, detached: "Worktree " + p.worktree + " at " + p.base + ", on no branch", branch: "Branch " + p.branch + " from " + p.base + ", worktree " + p.worktree }[place(s)];

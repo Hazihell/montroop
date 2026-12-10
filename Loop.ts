@@ -58,7 +58,7 @@ export namespace Loop {
   export function limits(io: Io): (ev: Event) => void {
     return (ev) => {
       if (ev.$ === "Limit" && ev.limit !== null && ev.limit.known) {
-        io.emit({ k: "limit", until: ev.limit.until });
+        io.emit({ k: "limit", until: ev.limit.until, extra: ev.limit.extra });
       }
     };
   }

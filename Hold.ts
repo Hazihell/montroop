@@ -19,7 +19,7 @@ import type { End, Inbox, Io, Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
 import { get, rec, str } from "./Json.ts";
 import type { Spec } from "./Machine.ts";
-import { Limit, type Limits } from "./Limit.ts";
+import { LIFTED, Limit, type Limits } from "./Limit.ts";
 import { MCP_VERSION, NAME_MOST } from "./Mcp.ts";
 import { Providers } from "./Providers.ts";
 import { reap } from "./Service.ts";
@@ -76,6 +76,11 @@ const READ = new Map<string, { at: number; told: Told[] }>();
 // how long a holder whose run is over waits for the server to take what
 // it has not acked yet; the rest stays in the log
 const LINGER = 60e3;
+
+// how often a holder tells the server at most that a call ran within its
+// account's plan (Limit.lift), later ones that minute told at its end: its
+// log grows by a line a minute at most
+const TELL = 60e3;
 
 export namespace Hold {
 
@@ -141,6 +146,8 @@ export namespace Hold {
       Wire.ack(h.out, Number(msg.seq) || 0);
     } else if (msg.$ === "poke") {
       Limit.resume();
+    } else if (msg.$ === "lifted") {
+      Limit.wake();
     } else if (msg.$ === "result" && typeof msg.id === "string") {
       const sent = h.calls.get(msg.id);
       h.calls.delete(msg.id);
@@ -155,6 +162,9 @@ export namespace Hold {
       }
       put(h.box, { id: msg.id, text: msg.text, from: "", imgs: [] });
       h.emit({ k: "heard", id: msg.id });
+      // a message asks the service again rather than wait out a usage
+      // limit that may be gone
+      Limit.wake();
     } else if (msg.$ === "context" && typeof msg.text === "string") {
       h.context = msg.text;
     } else if (msg.$ === "stop") {
@@ -314,6 +324,16 @@ export namespace Hold {
       fs.writeSync(log, JSON.stringify(told) + "\n");
       Wire.send(h.conn, { $: "ev", ...told });
     };
+    Limit.polled();
+    const told = new Map<string, number>();
+    LIFTED.add((key) => {
+      const last = told.get(key) ?? -Infinity;
+      const at = Math.max(Date.now(), last + TELL);
+      if (last < Date.now()) {
+        told.set(key, at);
+        setTimeout(() => h.emit({ k: "lifted", key }), at - Date.now());
+      }
+    });
 
     fs.rmSync(start.sock, { force: true });
     const server = net.createServer((s) => {

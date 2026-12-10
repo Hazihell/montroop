@@ -135,15 +135,18 @@ export namespace Code {
         tasks = msg.tasks.filter((t) => t.ambient !== true).length;
       }
       seen(watch, msg);
+      if (msg.type === "rate_limit_event") {
+        ClaudeSub.note(msg.rate_limit_info, limit.ask);
+      }
       told_of(msg).forEach(io.emit);
       used_of(msg, asked).forEach(io.emit);
       if (msg.type === "result") {
         end = outcome(msg);
-        const until = limited(watch, end.ok);
-        if (until !== undefined) {
+        const cut = limited(watch, end.ok);
+        if (cut !== undefined) {
           box.pause();
           limit.n += 1;
-          void Limit.hit(limit, until, true, end.text).then(() => box.put(Anthropic.content([go_on()], [])));
+          void Limit.hit(limit, cut.until, true, end.text, cut.extra).then(() => box.put(Anthropic.content([go_on()], [])));
           continue;
         }
         limit.n = 0;
@@ -279,14 +282,15 @@ export namespace Code {
     l.hit ||= msg.type === "assistant" && msg.error === "rate_limit";
   }
 
-  // at a turn's end: whether a usage limit cut it, and when it resets
-  // (null: not told; undefined: no limit cut it); the turn's word on it
-  // dropped for the next
-  function limited(l: Limits, ok: boolean): number | null | undefined {
+  // at a turn's end: whether a usage limit cut it (undefined: none), when
+  // it resets (null: not told) and whether it's extra usage, not a
+  // refusal; the turn's word on it dropped for the next
+  function limited(l: Limits, ok: boolean): { until: number | null; extra: boolean } | undefined {
     const cut = ClaudeSub.limit_ended(ok && l.cut !== "over", l.hit, l.over, l.info);
     const until = l.info === null ? null : ClaudeSub.reset(l.info);
+    const extra = ClaudeSub.extra(l.hit, l.over, l.info);
     Object.assign(l, { info: null, hit: false, over: false, cut: null });
-    return cut ? until : undefined;
+    return cut ? { until, extra } : undefined;
   }
 
   // after a batch of tool calls, the turn stops with their results in:

@@ -4,6 +4,7 @@ import { clip_page, text_pages } from "./Clip.ts";
 import * as config from "./Config.ts";
 import { Disk } from "./Disk.ts";
 import { err_why } from "./Err.ts";
+import { Limit } from "./Limit.ts";
 import { Pick } from "./Pick.ts";
 import * as Prompts from "./Prompts.ts";
 import type { Timer } from "./Timer.ts";
@@ -768,6 +769,10 @@ export namespace Memory {
     });
   }
 
+  export function wake(mem: Memory): void {
+    mem.calls.forEach((_, call) => call.wake());
+  }
+
   export function stop(mem: Memory): void {
     mem.done = true;
     mem.calls.forEach((_, call) => call.stop());
@@ -836,7 +841,7 @@ export namespace Memory {
 
   export function ask(mem: Memory, l: number, i: number, blocks: Block[]): Call {
     const own = Memory.served(mem, l, i) === "compactor";
-    const repick = () => Pick.ask(config.COMPACTOR);
+    const repick = () => ({ ...Pick.ask(config.COMPACTOR), account: mem.share().account });
     const told: { again: Again | null } = { again: null };
     return AskAI.ask({ ...mem.share(), ...repick(), blocks, patient: true, repick, yields: own ? undefined : mem.dir, who: own ? "compactor" : "import" }, (ev) => Memory.heard(mem, own, ev, told));
   }
@@ -1018,7 +1023,10 @@ export namespace Memory {
     return { parts: view.filter((part) => part !== null), size, gone };
   }
 
+  // a turn's wait for its memory, which first has the service asked
+  // whether a usage limit its compactor waits out is gone
   export function settle(mem: Memory, end: number, signal: AbortSignal): Promise<string | null> {
+    AskAI.falls(Pick.ask(config.COMPACTOR)).forEach((p) => Limit.recheck({ vendor: p.vendor, account: mem.share().account }));
     return new Promise((resolve) => {
       const check = () => {
         const built = Memory.first(mem) >= end;
