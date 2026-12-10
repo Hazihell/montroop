@@ -190,7 +190,7 @@ export namespace Codex {
         const at = { id: "", last: "", end, early: [] as string[] };
         turn = at;
         const opened = await Promise.race([
-          server.ask("turn/start", { threadId: thread, input: texts.map(input), ...(job.effort === "" ? {} : { effort: job.effort }) }).then((r) => str(get(get(r, "turn"), "id")) ?? "", (err: unknown) => new Error(err_why(err))),
+          inputs(server, job.cwd, texts).then((input) => server.ask("turn/start", { threadId: thread, input, ...(job.effort === "" ? {} : { effort: job.effort }) })).then((r) => str(get(get(r, "turn"), "id")) ?? "", (err: unknown) => new Error(err_why(err))),
           server.gone.then((why) => new Error(why)),
         ]);
         if (opened instanceof Error) {
@@ -378,6 +378,20 @@ export namespace Codex {
 
   function input(text: string): object {
     return { type: "text", text, text_elements: [] };
+  }
+
+  // a turn's messages as Codex's input: each one that starts with a
+  // skill's /name after that skill, as Codex lists it for the folder cwd,
+  // so Codex reads it in as its own invocation does (it reads skills in
+  // only as a turn starts: a steer stays text)
+  async function inputs(server: Server, cwd: string, texts: string[]): Promise<object[]> {
+    const named = (text: string) => /^\/(\S+)/.exec(text)?.[1];
+    const listed = texts.some((t) => named(t) !== undefined) ? list(get(list(get(await server.ask("skills/list", { cwds: [cwd] }).catch(() => null), "data"))[0], "skills")) : [];
+    return texts.flatMap((text) => {
+      const skill = listed.find((x) => get(x, "name") === named(text) && get(x, "enabled") !== false);
+      const at = str(get(skill, "path"));
+      return [...(at === undefined ? [] : [{ type: "skill", name: get(skill, "name"), path: at }]), input(text)];
+    });
   }
 
   // a request of Codex's: an approval, accepted but for a file change of

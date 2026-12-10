@@ -193,6 +193,23 @@ test.concurrent("codex: its brief and the server's latest word on its context ar
   expect((await fake.seen("Your task, as you were first given it:\n\nThe brief " + t + ".\n\nThe list " + t + " now.")).some((x) => x.model !== "")).toBe(true);
 });
 
+// a user's skill, in the owner's ~/.agents/skills of a home of its own
+function skilled(name: string, body: string): string {
+  const user = fs.mkdtempSync(path.join(os.tmpdir(), "user-"));
+  fs.mkdirSync(path.join(user, ".agents", "skills", name), { recursive: true });
+  fs.writeFileSync(path.join(user, ".agents", "skills", name, "SKILL.md"), "---\nname: " + name + "\ndescription: A test skill.\n---\n\n" + body + "\n");
+  return user;
+}
+
+test.concurrent("codex: a message that starts with a skill's /name invokes that skill, as the user typing it would", async () => {
+  const t = tag();
+  const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
+  const user = skilled("probe-" + t, "Steps of the skill " + t + ".");
+
+  expect((await hold(home, codex(home), "/probe-" + t + " fix it", undefined, undefined, { HOME: user })).at(-1)?.ev).toEqual({ k: "end", ok: true, text: "ok" });
+  expect(JSON.stringify(await fake.body("Steps of the skill " + t + "."))).toContain("/probe-" + t + " fix it");
+});
+
 test.concurrent("codex: the owner's own instructions for Codex are in its request", async () => {
   const t = tag();
   const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));

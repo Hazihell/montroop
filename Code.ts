@@ -16,7 +16,7 @@ import type { HookInput, McpSdkServerConfigWithInstance, Options, SDKMessage, SD
 import { Anthropic } from "./Anthropic.ts";
 import { AskAI } from "./AskAI.ts";
 import { BIN } from "./Browser.ts";
-import { ClaudeSub } from "./ClaudeSub.ts";
+import { CODE_ENV, ClaudeSub } from "./ClaudeSub.ts";
 import { MCP_VERSION } from "./Mcp.ts";
 import { retold, type Driver, type End, type Io, type Job } from "./Driver.ts";
 import { err_why } from "./Err.ts";
@@ -26,11 +26,6 @@ import { Loop } from "./Loop.ts";
 import type { Spec } from "./Machine.ts";
 import * as Prompts from "./Prompts.ts";
 import { MCP, Wire, type Ev } from "./Wire.ts";
-
-const ENV = {
-  CLAUDE_AGENT_SDK_CLIENT_APP              : "montroop",
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC : "1",
-};
 
 // it doesn't act past the holder's control or its own run: no workflows,
 // teammates or messages to other sessions, no schedules, wakeups, remote
@@ -108,7 +103,7 @@ export namespace Code {
       model                      : job.model === "" ? undefined : job.model,
       effort                     : job.effort === "" ? undefined : job.effort as Options["effort"],
       pathToClaudeCodeExecutable : ClaudeSub.bin(),
-      env                        : { ...env, ...ENV, ...ttl, ...ClaudeSub.home(dir), PATH: [path.join(job.dir, BIN), env.PATH].filter((p) => p !== undefined).join(path.delimiter) },
+      env                        : { ...env, ...CODE_ENV, ...ttl, ...ClaudeSub.home(dir), PATH: [path.join(job.dir, BIN), env.PATH].filter((p) => p !== undefined).join(path.delimiter) },
       systemPrompt               : { type: "preset", preset: "claude_code", append: [job.system, job.own].filter((s) => s !== "").join("\n\n") },
       tools                      : { type: "preset", preset: "claude_code" },
       settingSources             : ["user", "project", "local"],
