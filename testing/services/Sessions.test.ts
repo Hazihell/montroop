@@ -69,7 +69,7 @@ test("an agent's subagent tool lists each lead's workers under it, and a lead's 
 
 test("stopping a failed subagent stops it", () => {
   const s = Session.add({ id: "4b000001", name: "broke", agent: "owner4", repo: "", base: "", branch: "", worktree: "/scratch/owner4/sessions/broke", provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, dir: path.join(DIR, "sessions", "4b000001"), script: "", parent: "", report: "agent", ephemeral: 0 }, "a task that fails");
-  Session.move(s.id, "failed", "it broke", null);
+  Session.move(s.id, "failed", "it broke", null, () => false);
   expect(Sessions.act("owner4", { action: "stop", name: "broke" }, { as: "agent" }).text).toStartWith("Stopped broke. Its folder stays");
   expect(Session.get(s.id)?.status).toBe("stopped");
 });

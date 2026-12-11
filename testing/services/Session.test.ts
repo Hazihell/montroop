@@ -12,6 +12,9 @@ import type { Ev } from "../../Wire.ts";
 
 let made = 0;
 
+// no device runs a job for any session
+const none = (): boolean => false;
+
 // a subagent's record, as the subagent tool makes it; parent: the lead
 // that started it ("": its agent)
 function session(name = "s" + ++made, report: Report = "agent", parent = ""): Session {
@@ -20,7 +23,7 @@ function session(name = "s" + ++made, report: Report = "agent", parent = ""): Se
 }
 
 function told(s: Session, seq: number, ev: Ev): Effect[] {
-  return Session.apply(s.id, { seq, at: 1000 + seq, ev });
+  return Session.apply(s.id, { seq, at: 1000 + seq, ev }, none);
 }
 
 function woke(fx: Effect[]): string[] {
@@ -79,7 +82,7 @@ test("one that reports to no one never wakes its agent: not as it ends, or is st
   expect(woke(told(s, 1, { k: "end", ok: true, text: "Done." }))).toEqual([]);
   expect(Session.run(s.id)).toMatchObject({ status: "done", report: "Done." });
   const stopped = session("hushed", "none");
-  expect(woke(Session.move(stopped.id, "stop", "", { about: "stop 1.1", text: "by the user." }) ?? [])).toEqual([]);
+  expect(woke(Session.move(stopped.id, "stop", "", { about: "stop 1.1", text: "by the user." }, none) ?? [])).toEqual([]);
 });
 
 test("a usage limit wakes no one, for an agent's subagent or a lead's worker, and it stays at work", () => {
@@ -105,7 +108,7 @@ test("the messages a run didn't take in start the next run on them when it ends"
 test("a stop drops the messages not taken in", () => {
   const s = session();
   Session.say({ id: s.id + "/r1", session: s.id, text: "Later.", mode: "queue", at: 1 });
-  Session.move(s.id, "stop", "", null);
+  Session.move(s.id, "stop", "", null, none);
   expect(Session.get(s.id)?.status).toBe("stopped");
   expect(Session.says(s.id).map((x) => x.heard)).toEqual([-1]);
 });
@@ -113,8 +116,8 @@ test("a stop drops the messages not taken in", () => {
 test("the server's own step out of work is taken once", () => {
   const s = session("lost");
   const note = { about: "gone 1.1", text: "its holder ended before the run did: send it a message to go on" };
-  expect(woke(Session.move(s.id, "failed", "its holder ended before the run did", note) ?? [])).toEqual([wake_text("subagent", "lost", "failed: its holder ended before the run did: send it a message to go on")]);
-  expect(Session.move(s.id, "failed", "its holder ended before the run did", note)).toBeNull();
+  expect(woke(Session.move(s.id, "failed", "its holder ended before the run did", note, none) ?? [])).toEqual([wake_text("subagent", "lost", "failed: its holder ended before the run did: send it a message to go on")]);
+  expect(Session.move(s.id, "failed", "its holder ended before the run did", note, none)).toBeNull();
 });
 
 test("a session at work can't start another run; a done one runs again as its next run, a failed one tries its run again", () => {
@@ -182,7 +185,7 @@ test("a lead's worker reports to the lead, not to their agent, as it ends or is 
   const fx = told(w, 1, { k: "end", ok: true, text: "Merged." });
   expect([woke(fx), to(fx)]).toEqual([[wake_text("subagent", "worker", "done: Merged.")], [lead.id]]);
   expect(Session.again(w.id, "Once more.")).not.toBeNull();
-  expect(to(Session.move(w.id, "stop", "", { about: "stop 2.1", text: "by the user." }) ?? [])).toEqual([lead.id]);
+  expect(to(Session.move(w.id, "stop", "", { about: "stop 2.1", text: "by the user." }, none) ?? [])).toEqual([lead.id]);
 });
 
 test("a lead done while a worker of its runs, a schedule of its is kept or a wake waits for it says nothing; once its last worker that reports to no one ends, its done comes, with its last reply, once", () => {
@@ -211,7 +214,7 @@ test("a lead done whose last worker, one that reports to no one, is stopped by t
   const w = session("silent", "none", lead.id);
   told(lead, 1, { k: "end", ok: true, text: "Waiting on silent." });
   expect(from(lead)).toEqual([]);
-  Session.move(w.id, "stop", "", { about: "stop 1.1", text: "by the user." });
+  Session.move(w.id, "stop", "", { about: "stop 1.1", text: "by the user." }, none);
   expect(from(lead)).toEqual([{ session: "", text: wake_text("subagent", "overseer", "done: Waiting on silent.") }]);
 });
 

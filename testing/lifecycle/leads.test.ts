@@ -46,6 +46,23 @@ test.concurrent("a lead starts a worker of its own, whose result starts the lead
   expect(await said(k, wake_text("subagent", "wk", ""))).toBe(0);
 });
 
+test.concurrent("a lead whose worker's device job outlasts the worker's run wakes its agent once, after the worker's result, which comes once the job's report was answered", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const box = await k.device("box");
+  await fake.next(t + ": lead", { what: "tool", calls: [["subagent", { action: "start", tasks: [{ task: t + ": work", name: "wj", model: "haiku-5.5", memory: false }] }]] });
+  await fake.next(t + ": work", { what: "tool", calls: [["shell", { device: "box", command: "echo " + t + "-bg; " + gate(t), timeout: 1 }]] });
+  await fake.next(t + "-bg", { what: "reply", text: t + " waiting" });
+  await fake.next(t + "-done", { what: "reply", text: t + " worked" });
+  await fake.next(wake_text("subagent", "wj", "done: " + t + " worked"), { what: "reply", text: t + " led" });
+  const [lead] = await k.subagents({ task: t + ": lead", name: "lj", subagents: true, memory: false });
+  await until("the lead's and its worker's runs over, the job at work", async () => (await lead.page()).status === "done" && (await named(k, "wj")).status === "done" && waiting(t));
+  fs.writeFileSync(path.join(box.scratch, k.agent, t), "");
+
+  await until("the lead's wake", async () => await said(k, lead.woke("done: " + t + " led")) === 1);
+  expect(await said(k, lead.woke("done:"))).toBe(1);
+});
+
 test.concurrent("a lead with two workers wakes its agent once, when the last is over, with its last run's reply", async () => {
   const k = await Troop.up();
   const t = tag();

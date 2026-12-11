@@ -40,7 +40,7 @@ export async function run(given: string | undefined): Promise<void> {
   console.log("troop device " + name + " on " + url + ", work dir " + work);
   const query = "?tab=" + crypto.randomUUID() + "&wire=" + WIRE + "&device=" + encodeURIComponent(name) + "&work=" + encodeURIComponent(work) + "&scratch=" + encodeURIComponent(SCRATCH) + (WIN ? "&shell=PowerShell" : "");
   const jobs = new Map<string, AbortController>();
-  const outs = new Map<string, { $: "out"; id: string; job: string; out: object } | { $: "done"; id: string; agent: string; text: string; tag?: string; ok?: boolean }>();
+  const outs = new Map<string, { $: "out"; id: string; job: string; out: object } | { $: "done"; id: string; agent: string; text: string; tag?: string; ok?: boolean; session?: string }>();
   let ws: WebSocket | null = null;
   let quitting = false;
   let refused: boolean | null = null;
@@ -120,10 +120,15 @@ export async function run(given: string | undefined): Promise<void> {
     send(act);
   };
   JOBS.changed = () => send({ $: "running", id: crypto.randomUUID(), jobs: [...JOBS.running.values()] });
+  // its report before the jobs left, so the server never sees it gone with
+  // no word of its end
   JOBS.ended = (job, text, ok) => {
-    const done = { $: "done" as const, id: crypto.randomUUID(), agent: job.agent, text: wake_text("job", job.id, name + ": " + text), ...(job.tag === undefined ? {} : { tag: job.tag, ok }) };
-    outs.set(done.id, done);
-    send(done);
+    if (text !== null) {
+      const done = { $: "done" as const, id: crypto.randomUUID(), agent: job.agent, text: wake_text("job", job.id, name + ": " + text), ...(job.tag === undefined ? {} : { tag: job.tag, ok }), ...(job.session === undefined ? {} : { session: job.session }) };
+      outs.set(done.id, done);
+      send(done);
+    }
+    JOBS.changed();
   };
   process.on("exit", Machine.end);
   on_stop(() => {

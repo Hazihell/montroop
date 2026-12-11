@@ -44,7 +44,7 @@ test("a running subagent uses what its process tree uses now, and at most what i
     expect(after[4]).toBe("0.3");
 
     halt(unit);
-    Session.move(id, "stop", "", null);
+    Session.move(id, "stop", "", null, () => false);
     expect(await until("its run told as ended", () => Room.used(id)?.startsWith("used ") && Room.used(id))).toBe("used at most " + after[3] + " cores and 0.3 GB in its last run");
 
     // a new run, its holder not read yet: none of the last run's use is its

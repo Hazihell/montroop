@@ -1425,7 +1425,7 @@ export namespace Chat {
     const run = chat.main;
     const queue: Queued[] = run.queue.map(({ q }) => ({ kind: q.kind, text: shown(q.text) }));
     const sent = run.sent.flatMap(({ m }) => Array.from({ length: m.end - m.id }, (_, k) => m.id + k));
-    const bg = Tools.bg(chat.tools, (agent) => agent === chat.who);
+    const bg = Tools.bg(chat.tools, (j) => j.agent === chat.who);
     return { $: "state", agent: chat.id, busy: run.busy, wait: Chat.waits(chat), pick: chat.pick, ...config.OFFER, importing, limit: run.limit, queue, sent, sums: Chat.sums(chat), again: chat.mem.again, timers, todo: Todo.items(chat.id), mcp, skills: Tools.slashes(chat.tools), talk, bg, build: Web.BUILD, thinking: config.THINKING };
   }
 
@@ -1639,6 +1639,9 @@ export namespace Chat {
             Owner.act_put(String(msg.id), {});
             timer_ran(chat, msg.tag, msg.ok === true ? "ok" : "failed", String(msg.text));
           }
+          return {};
+        }
+        if (typeof msg.session === "string" && Sessions.report(msg.session, String(msg.id), String(msg.text))) {
           return {};
         }
         return Chat.wake(chat, { id: String(msg.id), agent: typeof msg.agent === "string" ? msg.agent : chat.who, text: String(msg.text) });

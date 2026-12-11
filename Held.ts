@@ -179,7 +179,7 @@ export namespace Held {
         if (c.out === null) {
           const input = calls_input(kept.holder.dir, id);
           if (input !== null) {
-            Tools.adopt(port.tools, port.id, input.tool, input.input, id);
+            Tools.adopt(port.tools, port.id, input.tool, input.input, id, { as: "agent" });
           }
         }
       }
