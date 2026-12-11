@@ -541,7 +541,7 @@ export async function update(args: string[]): Promise<number> {
         return process.env.TROOP_GATE === undefined ? gate(rest[0] ?? source(undefined), () => source(undefined)) : await gate_turns(process.env.TROOP_GATE);
       default:
         console.log(HELP);
-        return sub === "help" || sub === "--help" ? 0 : 2;
+        return sub === "help" ? 0 : 2;
     }
   } catch (err) {
     console.error("troop update: " + (err instanceof Stop ? err.message : err_why(err)));

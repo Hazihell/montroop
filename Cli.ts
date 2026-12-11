@@ -223,8 +223,8 @@ if (door !== undefined) {
   process.exit(asked ? 0 : code);
 }
 
-if (REST[0] === "update" && !help) {
-  process.exit(await (await import("./Deploy.ts")).update(ARGS.slice(ARGS.indexOf("update") + 1)));
+if (REST[0] === "update") {
+  process.exit(await (await import("./Deploy.ts")).update(help ? ["help"] : ARGS.slice(ARGS.indexOf("update") + 1)));
 } else if (help || !fits) {
   const head = trail.length === 1 ? TREE.use : [...trail.slice(0, -1), cmd.use].join(" ");
   const all = rows(cmd, head, 0);
