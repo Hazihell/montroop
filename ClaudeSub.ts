@@ -26,11 +26,15 @@ const TOOLS = [...WEB, "ToolSearch"];
 
 const MORE = ["Task", "DesignSync"];
 
-// what every Claude Code of Montroop's runs with, a mon's or a submon's:
-// no updates, telemetry or error reports
+// what every Claude Code of Montroop's runs with, a mon's or a submon's,
+// beside the user's own settings: no updater (many sessions at once would
+// each update the one binary) and no session title asked of its model
+// (Montroop names its sessions). Its other traffic stays on: its feature
+// flags, which shape its prompt and tools, come with it
 export const CODE_ENV = {
-  CLAUDE_AGENT_SDK_CLIENT_APP              : "montroop",
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC : "1",
+  CLAUDE_AGENT_SDK_CLIENT_APP        : "montroop",
+  DISABLE_AUTOUPDATER                : "1",
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE : "1",
 };
 
 // what else turns off what Claude Code does beyond calling the model; its
