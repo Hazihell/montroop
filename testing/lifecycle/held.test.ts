@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { chat, down, fake, gate, procs, ROOT, SUB, tag, Troop, until, waiting } from "../rig.ts";
+import { chat, down, fake, flags_asked, gate, procs, ROOT, SUB, tag, Troop, until, waiting } from "../rig.ts";
 
 afterAll(down);
 
@@ -36,6 +36,14 @@ for (const [name, more] of [["api", {}], ["claude code", SUB]] as const) {
     await until("its holder gone", () => turns(k).length === 0);
   }, 60e3);
 }
+
+test.concurrent("claude code: a mon's Claude Code asks for its feature flags", async () => {
+  const k = await Troop.up(SUB);
+  const t = tag();
+  await k.tell(t + ": go");
+
+  await until("its flags asked for", () => flags_asked(k.home));
+});
 
 // what a scenario leaves in the chat from its first message on, each
 // message's kind and first line (a tool's name without Claude Code's

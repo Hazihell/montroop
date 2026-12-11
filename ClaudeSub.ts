@@ -10,7 +10,7 @@ import { LIMIT, Limit, type Off } from "./Limit.ts";
 import { live_push, type Live } from "./View.ts";
 import * as config from "./Config.ts";
 import { err_why } from "./Err.ts";
-import { get, text_of } from "./Json.ts";
+import { get, parse, text_of } from "./Json.ts";
 import { HELD, MCP } from "./Wire.ts";
 
 export const SUMS = 4;
@@ -26,12 +26,19 @@ const TOOLS = [...WEB, "ToolSearch"];
 
 const MORE = ["Task", "DesignSync"];
 
-// what every Claude Code of Montroop's runs with, a mon's or a submon's:
-// no updates, telemetry or error reports
+// what every Claude Code of Montroop's runs with, a mon's or a submon's,
+// beside the user's own settings: no updater (many sessions at once would
+// each update the one binary) and no session title asked of its model
+// (Montroop names its sessions)
 export const CODE_ENV = {
-  CLAUDE_AGENT_SDK_CLIENT_APP              : "montroop",
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC : "1",
+  CLAUDE_AGENT_SDK_CLIENT_APP        : "montroop",
+  DISABLE_AUTOUPDATER                : "1",
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE : "1",
 };
+
+// the switches in the owner's Claude Code settings that turn its traffic
+// beyond the model calls off, which hold for a mon's as for their own
+const QUIET = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DO_NOT_TRACK", "DISABLE_ERROR_REPORTING"];
 
 // what else turns off what Claude Code does beyond calling the model; its
 // prompt cache pinned to an hour (CLAUDE_CODE_PROMPT_CACHE_TTL comes
@@ -129,7 +136,19 @@ export namespace ClaudeSub {
   }
 
   export function env(dir: string): Record<string, string | undefined> {
-    return { ...ClaudeSub.bare_env(), ...ENV, ...ClaudeSub.home(dir) };
+    const own = ClaudeSub.home(dir);
+    return { ...ClaudeSub.bare_env(), ...quiet(dir), ...ENV, ...own };
+  }
+
+  // the QUIET switches in the settings of an account's folder, which a
+  // mon's Claude Code, on none of the user's settings, doesn't read itself
+  function quiet(dir: string): Record<string, string> {
+    const file = path.join(dir, "settings.json");
+    const env = get(parse(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null), "env");
+    return Object.fromEntries(QUIET.flatMap((k) => {
+      const v = get(env, k);
+      return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? [[k, String(v)]] : [];
+    }));
   }
 
   // what runs Claude Code on an account's folder: nothing for the personal

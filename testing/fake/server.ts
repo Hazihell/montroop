@@ -32,6 +32,8 @@ const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 const OUTPUTS = ["assistant", "reasoning", "function_call", "custom_tool_call"];
 
 const QUEUE: Array<Order & { match: string }> = [];
+// every request, for as long as the fake runs: a test reads its own back
+// however many others came in meanwhile
 const LOG: Seen[] = [];
 const CACHED = new Set<string>();
 // a usage limit's reset, by vendor and credential (a sign-in, an API key),
@@ -462,7 +464,6 @@ async function model(req: Request, vendor: Vendor, url: URL): Promise<Response> 
   }));
   const tools = offered.map((t) => t.name);
   LOG.push({ n: LOG.length + 1, at: new Date().toISOString(), vendor, path: url.pathname, model: name, answer: JSON.stringify(order), system: got.system, tools, said: got.said, latest, compaction, headers: Object.fromEntries(req.headers), body });
-  LOG.splice(0, LOG.length - 1000);
   const claude = vendor.startsWith("claude");
   if (order.what === "error") {
     if (order.kind === "usage-limit") {
@@ -527,7 +528,7 @@ async function control(req: Request): Promise<Response> {
   }
   const match = url.searchParams.get("match") ?? "";
   const seen = LOG.filter((s) => (match === "" || names(match, s.latest, s.compaction)) && (url.pathname !== "/last" || s.model !== ""));
-  const brief = (s: Seen) => ({ ...s, body: undefined, said: undefined, system: undefined, headers: undefined, latest: s.latest.slice(0, 120) });
+  const brief = (s: Seen) => ({ ...s, body: undefined, said: undefined, system: undefined, headers: undefined, latest: s.latest.slice(0, 120), auth: s.headers.authorization ?? s.headers["x-api-key"] ?? "" });
   return json(200, { queue: QUEUE, log: url.pathname === "/last" ? seen.slice(-1) : seen.map(brief) });
 }
 

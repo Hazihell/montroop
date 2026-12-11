@@ -28,3 +28,10 @@ test("another account runs on its own folder, on the owner's settings, instructi
   expect(fs.readFileSync(path.join(work, "CLAUDE.md"), "utf8")).toBe("Its own rule.");
   expect(fs.existsSync(path.join(work, "hooks"))).toBe(false);
 });
+
+test("the owner's settings' word to Claude Code to send nothing beyond its model calls holds for a mon's on any account, and nothing else in their env steers it", () => {
+  fs.writeFileSync(path.join(OWN, "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: 7, DO_NOT_TRACK: true, ANTHROPIC_MODEL: "claude-opus-4" } }));
+
+  const env = ClaudeSub.env(path.join(DIR, "claude-quiet"));
+  expect([env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, env.DISABLE_TELEMETRY, env.DO_NOT_TRACK, env.ANTHROPIC_MODEL]).toEqual(["1", "7", "true", undefined]);
+});

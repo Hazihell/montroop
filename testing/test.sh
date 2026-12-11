@@ -42,7 +42,8 @@ ln -s "$TROOP_TEST_BUN" "$T/bin/bun"
 # the Claude Code the pinned Agent SDK was built for, as the one installed
 ln -s "$PWD"/node_modules/@anthropic-ai/claude-agent-sdk-*/claude "$T/bin/claude"
 [ -x "$T/bin/claude" ] || { echo "No Claude Code in node_modules: run bun install." >&2; exit 1; }
-unset DBUS_SESSION_BUS_ADDRESS
+# the caller's word to Claude Code to send less: the suite checks what it sends
+unset DBUS_SESSION_BUS_ADDRESS DO_NOT_TRACK DISABLE_TELEMETRY DISABLE_ERROR_REPORTING
 export PATH="$T/bin:$PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" XDG_CONFIG_HOME="$T/home/.config" XDG_DATA_HOME="$T/home/.local/share" XDG_CACHE_HOME="$T/home/.cache" NODE_EXTRA_CA_CERTS="$T/certs/ca.pem" TMPDIR="$T/tmp"
 
 if [ ! -f ui/dist/files.ts ] || [ -n "$(find ui/src ui/index.html vite.config.ts -newer ui/dist/files.ts -print -quit)" ]; then
@@ -53,7 +54,7 @@ bun testing/fake/server.ts "$T/certs" > "$T/fake.log" 2>&1 &
 for _ in $(seq 100); do grep -q "fake up" "$T/fake.log" && break; sleep 0.05; done
 grep -q "fake up" "$T/fake.log" || { cat "$T/fake.log"; exit 1; }
 
-# at most 4 of a file's tests at once: each lifecycle test starts a server,
-# holders and Claude Code, and more at once stretch every one of them toward
-# the whole run's length
-bun test --parallel --max-concurrency 4 --timeout 30000 "${@:-testing/}"
+# as many tests at once as cores, at most 4 of a file's: each lifecycle
+# test starts a server, holders and Claude Code, and more at once stretch
+# every one of them toward the whole run's length
+bun test --parallel=$(( ($(nproc) + 3) / 4 )) --max-concurrency 4 --timeout 30000 "${@:-testing/}"
