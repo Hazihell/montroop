@@ -8,8 +8,9 @@ import { get, list as listed, rec, text_of } from "./Json.ts";
 import { FIT, HEAD, IMAGE, image_kind, MOVED, PIXELS } from "./View.ts";
 
 // cwd: the agent whose scratch folder it runs in; session: the subagent
-// of that agent's that started it, whose report a job it moves to is
-export type Job = { name: string; input: Record<string, unknown>; cwd: string; session?: string };
+// of that agent's that started it, whose report a job it moves to is, and
+// ask: which of that subagent's tasks it was for
+export type Job = { name: string; input: Record<string, unknown>; cwd: string; session?: string; ask?: number };
 
 type Stream = NonNullable<Probe["streams"]>[number];
 
@@ -43,13 +44,15 @@ const PS  = process.platform === "darwin" ? ["ps", "-wwE", "-U", UID, "-o", "pid
 const SHELLS = new Map<Bun.Subprocess, string>();
 
 // tag: what the server started a run timer's job with, told back as it
-// ends; none: a call's shell that outlasted it; session: the subagent
-// that made that call, none for its agent
-export type Bg = { id: string; agent: string; command: string; since: number; tag?: string; session?: string };
+// ends; none: a call's shell that outlasted it; session, ask: the
+// subagent that made that call and for which of its tasks, none for its
+// agent
+export type Bg = { id: string; agent: string; command: string; since: number; tag?: string; session?: string; ask?: number };
 
 // the shells that outlasted their call, and what the device does when one
-// changes or ends (Device.ts; ok: it exited 0)
-export const JOBS = { running: new Map<Bun.Subprocess, Bg>(), n: 0, changed: () => {}, ended: (_job: Bg, _text: string, _ok: boolean) => {} };
+// starts or ends (Device.ts; text: its report, null for one ended with its
+// agent; ok: it exited 0)
+export const JOBS = { running: new Map<Bun.Subprocess, Bg>(), n: 0, changed: () => {}, ended: (_job: Bg, _text: string | null, _ok: boolean) => {} };
 
 // jobs ended with their agent: nothing is left to tell
 const KILLED = new Set<Bun.Subprocess>();
@@ -127,7 +130,7 @@ export namespace Machine {
           if (!(Number.isInteger(secs) && secs >= TIMEOUT[0] && secs <= TIMEOUT[1])) {
             return { text: "shell's timeout is the seconds to wait for the command, a whole number from " + TIMEOUT[0] + " to " + TIMEOUT[1] + " (then it moves to the background). Nothing was run.", fail: true };
           }
-          return await Machine.shell(cwd, String(input.command), secs * 1e3, signal, job.session === undefined ? {} : { session: job.session });
+          return await Machine.shell(cwd, String(input.command), secs * 1e3, signal, job.session === undefined ? {} : { session: job.session, ask: job.ask ?? 0 });
         }
         // a run timer's command: a job from its start, with its variables
         case "run": {
@@ -182,7 +185,7 @@ export namespace Machine {
   // ms: how long the call waits for it before it moves to the background
   // as a job; its: what that job carries: a run timer's tag (a job at
   // once, with its own variables), or the subagent that made the call
-  export async function shell(cwd: string, command: string, ms: number, signal: AbortSignal, its: { env?: Record<string, string>; tag?: string; session?: string } = {}): Promise<Out> {
+  export async function shell(cwd: string, command: string, ms: number, signal: AbortSignal, its: { env?: Record<string, string>; tag?: string; session?: string; ask?: number } = {}): Promise<Out> {
     SHELLS.forEach((_, p) => Machine.group_may_hold_job(p) || SHELLS.delete(p));
     const agent = path.basename(cwd);
     const start = performance.now();
@@ -226,7 +229,7 @@ export namespace Machine {
     };
     const took = () => (performance.now() - start) / 1000;
     if (ended === "late" && !signal.aborted) {
-      const job: Bg = { id: Machine.job_id(jobs), agent, command, since: Date.now(), ...(its.tag === undefined ? {} : { tag: its.tag }), ...(its.session === undefined ? {} : { session: its.session }) };
+      const job: Bg = { id: Machine.job_id(jobs), agent, command, since: Date.now(), ...(its.tag === undefined ? {} : { tag: its.tag }), ...(its.session === undefined ? {} : { session: its.session, ask: its.ask ?? 0 }) };
       const spool = log.file;
       log.file = path.join(jobs, job.id + ".log");
       try {
@@ -239,11 +242,7 @@ export namespace Machine {
       JOBS.changed();
       void read.then(() => {
         JOBS.running.delete(proc);
-        JOBS.changed();
-        if (KILLED.delete(proc)) {
-          return;
-        }
-        JOBS.ended(job, Machine.exit(proc) + " in " + Math.round(took()) + " s, " + where() + Machine.fenced(shown()), Machine.exit(proc) === "exit 0");
+        JOBS.ended(job, KILLED.delete(proc) ? null : Machine.exit(proc) + " in " + Math.round(took()) + " s, " + where() + Machine.fenced(shown()), Machine.exit(proc) === "exit 0");
       });
       return { text: shown() + MOVED + Math.round(took()) + " s as job " + job.id + ", pid " + proc.pid + ", " + where() + "; it reports back when it ends)", fail: false };
     }

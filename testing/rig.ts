@@ -321,7 +321,7 @@ class Device {
   }
 }
 
-class Session {
+export class Session {
   worktree = "";
 
   constructor(readonly k: Troop, readonly id: string, readonly name: string) {}

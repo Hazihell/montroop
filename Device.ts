@@ -120,10 +120,15 @@ export async function run(given: string | undefined): Promise<void> {
     send(act);
   };
   JOBS.changed = () => send({ $: "running", id: crypto.randomUUID(), jobs: [...JOBS.running.values()] });
+  // its report before the jobs left, so the server never sees it gone with
+  // no word of its end
   JOBS.ended = (job, text, ok) => {
-    const done = { $: "done" as const, id: crypto.randomUUID(), agent: job.agent, text: wake_text("job", job.id, name + ": " + text), ...(job.tag === undefined ? {} : { tag: job.tag, ok }), ...(job.session === undefined ? {} : { session: job.session }) };
-    outs.set(done.id, done);
-    send(done);
+    if (text !== null) {
+      const done = { $: "done" as const, id: crypto.randomUUID(), agent: job.agent, text: wake_text("job", job.id, name + ": " + text), ...(job.tag === undefined ? {} : { tag: job.tag, ok }), ...(job.session === undefined ? {} : { session: job.session }) };
+      outs.set(done.id, done);
+      send(done);
+    }
+    JOBS.changed();
   };
   process.on("exit", Machine.end);
   on_stop(() => {

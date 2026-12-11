@@ -226,7 +226,7 @@ export namespace Sessions {
     const text = first === prompt ? prompt : first + "\n\n" + prompt;
     const why = start_holder(s, h, text);
     if (why !== null) {
-      after(s.id, Session.move(s.id, "failed", why, about === null ? null : { about, text: why }) ?? []);
+      after(s.id, Session.move(s.id, "failed", why, about === null ? null : { about, text: why }, jobs) ?? []);
       return why;
     }
     HOOKS.change();
@@ -323,7 +323,7 @@ export namespace Sessions {
       } else if (s !== null && again !== null) {
         launch(s, prompt_of(s, again), "launch " + attempt(again));
       } else if (now.unit === was.unit) {
-        after(id, Session.move(id, "failed", GONE, { about: "gone " + attempt(run), text: GONE + ": send it a message to go on" }) ?? []);
+        after(id, Session.move(id, "failed", GONE, { about: "gone " + attempt(run), text: GONE + ": send it a message to go on" }, jobs) ?? []);
       }
     }
     STANDS.get(id)?.abort();
@@ -380,7 +380,7 @@ export namespace Sessions {
 
   // one event taken into the record, once: what's left to do after it
   function take(id: string, told: Told): Effect[] {
-    const fx = Session.apply(id, told);
+    const fx = Session.apply(id, told, jobs);
     // one not read yet is read from its log, which has the event already
     const known = LATELY.get(id);
     if (known !== undefined) {
@@ -436,13 +436,14 @@ export namespace Sessions {
     HOOKS.change();
   }
 
-  // an ephemeral one archived once its run is over and its holder has
-  // ended (looked at again each second till it has), its provider's
+  // an ephemeral one archived once its run is over, no device's job it
+  // started runs (its report starts its next), and its holder has ended
+  // (looked at again each second till it has), its provider's
   // transcript removed: nothing resumes it. One whose branch has work found
   // nowhere else is left as it is
   function reap(id: string): void {
     const s = Session.get(id);
-    if (s === null || s.ephemeral === 0 || s.archived !== 0 || s.status === "running" || REAPING.has(id)) {
+    if (s === null || s.ephemeral === 0 || s.archived !== 0 || s.status === "running" || REAPING.has(id) || (HOOKS.tools !== null && Tools.bg(HOOKS.tools, (j) => j.session === id).length > 0)) {
       return;
     }
     if (Holders.alive(holder(s))) {
@@ -595,6 +596,18 @@ export namespace Sessions {
     return true;
   }
 
+  // whether a device's job the subagent started for its latest task runs,
+  // or one a worker of its started for the worker's
+  function jobs(id: string): boolean {
+    const s = Session.get(id);
+    return s !== null && HOOKS.tools !== null && (Tools.bg(HOOKS.tools, (j) => j.session === id && j.ask === s.asks).length > 0 || workers(s).some((w) => jobs(w.id)));
+  }
+
+  // which of its tasks a device's job the subagent starts now is for
+  export function asks(id: string): number {
+    return Session.get(id)?.asks ?? 0;
+  }
+
   // a lead's schedule kept, or why not
   export function schedule(id: string, timer: Timer.Timer | string): Out {
     if (typeof timer === "string") {
@@ -625,8 +638,9 @@ export namespace Sessions {
 
   // a message to a session: into its run if one is at work (steer), or
   // kept for its next run (queue), else it starts the next; request: the
-  // caller's id for it, so a retry sends it once; about: with no caller to
-  // tell, whoever started it is told of a run that can't start
+  // caller's id for it, so a retry sends it once; about: a wake's, with no
+  // caller to tell, whoever started it is told of a run that can't start;
+  // none: a message from whoever started it, a new task
   function say(id: string, text: string, request: string, mode: Mode, about: string | null = null): Sent | { why: string } {
     const s = Session.get(id);
     if (s === null || s.archived !== 0) {
@@ -642,8 +656,12 @@ export namespace Sessions {
     const key = id + "/" + request;
     // a retry of one whose run never started (its server stopped first)
     // starts it
-    if (!Session.say({ id: key, session: id, text, mode, at: Date.now() }) && (live || !Session.unheard(id).some((say) => say.id === key))) {
+    const fresh = Session.say({ id: key, session: id, text, mode, at: Date.now() });
+    if (!fresh && (live || !Session.unheard(id).some((say) => say.id === key))) {
       return "again";
+    }
+    if (fresh && about === null) {
+      Session.asked(id);
     }
     if (live) {
       if (mode === "steer") {
@@ -689,7 +707,7 @@ export namespace Sessions {
     }
     const below = workers(s).filter((w) => stop(w.id, null, "its lead " + s.name + " was stopped") === null).length + Session.quiet(id);
     const who = by === "user" ? "the user" : by === "agent" && s.parent !== "" ? Team.get(s.agent)?.name ?? "its agent" : null;
-    const fx = Session.move(id, "stop", why, who === null ? null : { about: "stop " + attempt(run), text: "by " + who + ". " + kept(s) + ": send it a message to go on." });
+    const fx = Session.move(id, "stop", why, who === null ? null : { about: "stop " + attempt(run), text: "by " + who + ". " + kept(s) + ": send it a message to go on." }, jobs);
     if (fx === null) {
       HOOKS.change();
       return below > 0 ? null : Session.label(s) + " is " + s.status + " already.";

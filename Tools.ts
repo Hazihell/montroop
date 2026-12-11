@@ -592,7 +592,7 @@ export namespace Tools {
       return { device: String(args.device), job: { name, input: { name: String(args.name) }, cwd: "main" } };
     }
     const { device, ...input } = args;
-    return { device: String(device), job: { name, input, cwd: who, ...(by.as === "subagent" ? { session: by.id } : {}) } };
+    return { device: String(device), job: { name, input, cwd: who, ...(by.as === "subagent" ? { session: by.id, ask: Sessions.asks(by.id) } : {}) } };
   }
 
   // Montroop's tools a subagent of who's is offered, as its options say:
@@ -789,7 +789,7 @@ export namespace Tools {
   export function running(tools: Tools, device: string, term: string, jobs: unknown): void {
     const d = tools.devices.get(device);
     if (d !== undefined) {
-      d.bg = { term, jobs: items(jobs).map((j) => ({ id: text_of(get(j, "id")), agent: text_of(get(j, "agent")), command: text_of(get(j, "command")), since: Number(get(j, "since")), ...(typeof get(j, "tag") === "string" ? { tag: String(get(j, "tag")) } : {}), ...(typeof get(j, "session") === "string" ? { session: String(get(j, "session")) } : {}) })) };
+      d.bg = { term, jobs: items(jobs).map((j) => ({ id: text_of(get(j, "id")), agent: text_of(get(j, "agent")), command: text_of(get(j, "command")), since: Number(get(j, "since")), ...(typeof get(j, "tag") === "string" ? { tag: String(get(j, "tag")) } : {}), ...(typeof get(j, "session") === "string" ? { session: String(get(j, "session")), ask: Number(get(j, "ask") ?? 0) } : {}) })) };
       tools.hub.change();
     }
   }
@@ -810,9 +810,9 @@ export namespace Tools {
     return d !== undefined && live(d) ? d.who : null;
   }
 
-  // the jobs of the agents mine names that run on their devices now
-  export function bg(tools: Tools, mine: (agent: string) => boolean): BgJob[] {
-    return [...tools.devices].flatMap(([device, d]) => d.bg.jobs.filter((j) => mine(j.agent)).map((j) => ({ device, id: j.id })));
+  // the jobs mine picks of those that run on the devices now
+  export function bg(tools: Tools, mine: (job: Bg) => boolean): BgJob[] {
+    return [...tools.devices].flatMap(([device, d]) => d.bg.jobs.filter(mine).map((j) => ({ device, id: j.id })));
   }
 
   export function detach_unless_back(tools: Tools, term: string, device: string, link: Link): void {

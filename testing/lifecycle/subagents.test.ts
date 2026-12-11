@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { chat, down, fake, gate, git, model, shell, Troop, repo, ROOT, said, SUB, tag, until, waiting, write } from "../rig.ts";
+import { chat, down, fake, gate, git, model, shell, Troop, repo, ROOT, said, SUB, tag, until, waiting, write, type Session } from "../rig.ts";
 
 afterAll(down);
 
@@ -239,16 +239,25 @@ for (const via of ["subagent", "codex"] as const) {
   });
 }
 
-test.concurrent("a device's job a subagent's call moved to the background reports to that subagent, whose next run it starts, not to its agent", async () => {
-  const k = await Troop.up();
-  const t = tag();
+// a subagent (more: its task's options) whose call of a device's shell
+// moves to the background as a job, once its run is over (it replies t
+// waiting) with the job at work; go lets the job end (its report's run
+// replies t job over)
+async function backgrounded(k: Troop, t: string, more: Record<string, unknown> = {}): Promise<{ s: Session; go: () => void }> {
   const box = await k.device("box");
   await fake.next(t + ": work", { what: "tool", calls: [["shell", { device: "box", command: "echo " + t + "-bg; " + gate(t), timeout: 1 }]] });
   await fake.next(t + "-bg", { what: "reply", text: t + " waiting" });
   await fake.next(t + "-done", { what: "reply", text: t + " job over" });
-  const [s] = await k.subagents({ task: t + ": work", name: "jb", memory: false });
+  const [s] = await k.subagents({ task: t + ": work", name: "jb", memory: false, ...more });
   await until("its run over, its job at work", async () => (await s.page()).status === "done" && waiting(t));
-  fs.writeFileSync(path.join(box.scratch, k.agent, t), "");
+  return { s, go: () => fs.writeFileSync(path.join(box.scratch, k.agent, t), "") };
+}
+
+test.concurrent("a device's job a subagent's call moved to the background reports to that subagent, whose next run it starts, not to its agent", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const { s, go } = await backgrounded(k, t);
+  go();
 
   const done = await until("its next run done", async () => {
     const p = await s.page();
@@ -257,6 +266,42 @@ test.concurrent("a device's job a subagent's call moved to the background report
   expect(done.runs[1].prompt).toMatch(new RegExp("^\\[Job j\\d+\\] box: exit 0 in \\d+ s, [\\s\\S]*" + t + "-done"));
   expect(done.runs[1].report).toBe(t + " job over");
   expect(await said(k, "[Job ")).toBe(0);
+});
+
+test.concurrent("a subagent whose device job outlasts its run wakes its agent once, after the run the job's report started, with that run's reply", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const { s, go } = await backgrounded(k, t);
+  go();
+
+  await until("the done wake", async () => await said(k, s.woke("done: " + t + " job over")) === 1);
+  expect(await said(k, s.woke("done:"))).toBe(1);
+});
+
+test.concurrent("a message to a subagent whose job for its task before still runs wakes its agent with its answer, and the job's report later with its own", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const { s, go } = await backgrounded(k, t);
+  await fake.next(t + ": and", { what: "reply", text: t + " answered" });
+  await until("its holder ended", () => s.holder() === null);
+  expect((await s.say(t + ": and", "q1")).status).toBe(200);
+
+  await until("the answer's done wake", async () => await said(k, s.woke("done: " + t + " answered")) === 1);
+  expect(waiting(t)).toBe(true);
+  go();
+  await until("the job's done wake", async () => await said(k, s.woke("done: " + t + " job over")) === 1);
+  expect(await said(k, s.woke("done:"))).toBe(2);
+});
+
+test.concurrent("an ephemeral subagent whose device job outlasts its run is archived only after the run its report started, which wakes its agent", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const { s, go } = await backgrounded(k, t, { ephemeral: true });
+  go();
+
+  await until("the done wake", async () => await said(k, s.woke("done: " + t + " job over")) === 1);
+  expect(await said(k, "[Job ")).toBe(0);
+  await until("archived", async () => (await s.page()).archived);
 });
 
 test.concurrent("one on an API key runs Montroop's loop, told to read a folder's instructions, and its calls of Montroop's tools, on a device and on its agent's memory, are answered; its latest request's tokens make its meter", async () => {

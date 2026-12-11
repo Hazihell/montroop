@@ -37,13 +37,14 @@ type Step = "ended" | "failed" | "stop" | "run";
 // ("": its agent); parent: the id of the subagent that started it ("": its
 // agent); report: "agent" if its end wakes whoever started it,
 // "none" if nothing does; ephemeral: 1 if it's archived once its run is
-// over
+// over; asks: how many messages whoever started it has sent it, which
+// tells which of the tasks it was given a device's job it started is for
 export type Session = {
   id: string; name: string; agent: string; repo: string; base: string; branch: string; worktree: string;
   provider: string; account: string; model: string; effort: string; memory: number; write: number;
   dir: string; status: Status; sdk: string; ack: number; launches: number;
   unit: string; sock: string; last: string; made: number; at: number; archived: number; seen: number;
-  script: string; parent: string; report: Report; ephemeral: number;
+  script: string; parent: string; report: Report; ephemeral: number; asks: number;
 };
 
 export type Report = "agent" | "none";
@@ -77,6 +78,11 @@ export type Effect =
 // step is taken)
 type Note = { about: string; text: string };
 
+// whether a device's job a session started for its latest task runs (or
+// a worker's of its, for the worker's), which the server knows and the
+// record doesn't
+type Jobs = (session: string) => boolean;
+
 const NEXT: Record<Status, Partial<Record<Step, Status>>> = {
   running : { ended: "done", failed: "failed", stop: "stopped" },
   done    : { run: "running" },
@@ -89,7 +95,7 @@ const NEXT: Record<Status, Partial<Record<Step, Status>>> = {
 // default) has the table rebuilt with this version's columns, its rows
 // copied as far as they allow. Otherwise columns a later version added stay.
 const TABLES: Record<string, string[]> = {
-  work_sessions   : ["id text primary key", "name text not null", "agent text not null", "repo text not null", "base text not null", "branch text not null", "worktree text not null", "account text not null", "model text not null", "provider text not null default ''", "effort text not null default ''", "memory integer not null default 0", "write integer not null default 1", "dir text not null", "status text not null", "sdk text not null default ''", "ack integer not null default 0", "launches integer not null default 0", "unit text not null default ''", "sock text not null default ''", "last text not null default ''", "made integer not null", "at integer not null", "archived integer not null default 0", "seen integer not null default 0", "script text not null default ''", "report text not null default 'agent'", "ephemeral integer not null default 0", "parent text not null default ''"],
+  work_sessions   : ["id text primary key", "name text not null", "agent text not null", "repo text not null", "base text not null", "branch text not null", "worktree text not null", "account text not null", "model text not null", "provider text not null default ''", "effort text not null default ''", "memory integer not null default 0", "write integer not null default 1", "dir text not null", "status text not null", "sdk text not null default ''", "ack integer not null default 0", "launches integer not null default 0", "unit text not null default ''", "sock text not null default ''", "last text not null default ''", "made integer not null", "at integer not null", "archived integer not null default 0", "seen integer not null default 0", "script text not null default ''", "report text not null default 'agent'", "ephemeral integer not null default 0", "parent text not null default ''", "asks integer not null default 0"],
   work_runs       : ["session text not null", "n integer not null", "prompt text not null", "status text not null", "attempts integer not null default 1", "why text not null default ''", "report text not null default ''", "started integer not null", "ended integer", "primary key (session, n)"],
   work_says       : ["id text primary key", "session text not null", "text text not null", "mode text not null default 'steer'", "heard integer not null default 0", "at integer not null"],
   work_calls      : ["id text primary key", "session text not null", "tool text not null", "input text not null", "out text", "at integer not null"],
@@ -166,7 +172,7 @@ export namespace Session {
   }
 
   // a new record, its first run started on prompt
-  export function add(s: Omit<Session, "status" | "sdk" | "ack" | "launches" | "unit" | "sock" | "last" | "made" | "at" | "archived" | "seen">, prompt: string): Session {
+  export function add(s: Omit<Session, "status" | "sdk" | "ack" | "launches" | "unit" | "sock" | "last" | "made" | "at" | "archived" | "seen" | "asks">, prompt: string): Session {
     const db = opened();
     const now = Date.now();
     db.transaction(() => {
@@ -206,21 +212,21 @@ export namespace Session {
 
   // one event of its holder's taken into the record with its ack, in one
   // transaction: what the server does after it, none for one taken already
-  export function apply(id: string, told: Told): Effect[] {
+  export function apply(id: string, told: Told, jobs: Jobs): Effect[] {
     const db = opened();
     return db.transaction(() => {
       const s = Session.get(id);
       if (s === null || told.seq <= s.ack) {
         return [];
       }
-      const out = taken(db, s, told);
+      const out = taken(db, s, told, jobs);
       // at: later with each change, so the app sees each one
       db.query("update work_sessions set ack = ?, at = max(at + 1, ?) where id = ?").run(told.seq, Date.now(), id);
       return out;
     })();
   }
 
-  function taken(db: Database, s: Session, { seq, ev }: Told): Effect[] {
+  function taken(db: Database, s: Session, { seq, ev }: Told, jobs: Jobs): Effect[] {
     const live = s.status === "running";
     if (ev.k === "began") {
       db.query("update work_sessions set sdk = ? where id = ?").run(ev.sdk, s.id);
@@ -237,10 +243,10 @@ export namespace Session {
       if (to === null) {
         return [{ do: "over" }];
       }
-      const woke = noted(db, s, String(seq), to, ev.text);
+      const woke = noted(db, s, String(seq), to, ev.text, jobs);
       const unheard = Session.unheard(s.id);
       const next = unheard.length > 0 && rerun(db, s.id, unheard.map((say) => say.text).join("\n\n"), unheard.map((say) => say.id)) !== null;
-      return [{ do: "over" }, ...woke, ...(next ? [{ do: "next" as const }] : []), ...settled(db, s.parent)];
+      return [{ do: "over" }, ...woke, ...(next ? [{ do: "next" as const }] : []), ...settled(db, s.parent, jobs)];
     }
     return [];
   }
@@ -275,9 +281,9 @@ export namespace Session {
   // to whoever started it: done once nothing is left under it (settled),
   // failed or stopped at once, a failed one naming its workers still at
   // work; one that reports to no one wakes no one
-  function noted(db: Database, s: Session, about: string, to: Status, text: string): Effect[] {
+  function noted(db: Database, s: Session, about: string, to: Status, text: string, jobs: Jobs): Effect[] {
     if (to === "done") {
-      return settled(db, s.id);
+      return settled(db, s.id, jobs);
     }
     if (s.report === "none") {
       return [];
@@ -287,11 +293,12 @@ export namespace Session {
   }
 
   // its done wake, once per run, kept once its run is done and nothing is
-  // left under it (busy)
-  function settled(db: Database, id: string): Effect[] {
+  // left under it (busy, and no device's job it started for its latest
+  // task runs: the run its report starts tells instead)
+  function settled(db: Database, id: string, jobs: Jobs): Effect[] {
     const s = Session.get(id);
     const run = Session.run(id);
-    if (s === null || run === null || s.status !== "done" || s.report === "none" || busy(db, id)) {
+    if (s === null || run === null || s.status !== "done" || s.report === "none" || busy(db, id) || jobs(id)) {
       return [];
     }
     return kept(db, { id: "session " + id + " done " + run.n + "." + run.attempts, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, "done: " + Wire.clip(run.report.trim() || NOTHING)) });
@@ -316,6 +323,12 @@ export namespace Session {
     return s === null ? [] : kept(opened(), { id: "session " + id + " message " + call, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, "says: " + Wire.clip(text.trim())) });
   }
 
+  // a message from whoever started it: a new task, after which a device's
+  // job it started for one before keeps no word of the new one back
+  export function asked(id: string): void {
+    opened().query("update work_sessions set asks = asks + 1 where id = ?").run(id);
+  }
+
   // the report of a device's job it started, kept to deliver to it (key:
   // what makes it kept once)
   export function report(id: string, key: string, text: string): Effect[] {
@@ -328,7 +341,7 @@ export namespace Session {
   // lead's done if that left nothing under it; a stop with no note (a
   // stopped lead stopping its workers first) tells the lead nothing; null:
   // it can't be taken now
-  export function move(id: string, by: "failed" | "stop", why: string, note: Note | null): Effect[] | null {
+  export function move(id: string, by: "failed" | "stop", why: string, note: Note | null, jobs: Jobs): Effect[] | null {
     const db = opened();
     return db.transaction(() => {
       const s = Session.get(id);
@@ -336,7 +349,7 @@ export namespace Session {
       if (s === null || to === null) {
         return null;
       }
-      return [{ do: "over" as const }, ...(note === null ? [] : noted(db, s, note.about, to, note.text)), ...(by === "failed" || note !== null ? settled(db, s.parent) : [])];
+      return [{ do: "over" as const }, ...(note === null ? [] : noted(db, s, note.about, to, note.text, jobs)), ...(by === "failed" || note !== null ? settled(db, s.parent, jobs) : [])];
     })();
   }
 
