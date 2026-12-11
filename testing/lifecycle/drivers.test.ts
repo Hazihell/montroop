@@ -8,7 +8,7 @@ import type { Job } from "../../Driver.ts";
 import type { Spec } from "../../Machine.ts";
 import { Setup } from "../../Setup.ts";
 import { VERSION, type Ev, type Told } from "../../Wire.ts";
-import { account_signed, connect, fake, hold, repo, signed, tag, tell } from "../rig.ts";
+import { account_signed, connect, fake, flags_asked, hold, repo, signed, tag, tell } from "../rig.ts";
 
 signed(DIR);
 config.config_reload();
@@ -128,6 +128,14 @@ for (const id of ["personal", "work"]) {
     expect(told.filter((e) => e.k === "used").at(-1)).toMatchObject({ window: 350000 });
   });
 }
+
+test.concurrent("claude-code, native: Claude Code asks for its feature flags", async () => {
+  const t = tag();
+  const home = signed(fs.mkdtempSync(path.join(os.tmpdir(), "home-")));
+
+  expect(evs(await hold(home, DRIVERS["claude-code, native"](home), t + ": work")).at(-1)).toEqual({ k: "end", ok: true, text: "ok" });
+  expect(await flags_asked(home)).toBe(true);
+});
 
 test.concurrent("claude-code, native: a brief and the server's latest word on its context are told again after a compaction", async () => {
   const t = tag();

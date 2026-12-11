@@ -75,11 +75,11 @@ export const fake = {
     await fetch(CONTROL + "/queue", { method: "POST", body: JSON.stringify({ ...order, match }) });
   },
   // the requests whose newest message (a connector's: its tool call) has
-  // match, with the first 120 characters of it and the tools offered;
-  // model "" for a connector's
-  async seen(match: string): Promise<Array<{ at: string; vendor: string; path: string; model: string; answer: string; latest: string; tools: string[] }>> {
+  // match, with the first 120 characters of it, the tools offered and the
+  // credential sent; model "" for a connector's
+  async seen(match: string): Promise<Array<{ at: string; vendor: string; path: string; model: string; answer: string; latest: string; tools: string[]; auth: string }>> {
     const res = await fetch(CONTROL + "/log?match=" + encodeURIComponent(match));
-    return ((await res.json()) as { log: Array<{ at: string; vendor: string; path: string; model: string; answer: string; latest: string; tools: string[] }> }).log;
+    return ((await res.json()) as { log: Array<{ at: string; vendor: string; path: string; model: string; answer: string; latest: string; tools: string[]; auth: string }> }).log;
   },
   // what the latest model call whose newest message has match was sent,
   // message by message
@@ -405,6 +405,13 @@ function claude_signed(dir: string, global: string, own: string): void {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-test-" + own, refreshToken: "sk-ant-ort01-test-" + own, expiresAt: 4102444800000, scopes: ["user:inference", "user:profile", "user:sessions:claude_code", "user:mcp_servers"], subscriptionType: "max" } }));
   fs.writeFileSync(global, JSON.stringify({ oauthAccount: { accountUuid: ACCOUNT, emailAddress: EMAIL, organizationUuid: ACCOUNT } }));
+}
+
+// whether a Claude Code on home's personal Claude sign-in (signed,
+// Troop.up) asked the fake for its feature flags
+export async function flags_asked(home: string): Promise<boolean> {
+  const own = (JSON.parse(fs.readFileSync(path.join(home, ".claude", ".credentials.json"), "utf8")) as { claudeAiOauth: { accessToken: string } }).claudeAiOauth.accessToken;
+  return (await fake.seen("")).some((x) => x.path.startsWith("/api/eval/") && x.auth === "Bearer " + own);
 }
 
 // another Claude account's folder (Config.claude_dir), signed in

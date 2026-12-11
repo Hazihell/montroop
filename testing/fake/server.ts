@@ -528,7 +528,7 @@ async function control(req: Request): Promise<Response> {
   }
   const match = url.searchParams.get("match") ?? "";
   const seen = LOG.filter((s) => (match === "" || names(match, s.latest, s.compaction)) && (url.pathname !== "/last" || s.model !== ""));
-  const brief = (s: Seen) => ({ ...s, body: undefined, said: undefined, system: undefined, headers: undefined, latest: s.latest.slice(0, 120) });
+  const brief = (s: Seen) => ({ ...s, body: undefined, said: undefined, system: undefined, headers: undefined, latest: s.latest.slice(0, 120), auth: s.headers.authorization ?? s.headers["x-api-key"] ?? "" });
   return json(200, { queue: QUEUE, log: url.pathname === "/last" ? seen.slice(-1) : seen.map(brief) });
 }
 
