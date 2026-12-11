@@ -17,8 +17,9 @@
 // its run is over and its holder gone, its provider's transcript removed
 // with its folder. A lead (one started with the subagent and schedule
 // tools of its own, Subagents) is told the same way of its workers, and
-// of its schedules as they come: each message steers its run at work, or
-// starts its next. Stopping one stops its workers, and cancels its
+// of its schedules as they come, and any subagent of the devices' jobs it
+// started as they end: each message steers its run at work, or starts its
+// next. Stopping one stops its workers, and cancels its
 // schedules; archiving one archives its workers first.
 
 import * as fs from "node:fs";
@@ -189,7 +190,7 @@ export namespace Sessions {
     ring();
     for (const s of Session.list(null)) {
       if (s.status === "running") {
-        Session.calls(s.id).filter((c) => c.out === null).forEach((c) => Tools.adopt(tools, s.agent, c.tool, args_of(c.input), c.id));
+        Session.calls(s.id).filter((c) => c.out === null).forEach((c) => Tools.adopt(tools, s.agent, c.tool, args_of(c.input), c.id, { as: "subagent", id: s.id }));
         Holders.adopt(s.id);
         const { until, extra } = lately(s);
         if (until !== null && until > Date.now()) {
@@ -579,6 +580,19 @@ export namespace Sessions {
     }
     after(id, Session.message(id, call, text));
     return { text: "Sent.", fail: false };
+  }
+
+  // the report of a device's job a subagent started, to it, as a message
+  // that steers its run at work or starts its next (key: what makes it
+  // taken once); false: it can't take one (gone, archived, stopped or
+  // failed)
+  export function report(id: string, key: string, text: string): boolean {
+    const s = Session.get(id);
+    if (s === null || s.archived !== 0 || s.status === "stopped" || s.status === "failed") {
+      return false;
+    }
+    after(id, Session.report(id, key, text));
+    return true;
   }
 
   // a lead's schedule kept, or why not

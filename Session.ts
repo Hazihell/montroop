@@ -60,8 +60,9 @@ export type Mode = "queue" | "steer";
 
 type Say = { id: string; session: string; text: string; mode: Mode; at: number };
 
-// a wake kept to deliver: into its agent's chat, or (session) to a lead,
-// which it steers or runs again
+// a wake kept to deliver: into its agent's chat, or (session) to a
+// subagent (a lead, of its workers and schedules; any, of the devices'
+// jobs it started), which it steers or runs again
 export type Kept = Wake & { session: string };
 
 // what the server does once a change to the record is in: deliver a wake;
@@ -313,6 +314,13 @@ export namespace Session {
   export function message(id: string, call: string, text: string): Effect[] {
     const s = Session.get(id);
     return s === null ? [] : kept(opened(), { id: "session " + id + " message " + call, agent: s.agent, session: s.parent, text: wake_text("subagent", s.name, "says: " + Wire.clip(text.trim())) });
+  }
+
+  // the report of a device's job it started, kept to deliver to it (key:
+  // what makes it kept once)
+  export function report(id: string, key: string, text: string): Effect[] {
+    const s = Session.get(id);
+    return s === null ? [] : kept(opened(), { id: key, agent: s.agent, session: id, text });
   }
 
   // the server's own step out of work (its holder gone or never started,

@@ -239,6 +239,26 @@ for (const via of ["subagent", "codex"] as const) {
   });
 }
 
+test.concurrent("a device's job a subagent's call moved to the background reports to that subagent, whose next run it starts, not to its agent", async () => {
+  const k = await Troop.up();
+  const t = tag();
+  const box = await k.device("box");
+  await fake.next(t + ": work", { what: "tool", calls: [["shell", { device: "box", command: "echo " + t + "-bg; " + gate(t), timeout: 1 }]] });
+  await fake.next(t + "-bg", { what: "reply", text: t + " waiting" });
+  await fake.next(t + "-done", { what: "reply", text: t + " job over" });
+  const [s] = await k.subagents({ task: t + ": work", name: "jb", memory: false });
+  await until("its run over, its job at work", async () => (await s.page()).status === "done" && waiting(t));
+  fs.writeFileSync(path.join(box.scratch, k.agent, t), "");
+
+  const done = await until("its next run done", async () => {
+    const p = await s.page();
+    return p.runs.length === 2 && p.status === "done" ? p : null;
+  });
+  expect(done.runs[1].prompt).toMatch(new RegExp("^\\[Job j\\d+\\] box: exit 0 in \\d+ s, [\\s\\S]*" + t + "-done"));
+  expect(done.runs[1].report).toBe(t + " job over");
+  expect(await said(k, "[Job ")).toBe(0);
+});
+
 test.concurrent("one on an API key runs Montroop's loop, told to read a folder's instructions, and its calls of Montroop's tools, on a device and on its agent's memory, are answered; its latest request's tokens make its meter", async () => {
   const model = "claude-api:haiku-5.5:low:slow";
   const k = await Troop.up({ vendors: "claude-api", pick: model, compactor: model }, ROOT, { anthropic: "sk-ant-api03-test-" + tag() });

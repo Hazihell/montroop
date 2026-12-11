@@ -1641,6 +1641,9 @@ export namespace Chat {
           }
           return {};
         }
+        if (typeof msg.session === "string" && Sessions.report(msg.session, String(msg.id), String(msg.text))) {
+          return {};
+        }
         return Chat.wake(chat, { id: String(msg.id), agent: typeof msg.agent === "string" ? msg.agent : chat.who, text: String(msg.text) });
       }
       case "unschedule": {

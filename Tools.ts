@@ -333,7 +333,7 @@ export namespace Tools {
   }
 
   export function at_work(tools: Tools, who: string): Block {
-    const jobs = [...tools.devices].flatMap(([device, d]) => d.bg.jobs.filter((j) => j.agent === who).map((j) => j.id + " (" + [device, j.command.replace(/\s+/g, " ").trim().slice(0, 60), Math.round((Date.now() - j.since) / 60e3) + " min"].join(", ") + ")"));
+    const jobs = [...tools.devices].flatMap(([device, d]) => d.bg.jobs.filter((j) => j.agent === who && j.session === undefined).map((j) => j.id + " (" + [device, j.command.replace(/\s+/g, " ").trim().slice(0, 60), Math.round((Date.now() - j.since) / 60e3) + " min"].join(", ") + ")"));
     const text = (jobs.length === 0 ? "" : Prompts.prompt("jobs", { jobs: jobs.join(", ") }) + "\n") + Prompts.prompt("room", { room: Room.said(Room.now(who)) }) + "\n";
     return { text: text + "\n", mark: false };
   }
@@ -579,19 +579,20 @@ export namespace Tools {
         return { text: n + held === 0 ? "No call was waiting for a usage limit." : woke, fail: false };
       }
       default: {
-        const at = job_of(who, name, args);
+        const at = job_of(who, name, args, by);
         return Tools.job(tools, at.device, at.job, signal, id);
       }
     }
   }
 
-  // the device and job a tool of the devices' runs as
-  function job_of(who: string, name: string, args: Record<string, unknown>): { device: string; job: Job } {
+  // the device and job a tool of the devices' runs as: in who's folder,
+  // as the subagent's that called it, if one did
+  function job_of(who: string, name: string, args: Record<string, unknown>, by: By): { device: string; job: Job } {
     if (name === "skill") {
       return { device: String(args.device), job: { name, input: { name: String(args.name) }, cwd: "main" } };
     }
     const { device, ...input } = args;
-    return { device: String(device), job: { name, input, cwd: who } };
+    return { device: String(device), job: { name, input, cwd: who, ...(by.as === "subagent" ? { session: by.id } : {}) } };
   }
 
   // Montroop's tools a subagent of who's is offered, as its options say:
@@ -626,7 +627,7 @@ export namespace Tools {
   export async function held_call(tools: Tools, who: string, name: string, args: Record<string, unknown>, id: string, again: boolean, signal: AbortSignal, by: By): Promise<Out> {
     const devices = name === SKILL.name || KIT.some((t) => t.name === name);
     if (devices) {
-      const { device } = job_of(who, name, args);
+      const { device } = job_of(who, name, args, by);
       while (!live(tools.devices.get(device)) && Date.now() - tools.since < GRACE && !signal.aborted) {
         await Bun.sleep(100);
       }
@@ -645,15 +646,15 @@ export namespace Tools {
     return await Mcp.call(tools.mcp, mcp, name, args, signal);
   }
 
-  // a subagent's call of a device's tool, which a server before this
+  // a call of a device's tool (by: whose), which a server before this
   // one started (id: the call's), kept till its device is back: then it's
   // the device's job again, so the device neither stops it nor runs it
   // twice; a device not back in time leaves its outcome unknown
-  export function adopt(tools: Tools, who: string, name: string, args: Record<string, unknown>, id: string): void {
+  export function adopt(tools: Tools, who: string, name: string, args: Record<string, unknown>, id: string, by: By): void {
     if (tools.kept.has(id) || !(name === SKILL.name || KIT.some((t) => t.name === name))) {
       return;
     }
-    const { device, job } = job_of(who, name, args);
+    const { device, job } = job_of(who, name, args, by);
     const { promise, resolve } = Promise.withResolvers<Out>();
     const k: Kept = { device, job, out: promise, end: resolve, tracked: false, settled: false };
     tools.kept.set(id, k);
@@ -777,7 +778,7 @@ export namespace Tools {
     const said = how === "stopped" ? "killed, the device stopped" : "no word on it: the device " + how + " while it ran" + (how === "went away" ? "; its report follows if the device comes back" : "");
     for (const job of d.bg.jobs) {
       if (job.tag === undefined) {
-        Tools.report(tools, job.agent, wake_text("job", job.id, device + ": " + said));
+        Tools.report(tools, job, ["job", device, job.id, job.since, how].join(" "), wake_text("job", job.id, device + ": " + said));
       } else if (how !== "went away") {
         tools.seats.get(job.agent)?.ran(job.tag, "gone", said);
       }
@@ -788,7 +789,7 @@ export namespace Tools {
   export function running(tools: Tools, device: string, term: string, jobs: unknown): void {
     const d = tools.devices.get(device);
     if (d !== undefined) {
-      d.bg = { term, jobs: items(jobs).map((j) => ({ id: text_of(get(j, "id")), agent: text_of(get(j, "agent")), command: text_of(get(j, "command")), since: Number(get(j, "since")), ...(typeof get(j, "tag") === "string" ? { tag: String(get(j, "tag")) } : {}) })) };
+      d.bg = { term, jobs: items(jobs).map((j) => ({ id: text_of(get(j, "id")), agent: text_of(get(j, "agent")), command: text_of(get(j, "command")), since: Number(get(j, "since")), ...(typeof get(j, "tag") === "string" ? { tag: String(get(j, "tag")) } : {}), ...(typeof get(j, "session") === "string" ? { session: String(get(j, "session")) } : {}) })) };
       tools.hub.change();
     }
   }
@@ -985,11 +986,15 @@ export namespace Tools {
     tools.devices.get(device)?.jobs.get(id)?.end(out);
   }
 
-  // a job's report goes to the agent that started it, or, told as its job,
-  // to the oldest active agent if that one is gone
-  export function report(tools: Tools, who: string, text: string): void {
-    const seat = tools.seats.get(who);
-    (seat ?? tools.seats.get(Team.first().id))?.report(seat === undefined ? wake_relayed(text, who) : text);
+  // a job's report goes to the subagent that started it if it can take
+  // it (id: what makes it taken once), else to its agent, or, told as its
+  // job, to the oldest active agent if that one is gone
+  export function report(tools: Tools, job: Pick<Bg, "agent" | "session">, id: string, text: string): void {
+    if (job.session !== undefined && Sessions.report(job.session, id, text)) {
+      return;
+    }
+    const seat = tools.seats.get(job.agent);
+    (seat ?? tools.seats.get(Team.first().id))?.report(seat === undefined ? wake_relayed(text, job.agent) : text);
   }
 
 }
