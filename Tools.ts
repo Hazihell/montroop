@@ -803,11 +803,11 @@ export namespace Tools {
     });
   }
 
-  // the sign-in of a device linked now, which stays its own across
-  // restarts as its name may not; null: none is
+  // the sign-in of a device that has said what it runs on a link live now,
+  // which stays its own across restarts as its name may not; null: none has
   export function signin(tools: Tools, device: string): string | null {
     const d = tools.devices.get(device);
-    return d !== undefined && live(d) ? d.who : null;
+    return d?.terms.get(d.bg.term)?.live() === true ? d.who : null;
   }
 
   // the jobs mine picks of those that run on the devices now
@@ -982,8 +982,14 @@ export namespace Tools {
     return run;
   }
 
+  // a job's answer from its device: a run timer's run it couldn't start
+  // ends with it, as no word of its end follows
   export function done(tools: Tools, device: string, id: string, out: Out): void {
-    tools.devices.get(device)?.jobs.get(id)?.end(out);
+    const run = tools.devices.get(device)?.jobs.get(id);
+    if (run?.job.name === "run" && out.fail) {
+      tools.seats.get(run.job.cwd)?.ran(text_of(run.job.input.tag), "gone", out.text);
+    }
+    run?.end(out);
   }
 
   // a job's report goes to the subagent that started it if it can take

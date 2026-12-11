@@ -1,8 +1,10 @@
+import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { WIRE } from "../../View.ts";
 import { chat, down, fake, ROOT, said, tag, Troop, until } from "../rig.ts";
 
 afterAll(down);
@@ -192,6 +194,26 @@ async function due(k: Troop, id: string): Promise<string> {
   return at;
 }
 
+type Link = { sent: Json[]; say: (msg: Json) => Promise<void> };
+
+// a link of device name's with its sign-in, as troop device makes one,
+// that says nothing of itself: sent keeps what the server sends it, and
+// say resolves once the server acks
+async function link(k: Troop, name: string, signin: string): Promise<Link> {
+  const sent: Json[] = [];
+  const ws = new WebSocket(k.url.replace("http", "ws") + "/ws?wire=" + WIRE + "&tab=" + crypto.randomUUID() + "&device=" + name, { headers: { authorization: "Bearer " + signin } } as unknown as string[]);
+  ws.onmessage = (m) => String(m.data).startsWith("{") && sent.push(JSON.parse(String(m.data)) as Json);
+  await until("its link", () => sent.length > 0);
+  return {
+    sent,
+    say: async (msg) => {
+      const id = crypto.randomUUID();
+      ws.send(JSON.stringify({ id, ...msg }));
+      await until("its ack", () => sent.some((m) => m.$ === "ack" && m.id === id));
+    },
+  };
+}
+
 // the agent's timers as its chat keeps them
 function timers(k: Troop): Array<{ id: string; at: string; run: { failed: number; owed: string | null } }> {
   return (JSON.parse(fs.readFileSync(path.join(k.dir, "agents", k.agent, "view.json"), "utf8")) as { timers: Array<{ id: string; at: string; run: { failed: number; owed: string | null } }> }).timers;
@@ -282,22 +304,69 @@ test.concurrent("troop token makes a token on the server's computer, shown once,
   expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(401);
 });
 
-test.concurrent("a run timer's run while its last still runs is skipped", async () => {
-  const k = await Troop.up();
-  const t = tag();
-  await k.device("box");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-"));
-  const id = await scheduled(k, t, "echo started >> " + dir + "/count; until [ -f " + dir + "/go ]; do sleep 0.05; done; echo ended >> " + dir + "/count");
-  await due(k, id);
-  await until("its first run", () => fs.existsSync(dir + "/count"));
-  const second = await due(k, id);
+type Run = { id: string; job: { cwd: string; input: { tag: string; env: { TROOP_TOKEN: string } } } };
 
-  await until("the second run settled", () => timers(k)[0].at !== second && timers(k)[0].run.owed === null);
-  fs.writeFileSync(dir + "/go", "");
-  await until("the first run's end", () => fs.readFileSync(dir + "/count", "utf8").includes("ended"));
-  // a second run would have been sent before its timer stopped owing it
-  await Bun.sleep(1000);
-  expect(fs.readFileSync(dir + "/count", "utf8")).toBe("started\nended\n");
+// the runs of run timers the server sent a link
+function runs(l: Link): Run[] {
+  return l.sent.filter((m) => m.$ === "job" && (m.job as Json).name === "run") as Run[];
+}
+
+// a run timer's run sent to device box, which a scripted link stands for:
+// the timer's id, box's sign-in, its link and the run
+async function sent(k: Troop): Promise<{ id: string; signin: string; box: Link; run: Run }> {
+  const device = await k.device("box");
+  const signin = String((JSON.parse(fs.readFileSync(path.join(device.home, ".config", "montroop", "device.json"), "utf8")) as Json).token);
+  const id = await scheduled(k, tag(), "sleep 600");
+  await device.kill();
+  await due(k, id);
+  const box = await link(k, "box", signin);
+  await box.say({ $: "running", jobs: [] });
+  return { id, signin, box, run: await until("its run", () => runs(box)[0]) };
+}
+
+// a run timer's run sent to box, and the server started again owing the
+// next: box's sign-in, and what box runs while the first run still runs
+async function owed_while_running(k: Troop): Promise<{ signin: string; still: Json[] }> {
+  const { id, signin, run } = await sent(k);
+  await due(k, id);
+  return { signin, still: [{ id: "j1", agent: run.job.cwd, command: "sleep 600", since: Date.now(), tag: run.job.input.tag }] };
+}
+
+test.concurrent("a run its device answers it couldn't start is over: its token revoked", async () => {
+  const k = await Troop.up();
+  const { box, run } = await sent(k);
+  const secret = run.job.input.env.TROOP_TOKEN;
+  expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(200);
+
+  await box.say({ $: "out", job: run.id, out: { text: "ENOENT: no such file or directory, mkdir", fail: true } });
+  expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(401);
+});
+
+test.concurrent("a run timer's run waits for its device to say what it runs, and while its last still runs is skipped", async () => {
+  const k = await Troop.up();
+  const { signin, still } = await owed_while_running(k);
+  const box = await link(k, "box", signin);
+
+  // another device's word on what it runs starts the runs owed
+  await (await link(k, "other", signin)).say({ $: "running", jobs: [] });
+  await box.say({ $: "running", jobs: still });
+  await until("the run owed settled", () => timers(k)[0].run.owed === null);
+  expect(runs(box)).toEqual([]);
+});
+
+test.concurrent("a run still running past the week its token lives is not started a second time", async () => {
+  const k = await Troop.up();
+  const { signin, still } = await owed_while_running(k);
+  const box = await link(k, "box", signin);
+  const db = new Database(path.join(k.dir, "montroop.db"));
+  db.run("update tokens set made = made - 8 * 864e5 where kind = 'run'");
+  db.close();
+  // a token made drops the runs' tokens past their week
+  await token(k, "later");
+
+  await box.say({ $: "running", jobs: still });
+  await until("the run owed settled", () => timers(k)[0].run.owed === null);
+  expect(runs(box)).toEqual([]);
 });
 
 test.concurrent("a run's token is revoked once its device, restarted with the server down, comes back as a new process that no longer runs it", async () => {
