@@ -803,11 +803,11 @@ export namespace Tools {
     });
   }
 
-  // the sign-in of a device linked now, which stays its own across
-  // restarts as its name may not; null: none is
+  // the sign-in of a device that has said what it runs on a link live now,
+  // which stays its own across restarts as its name may not; null: none has
   export function signin(tools: Tools, device: string): string | null {
     const d = tools.devices.get(device);
-    return d !== undefined && live(d) ? d.who : null;
+    return d?.terms.get(d.bg.term)?.live() === true ? d.who : null;
   }
 
   // the jobs mine picks of those that run on the devices now

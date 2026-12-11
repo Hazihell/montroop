@@ -65,6 +65,12 @@ export namespace Token {
     return opened().query("delete from tokens where id = ?").run(id).changes > 0;
   }
 
+  // whether a run of agent's named name on a device of signin's still
+  // holds its token
+  export function running(agent: string, name: string, signin: string): boolean {
+    return opened().query("select 1 from tokens where kind = 'run' and agent = ? and name = ? and signin = ?").get(agent, name, signin) !== null;
+  }
+
   // the tokens of the runs on a device, made before before, that it runs
   // no more (running: their ids), revoked
   export function settle(on: { device: string; signin: string }, running: string[], before: number): void {

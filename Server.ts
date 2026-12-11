@@ -2728,8 +2728,8 @@ async function script_message(chat: Chat, to: string, text: string, by: string):
   return why === null ? { text: "Sent to " + them.name + ".", fail: false } : { text: why, fail: true };
 }
 
-// the runs run timers owe, each started if its device is linked (one whose
-// last run still runs skips this one); a once timer's goes with its run
+// the runs run timers owe, each started when it can be (timer_run); a
+// once timer's goes with its run
 function timer_owed(chat: Chat): void {
   if (Chat.archived(chat)) {
     return;
@@ -2754,8 +2754,9 @@ function timer_owed(chat: Chat): void {
 }
 
 // a run timer's command started as a job on its device, with a token of
-// its own for its mon (its end, told by the device, revokes it: timer_ran,
-// or Token.settle); false: its device isn't linked now
+// its own for its mon, held till the device tells its end (timer_ran, or
+// Token.settle); false: its device isn't linked now, or hasn't said yet
+// what it runs
 function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
   const run = t.run;
   const signin = run === undefined ? null : Tools.signin(chat.tools, run.device);
@@ -2763,11 +2764,12 @@ function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
     return false;
   }
   Owner.act_put(act, {});
-  if (Tools.tags(chat.tools).some((x) => x.agent === chat.who && Timer.tag_read(x.tag)?.timer === t.id)) {
+  const name = "timer " + t.id;
+  if (Token.running(chat.id, name, signin)) {
     console.log("troop: timer " + t.id + "'s last run still runs: this one skipped");
     return true;
   }
-  const { token, secret } = Token.make(chat.id, "timer " + t.id, "run", { device: run.device, signin });
+  const { token, secret } = Token.make(chat.id, name, "run", { device: run.device, signin });
   const tag: Timer.Tag = { timer: t.id, run: token.id, once: t.cron === null, device: run.device };
   const job = { name: "run", input: { command: run.command, env: { TROOP_TOKEN: secret }, tag: JSON.stringify(tag) }, cwd: chat.who };
   void Tools.job(chat.tools, run.device, job, new AbortController().signal, crypto.randomUUID()).then((out) => out.fail && console.error("troop: timer " + t.id + "'s run: " + out.text));
