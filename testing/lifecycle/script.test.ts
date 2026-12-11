@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -303,27 +304,69 @@ test.concurrent("troop token makes a token on the server's computer, shown once,
   expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(401);
 });
 
+type Run = { id: string; job: { cwd: string; input: { tag: string; env: { TROOP_TOKEN: string } } } };
+
+// the runs of run timers the server sent a link
+function runs(l: Link): Run[] {
+  return l.sent.filter((m) => m.$ === "job" && (m.job as Json).name === "run") as Run[];
+}
+
+// a run timer's run sent to device box, which a scripted link stands for:
+// the timer's id, box's sign-in, its link and the run
+async function sent(k: Troop): Promise<{ id: string; signin: string; box: Link; run: Run }> {
+  const device = await k.device("box");
+  const signin = String((JSON.parse(fs.readFileSync(path.join(device.home, ".config", "montroop", "device.json"), "utf8")) as Json).token);
+  const id = await scheduled(k, tag(), "sleep 600");
+  await device.kill();
+  await due(k, id);
+  const box = await link(k, "box", signin);
+  await box.say({ $: "running", jobs: [] });
+  return { id, signin, box, run: await until("its run", () => runs(box)[0]) };
+}
+
+// a run timer's run sent to box, and the server started again owing the
+// next: box's sign-in, and what box runs while the first run still runs
+async function owed_while_running(k: Troop): Promise<{ signin: string; still: Json[] }> {
+  const { id, signin, run } = await sent(k);
+  await due(k, id);
+  return { signin, still: [{ id: "j1", agent: run.job.cwd, command: "sleep 600", since: Date.now(), tag: run.job.input.tag }] };
+}
+
+test.concurrent("a run its device answers it couldn't start is over: its token revoked", async () => {
+  const k = await Troop.up();
+  const { box, run } = await sent(k);
+  const secret = run.job.input.env.TROOP_TOKEN;
+  expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(200);
+
+  await box.say({ $: "out", job: run.id, out: { text: "ENOENT: no such file or directory, mkdir", fail: true } });
+  expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(401);
+});
+
 test.concurrent("a run timer's run waits for its device to say what it runs, and while its last still runs is skipped", async () => {
   const k = await Troop.up();
-  const t = tag();
-  const box = await k.device("box");
-  const signin = String((JSON.parse(fs.readFileSync(path.join(box.home, ".config", "montroop", "device.json"), "utf8")) as Json).token);
-  const id = await scheduled(k, t, "sleep 600");
-  await box.kill();
-  const runs = (l: Link) => l.sent.filter((m) => m.$ === "job" && (m.job as Json).name === "run").map((m) => m.job as { cwd: string; input: { tag: string } });
-  await due(k, id);
-  const first = await link(k, "box", signin);
-  await first.say({ $: "running", jobs: [] });
-  const run = await until("its run", () => runs(first)[0]);
-  const still = [{ id: "j1", agent: run.cwd, command: "sleep 600", since: Date.now(), tag: run.input.tag }];
-  await due(k, id);
-  const second = await link(k, "box", signin);
+  const { signin, still } = await owed_while_running(k);
+  const box = await link(k, "box", signin);
 
   // another device's word on what it runs starts the runs owed
   await (await link(k, "other", signin)).say({ $: "running", jobs: [] });
-  await second.say({ $: "running", jobs: still });
+  await box.say({ $: "running", jobs: still });
   await until("the run owed settled", () => timers(k)[0].run.owed === null);
-  expect(runs(second)).toEqual([]);
+  expect(runs(box)).toEqual([]);
+});
+
+test.concurrent("a run still running past the week its token lives is not started a second time", async () => {
+  const k = await Troop.up();
+  const { signin, still } = await owed_while_running(k);
+  const box = await link(k, "box", signin);
+  const db = new Database(path.join(k.dir, "montroop.db"));
+  db.run("update tokens set made = made - 8 * 864e5 where kind = 'run'");
+  db.close();
+  // a token made drops the runs' tokens past their week
+  await token(k, "later");
+
+  await box.say({ $: "running", jobs: still });
+  await until("the run owed settled", () => timers(k)[0].run.owed === null);
+  expect(runs(box)).toEqual([]);
 });
 
 test.concurrent("a run's token is revoked once its device, restarted with the server down, comes back as a new process that no longer runs it", async () => {

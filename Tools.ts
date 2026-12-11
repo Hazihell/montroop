@@ -982,8 +982,14 @@ export namespace Tools {
     return run;
   }
 
+  // a job's answer from its device: a run timer's run it couldn't start
+  // ends with it, as no word of its end follows
   export function done(tools: Tools, device: string, id: string, out: Out): void {
-    tools.devices.get(device)?.jobs.get(id)?.end(out);
+    const run = tools.devices.get(device)?.jobs.get(id);
+    if (run?.job.name === "run" && out.fail) {
+      tools.seats.get(run.job.cwd)?.ran(text_of(run.job.input.tag), "gone", out.text);
+    }
+    run?.end(out);
   }
 
   // a job's report goes to the subagent that started it if it can take

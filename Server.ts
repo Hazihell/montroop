@@ -2765,7 +2765,7 @@ function timer_run(chat: Chat, t: Timer.Timer, act: string): boolean {
   }
   Owner.act_put(act, {});
   const name = "timer " + t.id;
-  if (Token.running(chat.id, name, signin)) {
+  if (Token.running(chat.id, name, signin) || Tools.tags(chat.tools).some((x) => x.agent === chat.who && Timer.tag_read(x.tag)?.timer === t.id)) {
     console.log("troop: timer " + t.id + "'s last run still runs: this one skipped");
     return true;
   }
