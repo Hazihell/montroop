@@ -3,6 +3,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { WIRE } from "../../View.ts";
 import { chat, down, fake, ROOT, said, tag, Troop, until } from "../rig.ts";
 
 afterAll(down);
@@ -192,6 +193,26 @@ async function due(k: Troop, id: string): Promise<string> {
   return at;
 }
 
+type Link = { sent: Json[]; say: (msg: Json) => Promise<void> };
+
+// a link of device name's with its sign-in, as troop device makes one,
+// that says nothing of itself: sent keeps what the server sends it, and
+// say resolves once the server acks
+async function link(k: Troop, name: string, signin: string): Promise<Link> {
+  const sent: Json[] = [];
+  const ws = new WebSocket(k.url.replace("http", "ws") + "/ws?wire=" + WIRE + "&tab=" + crypto.randomUUID() + "&device=" + name, { headers: { authorization: "Bearer " + signin } } as unknown as string[]);
+  ws.onmessage = (m) => String(m.data).startsWith("{") && sent.push(JSON.parse(String(m.data)) as Json);
+  await until("its link", () => sent.length > 0);
+  return {
+    sent,
+    say: async (msg) => {
+      const id = crypto.randomUUID();
+      ws.send(JSON.stringify({ id, ...msg }));
+      await until("its ack", () => sent.some((m) => m.$ === "ack" && m.id === id));
+    },
+  };
+}
+
 // the agent's timers as its chat keeps them
 function timers(k: Troop): Array<{ id: string; at: string; run: { failed: number; owed: string | null } }> {
   return (JSON.parse(fs.readFileSync(path.join(k.dir, "agents", k.agent, "view.json"), "utf8")) as { timers: Array<{ id: string; at: string; run: { failed: number; owed: string | null } }> }).timers;
@@ -282,22 +303,27 @@ test.concurrent("troop token makes a token on the server's computer, shown once,
   expect((await door(k, secret, "POST", "/api/script/subagent", { action: "list" })).status).toBe(401);
 });
 
-test.concurrent("a run timer's run while its last still runs is skipped", async () => {
+test.concurrent("a run timer's run waits for its device to say what it runs, and while its last still runs is skipped", async () => {
   const k = await Troop.up();
   const t = tag();
-  await k.device("box");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-"));
-  const id = await scheduled(k, t, "echo started >> " + dir + "/count; until [ -f " + dir + "/go ]; do sleep 0.05; done; echo ended >> " + dir + "/count");
+  const box = await k.device("box");
+  const signin = String((JSON.parse(fs.readFileSync(path.join(box.home, ".config", "montroop", "device.json"), "utf8")) as Json).token);
+  const id = await scheduled(k, t, "sleep 600");
+  await box.kill();
+  const runs = (l: Link) => l.sent.filter((m) => m.$ === "job" && (m.job as Json).name === "run").map((m) => m.job as { cwd: string; input: { tag: string } });
   await due(k, id);
-  await until("its first run", () => fs.existsSync(dir + "/count"));
-  const second = await due(k, id);
+  const first = await link(k, "box", signin);
+  await first.say({ $: "running", jobs: [] });
+  const run = await until("its run", () => runs(first)[0]);
+  const still = [{ id: "j1", agent: run.cwd, command: "sleep 600", since: Date.now(), tag: run.input.tag }];
+  await due(k, id);
+  const second = await link(k, "box", signin);
 
-  await until("the second run settled", () => timers(k)[0].at !== second && timers(k)[0].run.owed === null);
-  fs.writeFileSync(dir + "/go", "");
-  await until("the first run's end", () => fs.readFileSync(dir + "/count", "utf8").includes("ended"));
-  // a second run would have been sent before its timer stopped owing it
-  await Bun.sleep(1000);
-  expect(fs.readFileSync(dir + "/count", "utf8")).toBe("started\nended\n");
+  // another device's word on what it runs starts the runs owed
+  await (await link(k, "other", signin)).say({ $: "running", jobs: [] });
+  await second.say({ $: "running", jobs: still });
+  await until("the run owed settled", () => timers(k)[0].run.owed === null);
+  expect(runs(second)).toEqual([]);
 });
 
 test.concurrent("a run's token is revoked once its device, restarted with the server down, comes back as a new process that no longer runs it", async () => {
