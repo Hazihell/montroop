@@ -72,6 +72,8 @@ const SUB = "sub.json";
 
 export const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
+export const REQUEST = "send needs a request: an id of your own for this message (any new text); on a retry, the same one, so it's sent once.";
+
 const PAGE = 100;
 const PAGE_MOST = 1000;
 
@@ -889,7 +891,7 @@ export namespace Sessions {
       case "send": {
         const mode = arg("mode") || "steer";
         if (arg("request") === "") {
-          return no("send needs a request: an id of your own for this message (any new text); on a retry, the same one, so it's sent once.");
+          return no(REQUEST);
         }
         if (mode !== "steer" && mode !== "queue") {
           return no("mode is steer or queue.");

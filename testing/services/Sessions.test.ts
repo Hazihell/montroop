@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Session } from "../../Session.ts";
 import { Sessions } from "../../Sessions.ts";
+import { Tools } from "../../Tools.ts";
 import type { Ev } from "../../Wire.ts";
 
 const mine = Session.add({ id: "0123abcd", name: "mine", agent: "owner1", repo: "/repo", base: "main", branch: "troop/mine", worktree: "/repo-mine", provider: "claude", account: "", model: "claude-haiku-5-5", effort: "low", memory: 0, write: 1, dir: path.join(DIR, "sessions", "0123abcd"), script: "", parent: "", report: "agent", ephemeral: 0 }, "the first message");
@@ -23,6 +24,11 @@ test("another agent can't read, send to, stop or archive a subagent", () => {
 
 test("a message sent with the subagent tool needs a request, so a retry sends it once", () => {
   expect(Sessions.act("owner1", { action: "send", name: "mine", text: "hello" }, { as: "agent" })).toEqual({ text: "send needs a request: an id of your own for this message (any new text); on a retry, the same one, so it's sent once.", fail: true });
+});
+
+test("the subagent tool an agent is given says send needs a request", () => {
+  const subagent = Tools.list().find((t) => t.name === "subagent");
+  expect(subagent?.schema).toHaveProperty("properties.request.description", "send needs a request: an id of your own for this message (any new text); on a retry, the same one, so it's sent once.");
 });
 
 test("a subagent's read shows the usage limit its run waits out", () => {
