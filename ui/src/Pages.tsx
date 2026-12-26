@@ -8,7 +8,6 @@ import type { MonId } from "../../lib/ids.ts";
 import { Blank } from "./Blank.tsx";
 import { api } from "./api.ts";
 import { Ask } from "./Ask.tsx";
-import { useWaiting } from "./Asked.tsx";
 import { Face } from "./Avatar.tsx";
 import { Back } from "./Back.tsx";
 import { Dots } from "./Dots.tsx";

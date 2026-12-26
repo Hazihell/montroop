@@ -3,7 +3,7 @@ import { Link, type LinkProps, useNavigate, useSearch } from "@tanstack/react-ro
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { Asked, useWaiting } from "./Asked.tsx";
-import { type Needs } from "./Back.tsx";
+import type { Needs } from "./Back.tsx";
 import { Blank } from "./Blank.tsx";
 import { Ask } from "./Ask.tsx";
 import { Dots } from "./Dots.tsx";
