@@ -46,7 +46,6 @@ export function useBack(to: string): () => void {
   return useCallback(() => (can ? router.history.back() : void navigate({ to, replace: true })), [can, router, navigate, to]);
 }
 
-// needs: the todo list shows only what waits on the owner
 export type Needs = { needs?: 1 };
 
 const on = (s: Record<string, unknown>, step: string) => s[step] === 1 || s[step] === "1";
@@ -57,11 +56,11 @@ export function needs_of(s: Record<string, unknown>): Needs {
 
 // what opens over a chat as a step in its history, so the phone's back
 // closes it
-type Steps = Needs & { about?: 1; knobs?: 1; card?: string };
+type Steps = { about?: 1; knobs?: 1; card?: string };
 
 const CARD = /^[a-z][a-z0-9-]*\/[\w-]+$/;
 
-export function steps_of(s: Record<string, unknown>): Steps {
+export function steps_of(s: Record<string, unknown>): Needs & Steps {
   return { ...needs_of(s), ...(on(s, "about") ? { about: 1 } : {}), ...(on(s, "knobs") ? { knobs: 1 } : {}), ...(typeof s.card === "string" && CARD.test(s.card) ? { card: s.card } : {}) };
 }
 

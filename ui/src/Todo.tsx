@@ -221,7 +221,6 @@ function Add({ send }: { send: Send }): ReactNode {
   );
 }
 
-// needs: only what waits on the owner, so an item answered leaves at once
 export function TodoList({ items, send, mon, needs = false }: { items: Todo[]; send: Send; mon?: string; needs?: boolean }): ReactNode {
   const [shown, setShown] = useState(() => laid(items));
   const [draft, setDraft] = useState<Draft>({ id: 0, text: "", topic: "" });

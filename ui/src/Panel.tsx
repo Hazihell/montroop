@@ -91,7 +91,6 @@ export function RunList({ mon }: { mon: string }): ReactNode {
   );
 }
 
-// beside: beside the chat, which shows what the mon asks itself
 export function Todos({ mon, beside = false }: { mon: string; beside?: boolean }): ReactNode {
   const held = useHeld(mon);
   const waiting = useWaiting(mon);
