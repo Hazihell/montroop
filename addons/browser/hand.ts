@@ -24,7 +24,7 @@ type Picture = { session: string; region: Rect; sure: boolean; scroll: Point; at
 
 type Drawn = { picture: Picture; data: string; ack: () => void };
 
-type Step = { input: Input; last: Input; goes_on: boolean; began: boolean };
+type Step = { input: Input; last: Input; goes_on: boolean; turns: boolean; began: boolean };
 
 const LOOK_MS = 100;
 const UNSEEN_MS = 1000;
@@ -44,6 +44,8 @@ const LATE_MS = 50;
 const CUTS_KEPT = 20;
 const SAME_PLACE = 0.02;
 const SCROLL_MS = 300;
+const DRAWN_MS = 1000 / 60;
+const WHEELS_MOST = 3;
 
 const CODE = /^([a-z]{1,3}[- ]?)?\d([- ]?\d){4,9}$/i;
 
@@ -93,13 +95,16 @@ function same_swipe(last: Input, input: Input): boolean {
   return last.$ === "scroll" && input.$ === "scroll" && (near(last, input) || near(last, { x: input.x + input.dx, y: input.y + input.dy }));
 }
 
+function turns_back(was: Input, input: Input): boolean {
+  return was.$ === "scroll" && input.$ === "scroll" && was.dx * input.dx + was.dy * input.dy < 0;
+}
+
 function joined(step: Step, input: Input): boolean {
   const { input: was, last } = step;
   if (step.began || was.$ !== "scroll" || input.$ !== "scroll") {
     return false;
   }
-  const turns_back = was.dx * input.dx + was.dy * input.dy < 0;
-  if (!same_swipe(last, input) || turns_back) {
+  if (!same_swipe(last, input) || turns_back(was, input)) {
     return false;
   }
   [step.input, step.last] = [{ ...was, dx: was.dx + input.dx, dy: was.dy + input.dy }, input];
@@ -124,6 +129,9 @@ export class Hand {
   private scroll: Point = { x: 0, y: 0 };
   private moved_at = 0;
   private scrolls = false;
+  private wheels: Array<Promise<void>> = [];
+  private page_moved: Promise<void> | null = null;
+  private quick = true;
   private cuts: Cut[] = [];
   private drawn_at = 0;
   private natural: Look["view"] | null = null;
@@ -561,7 +569,7 @@ export class Hand {
       if (this.step !== null && joined(this.step, input)) {
         continue;
       }
-      const step: Step = { input, last: input, goes_on: this.step !== null && same_swipe(this.step.last, input), began: false };
+      const step: Step = { input, last: input, goes_on: this.step !== null && same_swipe(this.step.last, input), turns: this.step !== null && turns_back(this.step.input, input), began: false };
       this.step = step;
       this.inputs = this.inputs.then(async () => {
         step.began = true;
@@ -570,9 +578,13 @@ export class Hand {
         input.$ === "scroll" && setTimeout(() => this.step === step && this.wake(), REST_MS + LATE_MS);
       }).catch((err: unknown) => {
         this.reached_nothing(step.input);
-        this.over || log("an input failed: " + String(err));
+        this.failed(err);
       });
     }
+  }
+
+  private failed(err: unknown): void {
+    this.over || log("an input failed: " + String(err));
   }
 
   private async press_missed(input: Input): Promise<boolean> {
@@ -597,10 +609,14 @@ export class Hand {
     this.told_again = true;
   }
 
-  private async did(n: number, { input, goes_on }: Step): Promise<void> {
+  private async did(n: number, { input, goes_on, turns }: Step): Promise<void> {
     const { tab } = this.owner;
     if (tab === null || this.over) {
       return;
+    }
+    // Chrome adds up the wheels that wait, and one back would take from those before it
+    if (!goes_on || turns) {
+      await this.page_moved;
     }
     if (input.$ === "text" || input.$ === "key") {
       await this.type(tab.session, n, input);
@@ -630,7 +646,7 @@ export class Hand {
         const at = { x: x + input.x * w, y: y + input.y * h };
         goes_on || await this.lets_go();
         const aim = this.scroll_in ??= await this.aims(tab, at, "scroll");
-        aim !== null && await mouse(aim, "mouseWheel", at, { button: "none", deltaX: input.dx * w, deltaY: input.dy * h });
+        aim !== null && await this.wheel(aim, at, { x: input.dx * w, y: input.dy * h });
       } finally {
         [this.scrolls, this.moved_at] = [false, Date.now()];
         this.scroll_ends = setTimeout(() => void this.lets_go(), SCROLL_MS);
@@ -639,6 +655,8 @@ export class Hand {
       return;
     }
     this.does();
+    // drawing the page sharp again would hold back the picture of what the tap did
+    this.moved_at = Date.now();
     const aim = drawn === undefined ? null : await this.aims(tab, { x: drawn.region.x + input.x * drawn.region.w, y: drawn.region.y + input.y * drawn.region.h }, input.$, drawn);
     if (aim === null || drawn === undefined) {
       this.reached_nothing(input);
@@ -676,6 +694,19 @@ export class Hand {
       const reached = landed || (named !== undefined && await this.put_in(named.key));
       this.run = { id: input.run, lost: reached ? !this.asked_so(drawn) : input.spot !== undefined };
     }
+  }
+
+  // Chrome may answer a wheel before the page has heard it, and a page takes a few frames to hear one
+  private async wheel(aim: Aim, at: Point, by: Point): Promise<void> {
+    const sent_at = Date.now();
+    const answered = mouse(aim, "mouseWheel", at, { button: "none", deltaX: by.x, deltaY: by.y });
+    const done = Promise.all([inside(aim.frame, "wheel_done", sent_at), answered]).then(([took]) => {
+      this.quick = took < DRAWN_MS;
+    }).catch((err: unknown) => this.failed(err));
+    this.page_moved = done.then(() => inside(aim.frame, "scrolled")).catch(() => {});
+    this.wheels = [...this.wheels, done].slice(-WHEELS_MOST);
+    this.wheels.length === WHEELS_MOST && await this.wheels[0];
+    this.quick || await done;
   }
 
   private async aims(tab: Tab, at: Point, to: Gesture, seen?: Picture): Promise<Aim | null> {

@@ -25,8 +25,9 @@ const ROWS = (tag: string, before: string) => "<style>body{margin:0;max-width:no
   + "addEventListener('wheel',(ev)=>{if(ev.deltaX>0){fetch('/did?tap='+row);row='none'}const till=performance.now()+" + STEP_COSTS_MS + ";while(performance.now()<till);},{passive:false})</script>";
 
 const HEAVY = "<style>body{height:20000px}button{position:fixed;left:24px;top:24px;width:200px;margin:0}</style><button>Say it</button><input aria-label=Note style='position:fixed;left:24px;top:100px;width:200px;margin:0'><script>"
-  + "const did=[];let y=0;const busy=()=>{const till=performance.now()+" + STEP_COSTS_MS + ";while(performance.now()<till);};"
-  + "addEventListener('wheel',()=>{busy();did.push('scroll')},{passive:false});"
+  + "const did=[];let y=0;const asked=new URLSearchParams(location.search),each=+(asked.get('each')??" + STEP_COSTS_MS + "),busy=(ms=each)=>{const till=performance.now()+ms;while(performance.now()<till);};"
+  + "let first=+(asked.get('first')??each),free=0;"
+  + "addEventListener('wheel',({timeStamp})=>{did.push(timeStamp<free?'scroll sent ahead':'scroll');busy(first);first=each;free=performance.now()},{passive:false});"
   + "addEventListener('mousedown',()=>did.push('down'));addEventListener('mousemove',ev=>{if(ev.buttons===1){busy();y=ev.clientY;did.push('move')}});addEventListener('mouseup',()=>did.push('up at '+Math.round(y)));"
   + "addEventListener('keydown',ev=>did.push(ev.key));"
   + "document.querySelector('button').onclick=()=>fetch('/did?tap='+encodeURIComponent(scrollY+' '+did.splice(0).join()))</script>";

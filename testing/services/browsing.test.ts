@@ -586,6 +586,66 @@ test.concurrent("on a page slow to scroll, a tap after a swipe waits for one ste
   expect(did.split(",").filter((x) => x === "scroll").length).toBeLessThan(steps / 2);
 });
 
+test.concurrent("a swipe's next steps are sent while the page is still at its first, but none ahead of a page found slow, and a key comes after them all", async () => {
+  const site = pages();
+  await using b = await Browser.up();
+  await b.call("open", { url: site.at + "/heavy?first=1500" });
+  await b.call("hand_over", { why: "Look around." });
+  await b.sees();
+  for (let k = 1; k <= 20; k++) {
+    b.input({ $: "scroll", x: 0.5, y: 0.9 - 0.02 * k, dx: 0, dy: 0.02 });
+    await Bun.sleep(16);
+  }
+  b.input({ $: "key", key: "Escape" });
+  await until("a tap on the page once it stands", async () => {
+    b.input({ $: "tap", x: 124 / 480, y: 45 / 640 });
+    await Bun.sleep(500);
+    return site.did.length > 0;
+  });
+  expect(site.did[0]).toMatch(/^256 scroll(,scroll sent ahead){1,2}(,scroll)+,Escape,down,up at 0$/);
+});
+
+test.concurrent("a tap waits until a quick page has moved by the steps before it", async () => {
+  const site = pages();
+  await using b = await Browser.up();
+  await b.call("open", { url: site.at + "/heavy?each=8" });
+  await b.call("hand_over", { why: "Look around." });
+  await b.sees();
+  const pressed_at = () => [...new Set(site.did.map((did) => did.split(" ")[0]))];
+  for (let swipe = 1; swipe <= 8; swipe++) {
+    for (let k = 1; k <= 10; k++) {
+      b.input({ $: "scroll", x: 0.7, y: 0.8 - 0.025 * k, dx: 0, dy: 0.025 });
+      await Bun.sleep(16);
+    }
+    await until("the tap", async () => {
+      b.input({ $: "tap", x: 124 / 480, y: 45 / 640 });
+      await Bun.sleep(300);
+      return pressed_at().length === swipe;
+    });
+  }
+  expect(pressed_at()).toEqual(["160", "320", "480", "640", "800", "960", "1120", "1280"]);
+});
+
+test.concurrent("a swipe's step back is sent only once the page is done with those before it", async () => {
+  const site = pages();
+  await using b = await Browser.up();
+  await b.call("open", { url: site.at + "/heavy?first=1000" });
+  await b.call("hand_over", { why: "Look around." });
+  await b.sees();
+  let y = 0.5;
+  for (const dy of [-0.025, 0.025, 0.025, 0.025]) {
+    y -= dy;
+    b.input({ $: "scroll", x: 0.7, y, dx: 0, dy });
+    await Bun.sleep(16);
+  }
+  await until("a tap on the page once it stands", async () => {
+    b.input({ $: "tap", x: 124 / 480, y: 45 / 640 });
+    await Bun.sleep(500);
+    return site.did.length > 0;
+  });
+  expect(site.did[0]).toMatch(/^48 scroll(,scroll)+,down,up at 0$/);
+});
+
 async function presses_what_it_showed(name: string, dy: number, y_of: (k: number) => number): Promise<number> {
   const site = pages();
   await using b = await Browser.up();

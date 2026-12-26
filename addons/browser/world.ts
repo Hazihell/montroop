@@ -35,6 +35,7 @@ export type World = {
   lets_by: (el: Element, on: boolean) => void;
   press_missed: () => boolean;
   scrolled: () => Promise<void>;
+  wheel_done: (sent_at: number) => Promise<number>;
   take_hover: () => boolean;
   watch: (ms: number) => void;
   mark: (x: number, y: number) => boolean;
@@ -82,6 +83,8 @@ function injected(): World {
   const LOOKS_SHARE = 0.1;
   const SHOWN_MS = 1000;
   const UNDRAWN_MS = 500;
+  const HEAR_MS = 4;
+  const HEAR_TRIES = 125;
 
   const keys = new WeakMap<Element, string>();
   const asked = new WeakMap<Element, { value: string; label: string; what: string; at: number }>();
@@ -98,6 +101,7 @@ function injected(): World {
   const moments: Moment[] = [];
   let recorded_at = Infinity;
   let rolled_at = 0;
+  let wheel = { sent_at: 0, took: 0 };
   let due: { el: Element; press: Element | null; to: Point } | null = null;
   let refused = false;
   let out_until = 0;
@@ -229,6 +233,10 @@ function injected(): World {
   document.addEventListener("scroll", ({ target }) => {
     rolled_at = Date.now();
     target instanceof Element && rolled.set(target, rolled_at);
+  }, { capture: true, passive: true });
+  addEventListener("wheel", ({ isTrusted, timeStamp }) => {
+    const began = performance.now();
+    isTrusted && setTimeout(() => (wheel = { sent_at: Date.now() - performance.now() + timeStamp, took: performance.now() - began }));
   }, { capture: true, passive: true });
   window.addEventListener("pageshow", ({ persisted }) => persisted && ([came_at, focused_at] = [Date.now(), Date.now()]));
   addEventListener("input", (event) => {
@@ -637,6 +645,15 @@ function injected(): World {
     scrolled: () => new Promise((done) => {
       requestAnimationFrame(() => done());
       setTimeout(done, UNDRAWN_MS);
+    }),
+    // tries, not time: a page busy with one wheel hears of no other meanwhile
+    wheel_done: (sent_at) => new Promise((done) => {
+      let left = HEAR_TRIES;
+      const look = () => {
+        const heard = wheel.sent_at >= sent_at - 1;
+        heard || left-- === 0 ? done(wheel.took) : setTimeout(look, HEAR_MS);
+      };
+      look();
     }),
     where_now: (seen_at, x, y, scroll) => {
       if (came_at > seen_at) {
