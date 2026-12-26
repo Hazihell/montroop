@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { chromium } from "playwright-core";
 import type { Card, FromAddon, Input, Locale, ToAddon, Value } from "../protocol/addon.ts";
+import { program } from "../addons/browser/chrome.ts";
 import { ROOT, until } from "./rig.ts";
 
 const PAGE = (title: string, body: string) => new Response("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>" + title + "</title><style>body{font:16px sans-serif;margin:24px;max-width:640px}form{border:1px solid #bbb;border-radius:8px;padding:24px;width:320px;margin:40px auto}input,button{display:block;box-sizing:border-box;width:100%;margin:8px 0 16px;padding:10px;font:inherit}.boxes{display:flex;gap:8px}.boxes input{width:40px;text-align:center}</style>" + body, { headers: { "content-type": "text/html" } });
@@ -327,6 +328,17 @@ export function pages() {
         case "/scrolls": return PAGE("Scrolls", "<div style='height:2500px'></div><form><label>Password<input type=password></label></form><script>onscroll=()=>{onscroll=null;alert('Welcome')}</script>");
         case "/twice": return PAGE("Twice", "<form onsubmit=\"event.preventDefault();confirm('Sure?')||alert('Cancelled')\"><label>Password<input type=password></label><button>Go on</button></form>");
         case "/prompts": return PAGE("Prompts", "<button onclick=\"state.textContent='it is '+prompt('Your name?','Ann')\">Ask</button><button onclick=\"print();state.textContent='printed'\">Print</button><p id=state></p>");
+        case "/passkey": {
+          const [where, framed] = [url.searchParams.get("in"), url.searchParams.has("framed")];
+          const get = "navigator.credentials.get({publicKey:{challenge:new Uint8Array(32)}})";
+          const create = "navigator.credentials.create({publicKey:{challenge:new Uint8Array(32),rp:{name:'Shop'},user:{id:new Uint8Array(8),name:'ann',displayName:'Ann'},pubKeyCredParams:[{type:'public-key',alg:-7}]}})";
+          return PAGE("Sign in", "<form onsubmit=\"event.preventDefault();tell('sent '+this.password.value)\"><label>Password<input type=password name=password onfocus=\"tried('field',()=>" + get + ")\"></label><button>Sign in</button></form>"
+            + (framed ? "<button onclick=\"window.open('/passkey?in=window')\">In a window</button><iframe allow='publickey-credentials-get *; publickey-credentials-create *' src='http://localhost:" + server.port + "/passkey?in=frame'></iframe>" : "")
+            // a tab answers one request at a time, its frames' too, and a window that asks as it opens may find no passkey service in Chrome
+            + "<script>const tell=(x)=>fetch('/did?tap='+encodeURIComponent(x));const tried=(what,ask)=>ask().then(()=>'yes',(e)=>e.name).then((said)=>said==='OperationError'?new Promise((ok)=>setTimeout(ok,50)).then(()=>tried(what,ask)):tell('" + where + " '+what+' '+said));setTimeout(()=>tried('get',()=>" + get + ").then(()=>tried('create',()=>" + create + ")),200)</script>");
+        }
+        case "/members": return new Response("no", { status: 401, headers: { "www-authenticate": "Basic realm=Shop" } });
+        case "/asks-name": return PAGE("Sign in", "<form><label>Password<input type=password onfocus=\"fetch('/members')\"></label></form>");
         case "/titled": return PAGE("Title ".repeat(9000), "<label>Password<input type=password></label>");
         case "/low": return PAGE("Low", "<div style='height:1500px;background:red'></div><form style='background:lime;margin:0;width:400px;height:300px'><label>Password<input type=password name=password></label></form><div style='height:3000px;background:blue'></div>");
         case "/form": return PAGE("Form", "<label>Name<input id=name></label><label>Size<select><option>Small<option>Large</select></label><button onclick=\"confirm('Send it?')?state.textContent='sent '+document.getElementById('name').value:state.textContent='not sent'\">Send</button><a href=/home target=_blank>Home in a new tab</a><p id=state></p>");
@@ -353,6 +365,16 @@ export function chrome(flags = ""): string {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "chromium-")), "chromium");
   const shell = chromium.executablePath().replace(/chromium-(\d+)\/chrome-(\w+)\/chrome$/, "chromium_headless_shell-$1/chrome-headless-shell-$2/chrome-headless-shell");
   fs.writeFileSync(file, "#!/bin/sh\nexec '" + shell + "' --no-sandbox " + flags + " \"$@\"\n", { mode: 0o755 });
+  return file;
+}
+
+export function chrome_with_windows(): string {
+  const [installed, dir] = [program(""), fs.mkdtempSync(path.join(os.tmpdir(), "chrome-"))];
+  if (installed === null || Bun.which("Xvfb") === null) {
+    throw new Error("Install Chrome, Chromium, Brave or Edge, and Xvfb: Chrome's own windows are tested in them.");
+  }
+  const file = path.join(dir, path.basename(installed));
+  fs.writeFileSync(file, "#!/bin/sh\nexec '" + installed + "' --no-sandbox \"$@\"\n", { mode: 0o755 });
   return file;
 }
 
