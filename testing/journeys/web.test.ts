@@ -399,6 +399,32 @@ test.concurrent("beside the chat on a wide screen the todo list shows what waits
   await k.kill();
 });
 
+test.concurrent("with only what waits on the owner shown, a double click ticks one item, not the one that takes its place, and an item being edited stays open with its typing as it stops waiting", async () => {
+  const k = await Monland.up();
+  const url = "/api/mons/" + k.mon + "/todo";
+  await k.api("POST", url, { action: "add", items: ["Pay the invoice", "Delete the old backups", "Pick a name"].map((text) => ({ text, state: "waiting" })) });
+  const page = await phone(k, true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(k.url + "/m/" + k.mon + "/todo?needs=1");
+  const first = page.getByRole("checkbox", { name: "Waiting: Pay the invoice" });
+  await first.click({ trial: true });
+  const { x, y, width, height } = await first.boundingBox() ?? { x: 0, y: 0, width: 0, height: 0 };
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await first.waitFor({ state: "detached" });
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await page.getByRole("button", { name: "Needs you 2" }).waitFor();
+  await page.getByRole("checkbox", { name: "Waiting: Delete the old backups" }).click();
+  await page.getByRole("button", { name: "Needs you 1" }).waitFor();
+
+  await page.getByText("Pick a name").click();
+  const item = page.getByRole("dialog").getByRole("textbox", { name: "Item" });
+  await item.fill("Pick a short name");
+  await k.api("POST", url, { action: "update", items: [{ id: 3, state: "open" }] });
+  await page.getByText("Nothing waits on you.").waitFor();
+  expect(await item.inputValue()).toBe("Pick a short name");
+  await k.kill();
+});
+
 test.concurrent("the owner keeps their place in a mon's todo list as it ticks and adds items, taps what waits on them done, adds an item and taps away from the list, and finds the done ones folded next time", async () => {
   const k = await Monland.up();
   const t = tag();

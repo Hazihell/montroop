@@ -15,8 +15,9 @@ import {
 import { type StoredTimer, timer_read, timer_runs } from "../../lib/timer.ts";
 import * as View from "./view.ts";
 import { clock } from "../../lib/time.ts";
-import type { BgJob } from "../../protocol/app.ts";
+import type { BgJob, Waiting } from "../../protocol/app.ts";
 import { act, useMonland } from "./monland.ts";
+import { useSettled } from "./settled.ts";
 import { todo_left, TodoList, useTodo } from "./Todo.tsx";
 import { useSubmons, submon_live, SubmonRows } from "./Submons.tsx";
 
@@ -99,19 +100,22 @@ export function Todos({ mon, beside = false }: { mon: string; beside?: boolean }
   const asked = (needs || !beside) && waiting.some((w) => w.$ !== "todo");
   return (
     <>
-      <ToggleGroup spacing={1} className="px-5.5 pb-2" aria-label="Show" value={[needs ? "needs" : "all"]} onValueChange={([to]) => to !== undefined && void navigate({ to: ".", search: (s) => ({ ...s, needs: to === "needs" ? 1 : undefined }), replace: true })}>
+      <ToggleGroup spacing={1} className="px-5.5 pt-1 pb-2" aria-label="Show" value={[needs ? "needs" : "all"]} onValueChange={([to]) => to !== undefined && void navigate({ to: ".", search: (s) => ({ ...s, needs: to === "needs" ? 1 : undefined }), replace: true })}>
         <ToggleGroupItem value="all">All</ToggleGroupItem>
         <ToggleGroupItem value="needs">Needs you<Badge variant="secondary" className="tabular-nums">{waiting.length}</Badge></ToggleGroupItem>
       </ToggleGroup>
       {asked ? <div className="grid grid-cols-1 gap-2 px-5.5 pt-1 pb-3"><Asked mon={mon} waiting={waiting} /></div> : null}
-      {needs && waiting.length === 0 ? <Blank>Nothing waits on you.</Blank> : held ? <HeldTodos key={mon} mon={mon} needs={needs} /> : <Loading />}
+      {needs && waiting.length === 0 ? <Blank>Nothing waits on you.</Blank> : held ? null : <Loading />}
+      {held ? <HeldTodos key={mon} mon={mon} needs={needs} waiting={waiting} /> : null}
     </>
   );
 }
 
-function HeldTodos({ mon, needs }: { mon: string; needs: boolean }): ReactNode {
+function HeldTodos({ mon, needs, waiting }: { mon: string; needs: boolean; waiting: Waiting[] }): ReactNode {
   const [items, send] = useTodo(useMonland((s) => s.todo), "/api/mons/:id/todo", mon);
-  return <TodoList items={items} send={send} mon={mon} needs={needs} />;
+  // an item answered leaves at once, and the next moves under the finger
+  const settled = useSettled([...waiting.map((w) => w.since), ...items.filter((i) => i.state === "waiting").map((i) => i.id)].join(" "));
+  return <div className={needs && !settled ? "pointer-events-none" : undefined}><TodoList items={items} send={send} mon={mon} needs={needs} /></div>;
 }
 
 export function Heading({ className, children }: { className?: string; children: string }): ReactNode {

@@ -133,6 +133,27 @@ test.concurrent("a double click answers one question, not the one of another mon
   await k.kill();
 });
 
+test.concurrent("a waiting card opened from what waits on the owner beside the chat is brought into view in the chat, and that list stays", async () => {
+  const k = await Monland.up();
+  await installed(k, "carder", { watcher: k.mon });
+  await k.tell("Hello\n\n" + "a line of a long message\n\n".repeat(60));
+  await shows(k, "carder", { title: "One step left", waits: true, blocks: [{ $: "text", text: "Type the code" }] });
+  const page = await open(k, "/m/" + k.mon, { viewport: { width: 1440, height: 900 } });
+  const panel = page.getByRole("complementary", { name: "The mon" });
+  const text = page.getByText("Type the code");
+  const seen = async () => await text.evaluate((el) => el.getBoundingClientRect().bottom < innerHeight);
+  await panel.getByRole("button", { name: "Needs you 1" }).click();
+  await until("the card at the chat's end", seen);
+  await page.getByRole("textbox", { name: "Message Monland" }).hover();
+  await page.mouse.move(640, 450);
+  await page.mouse.wheel(0, -1200);
+  await until("the card out of view", async () => !(await seen()));
+  await panel.getByRole("group", { name: "One step left" }).getByRole("link", { name: "Open" }).click();
+  await until("the card in view", seen);
+  await panel.getByRole("button", { name: "Needs you 1", pressed: true }).waitFor();
+  await k.kill();
+});
+
 test.concurrent("a question moved by a card that grows above it takes no click where it lands until it has stood there", async () => {
   const k = await Monland.up();
   await installed(k, "twin");
