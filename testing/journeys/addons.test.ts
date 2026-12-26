@@ -95,7 +95,7 @@ test.concurrent("a tool that asks shows its question in the chat, saying which a
   await fake.next(yes + ": go", { what: "tool", calls: [["mail__post", { text: yes }]] });
   await k.tell(yes + ": go");
   await press(page.getByRole("link", { name: "1 waiting on you" }));
-  await page.getByRole("heading", { name: "Todo" }).waitFor();
+  await page.getByRole("button", { name: "Needs you 1", pressed: true }).waitFor();
   await asked.waitFor();
   await page.goto(k.url + "/");
   await page.getByRole("link", { name: /^Monland .*1 waiting on you/ }).waitFor();

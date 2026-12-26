@@ -1,15 +1,16 @@
 import { AlarmIcon, ClockClockwiseIcon, GearSixIcon, ListChecksIcon, PaintBrushIcon, PlayIcon, TerminalWindowIcon, TreeStructureIcon, BrainIcon, XIcon } from "@phosphor-icons/react";
-import { Link, type LinkProps } from "@tanstack/react-router";
+import { Link, type LinkProps, useNavigate, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { useWaiting } from "./Asked.tsx";
+import { Asked, useWaiting } from "./Asked.tsx";
+import { type Needs } from "./Back.tsx";
 import { Blank } from "./Blank.tsx";
 import { Ask } from "./Ask.tsx";
 import { Dots } from "./Dots.tsx";
 import { Hint } from "./Hint.tsx";
 import {
-  Button, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, Item, ItemContent, ItemDescription, ItemMedia, ItemTitle,
-  Progress, Separator, Spinner,
+  Badge, Button, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, Item, ItemContent, ItemDescription, ItemMedia, ItemTitle,
+  Progress, Separator, Spinner, ToggleGroup, ToggleGroupItem,
 } from "./kit/kit.ts";
 import { type StoredTimer, timer_read, timer_runs } from "../../lib/timer.ts";
 import * as View from "./view.ts";
@@ -90,13 +91,28 @@ export function RunList({ mon }: { mon: string }): ReactNode {
   );
 }
 
-export function Todos({ mon }: { mon: string }): ReactNode {
-  return useHeld(mon) ? <HeldTodos key={mon} mon={mon} /> : <Loading />;
+// beside: beside the chat, which shows what the mon asks itself
+export function Todos({ mon, beside = false }: { mon: string; beside?: boolean }): ReactNode {
+  const held = useHeld(mon);
+  const waiting = useWaiting(mon);
+  const needs = useSearch({ strict: false, select: (s: Needs) => s.needs === 1 });
+  const navigate = useNavigate();
+  const asked = (needs || !beside) && waiting.some((w) => w.$ !== "todo");
+  return (
+    <>
+      <ToggleGroup spacing={1} className="px-5.5 pb-2" aria-label="Show" value={[needs ? "needs" : "all"]} onValueChange={([to]) => to !== undefined && void navigate({ to: ".", search: (s) => ({ ...s, needs: to === "needs" ? 1 : undefined }), replace: true })}>
+        <ToggleGroupItem value="all">All</ToggleGroupItem>
+        <ToggleGroupItem value="needs">Needs you<Badge variant="secondary" className="tabular-nums">{waiting.length}</Badge></ToggleGroupItem>
+      </ToggleGroup>
+      {asked ? <div className="grid grid-cols-1 gap-2 px-5.5 pt-1 pb-3"><Asked mon={mon} waiting={waiting} /></div> : null}
+      {needs && waiting.length === 0 ? <Blank>Nothing waits on you.</Blank> : held ? <HeldTodos key={mon} mon={mon} needs={needs} /> : <Loading />}
+    </>
+  );
 }
 
-function HeldTodos({ mon }: { mon: string }): ReactNode {
+function HeldTodos({ mon, needs }: { mon: string; needs: boolean }): ReactNode {
   const [items, send] = useTodo(useMonland((s) => s.todo), "/api/mons/:id/todo", mon);
-  return <TodoList items={items} send={send} mon={mon} />;
+  return <TodoList items={items} send={send} mon={mon} needs={needs} />;
 }
 
 export function Heading({ className, children }: { className?: string; children: string }): ReactNode {
@@ -203,7 +219,7 @@ export function Panel({ mon }: { mon: string }): ReactNode {
       <Heading>Running</Heading>
       {held ? <RunList mon={mon} /> : <div className="h-12" />}
       <Heading>Todo</Heading>
-      {held ? <Todos mon={mon} /> : null}
+      {held ? <Todos mon={mon} beside /> : null}
     </aside>
   );
 }
